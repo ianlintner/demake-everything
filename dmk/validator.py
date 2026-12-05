@@ -220,3 +220,34 @@ def verify_gb_rom(rom_path: Path, max_rom_kb: float) -> list[str]:
         errors.append(f"Global checksum mismatch: computed 0x{calc_global:04X}, header has 0x{stored_global:04X}")
 
     return errors
+
+
+def verify_snes_rom(rom_path: Path, max_rom_kb: float) -> list[str]:
+    """Verify a LoROM SNES cartridge: size, internal header map mode, and checksum/complement."""
+    errors: list[str] = []
+    if not rom_path.is_file():
+        return [f"ROM not found: {rom_path}"]
+
+    data = rom_path.read_bytes()
+    size_kb = len(data) / 1024.0
+    if len(data) < 0x8000 or len(data) % 0x8000:
+        errors.append(f"ROM size {len(data)} bytes is not a whole number of 32 KB LoROM banks")
+        return errors
+    if size_kb > max_rom_kb:
+        errors.append(f"ROM size {size_kb:.1f} KB exceeds planned max_rom_kb ({max_rom_kb} KB)")
+
+    hdr = 0x7FC0
+    title = data[hdr:hdr + 21].rstrip(b"\x00 ")
+    if not title or not all(0x20 <= b < 0x7F for b in title):
+        errors.append("Internal header title at 0x7FC0 is not printable ASCII (LoROM header missing?)")
+    map_mode = data[hdr + 0x15]
+    if map_mode & 0x0F != 0x00:
+        errors.append(f"Map mode 0x{map_mode:02X} is not LoROM")
+
+    complement, checksum = struct.unpack("<HH", data[hdr + 0x1C:hdr + 0x20])
+    if (complement ^ checksum) != 0xFFFF:
+        errors.append(f"Checksum complement mismatch: 0x{complement:04X} ^ 0x{checksum:04X} != 0xFFFF")
+    calc = sum(data) & 0xFFFF
+    if calc != checksum:
+        errors.append(f"Checksum mismatch: computed 0x{calc:04X}, header has 0x{checksum:04X}")
+    return errors

@@ -62,6 +62,10 @@
   const btnPause = document.getElementById("btn-pause");
   const btnReset = document.getElementById("btn-reset");
   const btnDownload = document.getElementById("btn-download");
+  const dmgShell = document.getElementById("drop-zone");
+  const snesStage = document.getElementById("snes-stage");
+  const snesFrame = document.getElementById("snes-frame");
+  const snesCartLabel = document.getElementById("snes-cart-label");
   const romUpload = document.getElementById("rom-upload");
   const dropZone = document.getElementById("drop-zone");
 
@@ -380,7 +384,7 @@
     el.innerHTML = `
       <div class="spec-grid">
         <div class="spec-box"><div class="spec-k">CPU</div><div class="spec-v">${escapeHtml(hw.cpu || "SM83")}</div></div>
-        <div class="spec-box"><div class="spec-k">Display</div><div class="spec-v">${disp.width}&times;${disp.height} &middot; ${disp.max_colors} shades</div></div>
+        <div class="spec-box"><div class="spec-k">Display</div><div class="spec-v">${disp.width}&times;${disp.height} &middot; ${disp.max_colors} ${disp.max_colors > 4 ? "colours" : "shades"}</div></div>
         <div class="spec-box"><div class="spec-k">RAM / ROM</div><div class="spec-v">${hw.ram_kb} KB RAM / ${hw.max_rom_kb} KB ROM</div></div>
         <div class="spec-box"><div class="spec-k">Audio</div><div class="spec-v">${escapeHtml(hw.audio_channels)} DMG APU channels</div></div>
       </div>
@@ -422,6 +426,25 @@
       b.classList.toggle("active", b.dataset.slug === sc.slug);
     });
     renderInspector(sc);
+    const isSnes = sc.target_id === "snes";
+    dmgShell.classList.toggle("hidden", isSnes);
+    snesStage.classList.toggle("hidden", !isSnes);
+    document.querySelectorAll(".gb-only").forEach((el) => el.classList.toggle("hidden", isSnes));
+    if (isSnes) {
+      stopEmulator();
+      setOverlay("");
+      snesCartLabel.textContent = sc.title.replace(/\s*\([^)]*\)\s*$/, "").toUpperCase();
+      const src = "./snes-player.html?rom=" + encodeURIComponent(sc.rom_url) + "&name=" + encodeURIComponent(sc.slug);
+      if (snesFrame.getAttribute("src") !== src) snesFrame.setAttribute("src", src);
+      btnDownload.href = "./" + sc.rom_url;
+      btnDownload.download = sc.rom_filename;
+      btnDownload.textContent = "Download .sfc";
+      btnDownload.style.display = "inline-flex";
+      if (window.location.hash !== "#" + sc.slug) history.replaceState(null, "", "#" + sc.slug);
+      return;
+    }
+    snesFrame.removeAttribute("src");
+    btnDownload.textContent = "Download .gb";
     const resp = await fetch("./" + sc.rom_url);
     if (!resp.ok) {
       setOverlay("Failed to load ROM: " + sc.rom_url);

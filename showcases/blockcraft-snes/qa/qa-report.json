@@ -1,0 +1,163 @@
+{
+  "run_id": "run_20261205_222022_45a507",
+  "kind": "script",
+  "rom": "blockcraft-93.sfc",
+  "created_at": 1796509224,
+  "ok": true,
+  "exit_code": 0,
+  "done_frame": 442,
+  "frame_count": 7,
+  "any_non_blank": true,
+  "any_motion": true,
+  "all_asserts_ok": true,
+  "frames": [
+    {
+      "label": "01_title",
+      "frame": 101,
+      "file": "00_01_title_f101.png",
+      "width": 256,
+      "height": 239,
+      "non_blank_ratio": 0.9372,
+      "unique_colors": 42,
+      "mean_luma": 109.0
+    },
+    {
+      "label": "02_world_spawn",
+      "frame": 157,
+      "file": "01_02_world_spawn_f157.png",
+      "width": 256,
+      "height": 239,
+      "non_blank_ratio": 0.9372,
+      "unique_colors": 47,
+      "mean_luma": 90.0,
+      "diff_from_prev": 0.7428
+    },
+    {
+      "label": "03_mining_crack",
+      "frame": 215,
+      "file": "02_03_mining_crack_f215.png",
+      "width": 256,
+      "height": 239,
+      "non_blank_ratio": 0.9372,
+      "unique_colors": 50,
+      "mean_luma": 88.6,
+      "diff_from_prev": 0.3121
+    },
+    {
+      "label": "04_placed_block_overhead",
+      "frame": 372,
+      "file": "03_04_placed_block_overhead_f372.png",
+      "width": 256,
+      "height": 239,
+      "non_blank_ratio": 0.9372,
+      "unique_colors": 47,
+      "mean_luma": 77.0,
+      "diff_from_prev": 0.5814
+    },
+    {
+      "label": "05_crafting_menu",
+      "frame": 385,
+      "file": "04_05_crafting_menu_f385.png",
+      "width": 256,
+      "height": 239,
+      "non_blank_ratio": 0.9372,
+      "unique_colors": 32,
+      "mean_luma": 66.4,
+      "diff_from_prev": 0.6649
+    },
+    {
+      "label": "06_pause_controls",
+      "frame": 407,
+      "file": "05_06_pause_controls_f407.png",
+      "width": 256,
+      "height": 239,
+      "non_blank_ratio": 0.9372,
+      "unique_colors": 32,
+      "mean_luma": 72.9,
+      "diff_from_prev": 0.2741
+    },
+    {
+      "label": "07_night_palette",
+      "frame": 440,
+      "file": "06_07_night_palette_f440.png",
+      "width": 256,
+      "height": 239,
+      "non_blank_ratio": 0.9372,
+      "unique_colors": 47,
+      "mean_luma": 35.3,
+      "diff_from_prev": 0.7676
+    }
+  ],
+  "ram_reads": [],
+  "assertions": [
+    {
+      "passed": true,
+      "frame": 157,
+      "label": "in_play_state",
+      "addr": "0x7e40a2",
+      "actual": 1,
+      "op": "==",
+      "expected": 1
+    },
+    {
+      "passed": true,
+      "frame": 335,
+      "label": "dirt_mined_x4",
+      "addr": "0x7e40ca",
+      "actual": 4,
+      "op": "==",
+      "expected": 4
+    },
+    {
+      "passed": true,
+      "frame": 339,
+      "label": "hotbar_slot_2_selected",
+      "addr": "0x7e40e7",
+      "actual": 1,
+      "op": "==",
+      "expected": 1
+    },
+    {
+      "passed": true,
+      "frame": 372,
+      "label": "dirt_placed",
+      "addr": "0x7e40ca",
+      "actual": 3,
+      "op": "==",
+      "expected": 3
+    },
+    {
+      "passed": true,
+      "frame": 385,
+      "label": "craft_menu_open",
+      "addr": "0x7e40a2",
+      "actual": 2,
+      "op": "==",
+      "expected": 2
+    },
+    {
+      "passed": true,
+      "frame": 407,
+      "label": "paused",
+      "addr": "0x7e40a2",
+      "actual": 3,
+      "op": "==",
+      "expected": 3
+    },
+    {
+      "passed": true,
+      "frame": 440,
+      "label": "night_phase",
+      "addr": "0x7e40f2",
+      "actual": 3,
+      "op": "==",
+      "expected": 3
+    }
+  ],
+  "contact_sheet": "contact_sheet.png",
+  "mp4": null,
+  "stderr_tail": [],
+  "contact_sheet_url": "/artifacts/runs/run_20261205_222022_45a507/contact_sheet.png",
+  "mp4_url": null,
+  "local_contact_sheet": "qa-contact-sheet.png"
+}

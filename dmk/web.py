@@ -127,7 +127,8 @@ def build_web_showcase(
             entries.append(entry)
 
     # Put playable game showcase first when present for immediate fun
-    entries.sort(key=lambda e: (0 if e["slug"] == "blockcraft-gb" else 1, e["slug"]))
+    order = {"blockcraft-gb": 0, "blockcraft-snes": 1}
+    entries.sort(key=lambda e: (order.get(e["slug"], 9), e["slug"]))
 
     manifest = {
         "generator": "demake-everything",
