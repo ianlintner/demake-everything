@@ -1,5 +1,7 @@
 # Demake Everything (`dmk`)
 
+[![CI](https://github.com/ianlintner/demake-everything/actions/workflows/ci.yml/badge.svg)](https://github.com/ianlintner/demake-everything/actions/workflows/ci.yml) [![Playable Showcase](https://github.com/ianlintner/demake-everything/actions/workflows/pages.yml/badge.svg)](https://ianlintner.github.io/demake-everything/)
+
 Take any modern app or game, extract its essential mechanics and capabilities, triage them through a declarative retro hardware contract, build a real era-accurate binary/ROM, and verify it in a headless emulator.
 
 **Play the Game Boy showcases live in your browser:** [ianlintner.github.io/demake-everything](https://ianlintner.github.io/demake-everything/)
