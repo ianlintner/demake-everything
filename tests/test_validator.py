@@ -9,7 +9,8 @@ from pathlib import Path
 import yaml
 
 from dmk.cutsheet import render_cutsheet
-from dmk.validator import REPO_ROOT, validate_demake, verify_gb_rom
+from dmk.adapters.emu_qa import load_symbols, resolve_symbols
+from dmk.validator import REPO_ROOT, validate_demake, verify_gb_rom, verify_snes_rom
 from dmk.web import build_web_showcase
 
 SHOWCASE = REPO_ROOT / "showcases" / "agent-chat-gb"
@@ -106,6 +107,8 @@ class TestDemakeValidator(unittest.TestCase):
             slugs = [s["slug"] for s in manifest["showcases"]]
             self.assertIn("blockcraft-gb", slugs)
             self.assertIn("agent-chat-gb", slugs)
+            self.assertIn("blockcraft-snes", slugs)
+            self.assertTrue((out / "snes-player.html").is_file())
             self.assertTrue((out / "index.html").is_file())
             self.assertTrue((out / ".nojekyll").is_file())
             self.assertTrue((out / "vendor" / "binjgb.wasm").is_file())
@@ -114,6 +117,50 @@ class TestDemakeValidator(unittest.TestCase):
                 self.assertTrue((out / sc["contact_sheet_url"]).is_file())
             manifest_text = (out / "manifest.json").read_text(encoding="utf-8")
             self.assertNotIn("/home/", manifest_text)
+
+    def test_snes_plan_and_rom(self) -> None:
+        sn = REPO_ROOT / "showcases" / "blockcraft-snes"
+        res = validate_demake(sn)
+        self.assertTrue(res.ok, res.errors)
+        self.assertEqual(res.summary["target"], "Super Nintendo Entertainment System (SNES / Super Famicom)")
+        rom = sn / "build" / "blockcraft-93.sfc"
+        if rom.is_file():
+            self.assertEqual(verify_snes_rom(rom, 256), [])
+            corrupt = bytearray(rom.read_bytes())
+            corrupt[0x100] ^= 0xFF
+            with tempfile.TemporaryDirectory() as tmp:
+                bad = Path(tmp) / "bad.sfc"
+                bad.write_bytes(bytes(corrupt))
+                self.assertTrue(any("Checksum mismatch" in e for e in verify_snes_rom(bad, 256)))
+
+    def test_snes_plan_rejects_gb_only_buttons_misuse(self) -> None:
+        sn = REPO_ROOT / "showcases" / "blockcraft-gb"
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "gb-with-l"
+            shutil.copytree(sn, work, ignore=shutil.ignore_patterns("build", "qa"))
+            plan_path = work / "demake-plan.yaml"
+            plan = yaml.safe_load(plan_path.read_text(encoding="utf-8"))
+            plan["controls"].append({"button": "L/R", "action": "shoulder buttons do not exist on DMG"})
+            plan_path.write_text(yaml.safe_dump(plan), encoding="utf-8")
+            bad = validate_demake(work)
+            self.assertFalse(bad.ok)
+            self.assertTrue(any("'L/R'" in e for e in bad.errors))
+
+    def test_qa_symbol_resolution(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sym = Path(tmp) / "game.sym"
+            sym.write_text("; wla\n[labels]\n007e40c9 inv\n00:C0A0 _hp\n", encoding="utf-8")
+            table = load_symbols(sym)
+            self.assertEqual(table["inv"], 0x7E40C9)
+            self.assertEqual(table["_hp"], 0xC0A0)
+            steps = resolve_symbols(
+                [{"read_ram": ["inv+1", "0x10"]}, {"assert_ram": {"addr": "_hp", "value": 3}}], table
+            )
+            self.assertEqual(steps[0]["read_ram"], ["0x7e40ca", "0x10"])
+            self.assertEqual(steps[1]["assert_ram"]["addr"], "0xc0a0")
+            self.assertEqual(steps[1]["assert_ram"]["label"], "_hp")
+            with self.assertRaises(KeyError):
+                resolve_symbols([{"read_ram": ["nope"]}], table)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,170 @@
+schema_version: "1.0"
+id: blockcraft-snes
+title: "BlockCraft '93 (2D Super Nintendo Demake)"
+source_id: voxel-sandbox-3d
+target_id: snes
+artifact:
+  rom_path: "build/blockcraft-93.sfc"
+  max_rom_kb: 256
+controls:
+  - button: "LEFT/RIGHT"
+    action: "Walk (camera follows across a 64x32 block world)"
+  - button: "UP/DOWN"
+    action: "Swing the aim reticle through 6 positions (above head to below feet) / move menu cursor"
+  - button: "B"
+    action: "Jump"
+  - button: "Y"
+    action: "Hold to mine the targeted block (crack overlay shows progress) / tap to attack a mob"
+  - button: "A"
+    action: "Place the selected block, eat an apple, or craft the highlighted recipe"
+  - button: "L/R"
+    action: "Cycle the 9-slot hotbar"
+  - button: "X"
+    action: "Open / close the crafting menu"
+  - button: "START"
+    action: "Start a new world from the title, pause with a controls card, respawn after death"
+  - button: "START+SELECT"
+    action: "From the pause card, SELECT rests until the next nightfall or sunrise"
+  - button: "SELECT"
+    action: "Save the world to battery SRAM (X on the title screen continues it)"
+screens:
+  - id: title
+    title: "BlockCraft '93 Title"
+    purpose: "Block-built logo over a live attract-mode pan of a generated world, with New World / Continue Save."
+  - id: world
+    title: "Layered 2D World + HUD"
+    purpose: "Mode 1 playfield: BG1 16x16 blocks, BG2 half-speed parallax mountains, BG3 hearts/day HUD and 9-slot sprite hotbar."
+  - id: craft
+    title: "Crafting Menu"
+    purpose: "12 recipes across hand, crafting table, and furnace stations with live READY/NEED/TABLE status."
+  - id: pause
+    title: "Pause + Controls Card"
+    purpose: "Full 12-button control reference, current pick tier, world seed, and rest-till-night/day."
+dispositions:
+  - feature_id: voxel_world_3d
+    action: substitute
+    era_replacement: "Side-view 64x32 world of 16x16 blocks on BG1 (64x32-tile map, 4bpp, 4 palettes) with a half-speed BG2 parallax mountain range."
+    rationale: "SNES has no 3D GPU (gpu_3d: none); Mode 1 layering gives depth cues the Game Boy cut could not."
+  - feature_id: fp_mouse_look
+    action: substitute
+    era_replacement: "Six-position D-pad aim reticle sprite (above head, head, chest, feet, below-front, straight down) mirrored by facing direction."
+    rationale: "No pointer on the SNES pad; discrete aim keeps mining and building precise."
+  - feature_id: procedural_terrain
+    action: keep
+    rationale: "Seeded rolling heightmap, trees, sand beach, cave worms, coal/iron/diamond ore depth bands, and bedrock fit in a 2 KB WRAM world."
+  - feature_id: block_mining
+    action: keep
+    rationale: "Hold Y to mine with per-block hardness, a 4-stage crack overlay sprite, and item drops (leaves can drop apples)."
+  - feature_id: block_placement
+    action: keep
+    rationale: "A places the selected block into any empty, non-overlapping aimed tile; torches, glass, tables and furnaces are placeable."
+  - feature_id: hotbar_inventory
+    action: compress
+    era_replacement: "9-slot sprite hotbar with per-item counts (max 99) fed from a 20-item inventory; L/R cycles the slot."
+    rationale: "Keeps the 9-slot hotbar identity; the 27-slot backpack grid is folded into auto-filled hotbar slots."
+  - feature_id: pocket_crafting
+    action: compress
+    era_replacement: "Hand recipes (planks, sticks, crafting table, torches) in a D-pad recipe list instead of a 2x2 grid."
+    rationale: "Menu recipes keep the progression without drag-and-drop."
+  - feature_id: crafting_stations
+    action: substitute
+    era_replacement: "Station-gated recipe list: tools/furnace need a placed Crafting Table within 3 blocks; iron ingots and glass need a placed Furnace."
+    rationale: "No pointer for the 3x3 grid; proximity gating preserves why you build a table and furnace."
+  - feature_id: tool_tiers
+    action: keep
+    rationale: "Wood/stone/iron/diamond picks gate stone, iron ore, and diamond ore and scale mining speed; stone sword triples melee damage."
+  - feature_id: day_night_cycle
+    action: compress
+    era_replacement: "Six-step full CGRAM palette swap (day, dusk x2, night, dawn x2) over a 2-minute day; torches keep warm colours at night."
+    rationale: "512-byte CGRAM DMA in vblank recolours every layer at zero CPU cost per pixel."
+  - feature_id: dynamic_lighting
+    action: substitute
+    era_replacement: "Night palette dims terrain globally while torch-warm palette entries stay bright."
+    rationale: "No per-pixel lighting hardware; palette-level lighting is the classic 16-bit answer."
+  - feature_id: hostile_mob
+    action: compress
+    era_replacement: "Up to 3 mobs: daytime hopping slimes and night zombies that walk, jump ledges, knock back, and burn at sunrise."
+    rationale: "Small OBJ budget per mob (two 16x16 cells) keeps scanline sprite limits safe."
+  - feature_id: health_hunger
+    action: compress
+    era_replacement: "10 hearts on the BG3 HUD, fall damage after 4 blocks, mob damage with i-frames, slow regeneration, apples heal 3."
+    rationale: "Hunger bar dropped to keep the HUD to one strip; apples keep food meaningful."
+  - feature_id: gravity_blocks
+    action: keep
+    rationale: "Sand falls into empty space when placed or when the block under it is mined."
+  - feature_id: infinite_chunk_saves
+    action: substitute
+    era_replacement: "Fixed 64x32 world saved (blocks, inventory, hotbar, position, clock) to 4 KB battery SRAM with SELECT; title screen offers Continue."
+    rationale: "Cartridge SRAM is the era-appropriate save medium; a bounded world fits in 2 KB."
+  - feature_id: multiplayer_realms
+    action: drop
+    rationale: "No network on the SNES; 1-player couch cartridge focus."
+  - feature_id: chat_commands
+    action: drop
+    rationale: "No keyboard or network; commands replaced by the pause/controls card."
+  - feature_id: spatial_3d_audio
+    action: substitute
+    era_replacement: "Six procedurally synthesised SFX (dig, break, place, jump, craft, hurt) loaded once as resident SPC700 BRR samples via snesmod."
+    rationale: "S-DSP sample playback gives crunchy tactile feedback; streaming orchestral audio does not fit the ARAM budget."
+qa_script:
+  - wait: 100
+    capture: "01_title"
+  - hold: ["start"]
+    frames: 6
+  - wait: 50
+    capture: "02_world_spawn"
+    assert_ram: {addr: "state", op: "==", value: 1, label: "in_play_state"}
+  - hold: ["down"]
+    frames: 2
+  - wait: 2
+  - hold: ["down"]
+    frames: 2
+  - wait: 2
+  - hold: ["y"]
+    frames: 50
+    capture: "03_mining_crack"
+  - hold: ["y"]
+    frames: 120
+    assert_ram: {addr: "inv+1", op: "==", value: 4, label: "dirt_mined_x4"}
+  - hold: ["r"]
+    frames: 2
+  - wait: 2
+    assert_ram: {addr: "sel", op: "==", value: 1, label: "hotbar_slot_2_selected"}
+  - hold: ["up"]
+    frames: 2
+  - wait: 2
+  - hold: ["up"]
+    frames: 2
+  - wait: 2
+  - hold: ["up"]
+    frames: 2
+  - wait: 2
+  - hold: ["up"]
+    frames: 2
+  - wait: 2
+  - hold: ["up"]
+    frames: 2
+  - wait: 2
+  - hold: ["a"]
+    frames: 3
+  - wait: 10
+    capture: "04_placed_block_overhead"
+    assert_ram: {addr: "inv+1", op: "==", value: 3, label: "dirt_placed"}
+  - hold: ["x"]
+    frames: 3
+  - wait: 10
+    capture: "05_crafting_menu"
+    assert_ram: {addr: "state", op: "==", value: 2, label: "craft_menu_open"}
+  - hold: ["x"]
+    frames: 3
+  - wait: 6
+  - hold: ["start"]
+    frames: 3
+  - wait: 10
+    capture: "06_pause_controls"
+    assert_ram: {addr: "state", op: "==", value: 3, label: "paused"}
+  - hold: ["select"]
+    frames: 3
+  - wait: 30
+    capture: "07_night_palette"
+    assert_ram: {addr: "phase", op: "==", value: 3, label: "night_phase"}

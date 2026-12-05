@@ -12,7 +12,15 @@ Take any modern app or game, extract its essential mechanics and capabilities, t
   <sub><b>BlockCraft '89</b> — a Minecraft-style 3D voxel sandbox demaked to a real 32 KB DMG Game Boy ROM. Click to play it in your browser.</sub>
 </p>
 
-**Play the Game Boy showcases live in your browser:** [ianlintner.github.io/demake-everything](https://ianlintner.github.io/demake-everything/)
+<p align="center">
+  <a href="https://ianlintner.github.io/demake-everything/#blockcraft-snes">
+    <img src="docs/media/blockcraft-snes.png" alt="BlockCraft '93 on the SNES: title screen, spawn with hearts HUD and hotbar, mining crack, and the night palette" width="560" />
+  </a>
+  <br />
+  <sub><b>BlockCraft '93</b> — the same sandbox levelled up to a 16-bit SNES cartridge: parallax layers, 12-button controls, tool tiers, crafting table + furnace, zombies at night, SRAM saves. Frames captured by headless Mesen2 QA.</sub>
+</p>
+
+**Play the showcases live in your browser:** [ianlintner.github.io/demake-everything](https://ianlintner.github.io/demake-everything/)
 
 Inspired by the evidence-driven workflow of `morluto/rea` (Reverse Engineer Anything), applied in reverse across eras: **modern software -> retro hardware** (Game Boy, NES, MS-DOS, Windows 3.1, Amiga, and beyond).
 
@@ -39,7 +47,11 @@ python3 -m dmk build showcases/agent-chat-gb
 # Run headless emulator QA via emu-qa (Mesen2) and capture real framebuffer frames
 python3 -m dmk qa showcases/agent-chat-gb
 
-# Assemble the self-contained playable Game Boy web showcase into site/
+# SNES target: install PVSnesLib 4.8.0 (or set PVSNESLIB_HOME), then
+python3 -m dmk build showcases/blockcraft-snes   # LoROM header + checksum verified
+python3 -m dmk qa showcases/blockcraft-snes      # RAM asserts resolve symbols from the .sym file
+
+# Assemble the self-contained playable web showcase into site/
 python3 -m dmk web -o site
 python3 -m http.server --directory site 8080
 ```
@@ -50,11 +62,12 @@ python3 -m http.server --directory site 8080
 - `PLAN.md` — Phased roadmap (Game Boy -> MS-DOS/Win 3.1 -> Packaging/REA bridge -> Community Target Packs).
 - `schemas/` — Draft 2020-12 JSON Schemas for the 3-file IR.
 - `dmk/` — Python CLI (`targets`, `check`, `cutsheet`, `build`, `qa`, `web`) and emulator adapters.
-- `targets/` — Pluggable Target Packs (`targets/gameboy/` first).
-- `showcases/` — End-to-end verified demakes (`showcases/agent-chat-gb/`, `showcases/blockcraft-gb/`).
-- `web/` — Playable Game Boy DMG web showcase shell + vendored MIT `binjgb` WASM core (`web/vendor/LICENSE.binjgb`).
+- `targets/` — Pluggable Target Packs (`targets/gameboy/` via GBDK-2020, `targets/snes/` via PVSnesLib).
+- `showcases/` — End-to-end verified demakes (`showcases/agent-chat-gb/`, `showcases/blockcraft-gb/`, `showcases/blockcraft-snes/`).
+- `web/` — Playable web showcase shell: vendored MIT `binjgb` WASM core for Game Boy (`web/vendor/LICENSE.binjgb`); SNES cartridges run in an isolated iframe with [EmulatorJS](https://emulatorjs.org) (GPL-3.0, loaded from its CDN at runtime, not vendored).
 
 ## Showcases
 
 - **`showcases/agent-chat-gb` (Agent Chat '89):** Demake of a 2026 agentic React + SSE + Postgres + OTel chat app (`Example-React-AI-Chat-App`) into a 32 KB 1989 DMG Game Boy cartridge with typed routing, plan progress, interactive `[A] Approve / [B] Deny` tool gates, citations, DMG APU sound effects, and dark/light Instrument Panel palette switching.
 - **`showcases/blockcraft-gb` (BlockCraft '89):** 3D -> 2D demake of single-player voxel sandbox survival (Minecraft loop) into a 32 KB DMG Game Boy cartridge with custom 2bpp pixel-art tiles, OAM player/reticle/slime sprites, hardware `SCX` scrolling, non-scrolling Window hotbar HUD, block mining, 2x2 Pocket Crafting, block placement, day/night palette cycling, and DMG APU SFX.
+- **`showcases/blockcraft-snes` (BlockCraft '93):** The 16-bit sequel cut of the same source spec on a 256 KB LoROM SNES cartridge. Mode 1 layers (BG1 64x32 world of 16x16 blocks, BG2 half-speed parallax mountains, BG3 HUD), all 12 SNES buttons (B jump, Y mine/attack, A place/eat, X crafting, L/R hotbar, START pause, SELECT save), 20 block types, 9-slot sprite hotbar, wood/stone/iron/diamond pick tiers, 12 recipes gated by a placed crafting table or furnace, sand gravity, caves and depth-banded ores, 10-heart health with fall damage and apples, slimes by day and zombies by night, a six-step CGRAM day/night palette cycle, battery SRAM save/continue, and six synthesized SPC700 sample SFX. QA asserts game RAM (mine, place, craft, pause, night) by symbol name.

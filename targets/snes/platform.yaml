@@ -1,0 +1,65 @@
+schema_version: "1.0"
+id: snes
+name: "Super Nintendo Entertainment System (SNES / Super Famicom)"
+era: "1990-1993 Home Console 16-bit"
+hardware:
+  cpu: "Ricoh 5A22 (WDC 65C816) @ 3.58 MHz"
+  ram_kb: 128
+  vram_kb: 64
+  max_rom_kb: 512
+  audio_channels: 8
+  audio_cpu: "Sony SPC700 + S-DSP (64 KB ARAM, BRR ADPCM samples)"
+  sram_kb: 8
+display:
+  width: 256
+  height: 224
+  tile_cols: 32
+  tile_rows: 28
+  max_colors: 256
+  bg_layers: 4
+  max_sprites: 128
+  ui_paradigm: tilemap
+input:
+  buttons:
+    - UP
+    - DOWN
+    - LEFT
+    - RIGHT
+    - A
+    - B
+    - X
+    - Y
+    - L
+    - R
+    - START
+    - SELECT
+  pointer: false
+  keyboard: false
+capabilities:
+  network: none
+  auth: none
+  pointer: none
+  keyboard_full: none
+  filesystem: sram
+  database: none
+  realtime_clock: none
+  gpu_3d: none
+  high_res_text: limited
+  audio_voice: pcm
+  multitasking: none
+  browser_dom: none
+toolchain:
+  name: "PVSnesLib 4.8.0 (816-tcc C compiler + WLA-DX 65816 assembler + snesmod)"
+  build_script: "build.sh"
+  artifact_ext: ".sfc"
+emulator:
+  adapter: "emu_qa"
+  core: "Mesen2 (SNES)"
+guidelines:
+  - "Mode 1: two 4bpp background layers (16 colours/tile) plus a 2bpp HUD layer; plan palettes per layer up front."
+  - "Keep every screen within 32x28 8x8 tiles (256x224); top and bottom 8 px rows may be cropped by CRT overscan."
+  - "Use OBJ sprites (16x16 small / 32x32 large) for actors and cursors; budget at most 32 sprites per scanline."
+  - "Write VRAM only during vblank or forced blank; batch tile updates into a small vblank queue."
+  - "Load SFX into SPC700 RAM once (resident samples) rather than streaming BRR every play."
+  - "Use battery-backed SRAM for saves instead of disk or cloud persistence."
+  - "Never rely on live network, cloud APIs, or external databases; substitute deterministic on-cartridge logic or drop cleanly."

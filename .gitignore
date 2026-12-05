@@ -16,3 +16,8 @@ __pycache__/
 site/
 .DS_Store
 
+
+# PVSnesLib sources/assets and QA symbol tables are tracked on purpose
+!showcases/*/src/*.asm
+!showcases/*/src/*.map
+!showcases/*-snes/build/*.sym

@@ -10,7 +10,8 @@ from pathlib import Path
 from dmk.adapters.emu_qa import run_emu_qa
 from dmk.cutsheet import render_cutsheet
 from dmk.validator import (TARGETS_DIR, load_target_platform, load_yaml,
-                           validate_demake, verify_gb_rom)
+                           validate_demake, verify_gb_rom,
+                           verify_snes_rom)
 from dmk.web import build_web_showcase
 
 
@@ -89,6 +90,14 @@ def cmd_build(args: argparse.Namespace) -> int:
             return 1
         size_kb = rom_path.stat().st_size / 1024.0
         print(f"BUILD OK: {rom_path} ({size_kb:.1f} KB, DMG header & checksums verified)")
+    elif plan["target_id"] == "snes":
+        rom_errs = verify_snes_rom(rom_path, plan["artifact"]["max_rom_kb"])
+        if rom_errs:
+            for err in rom_errs:
+                print(f"ROM CHECK ERROR: {err}", file=sys.stderr)
+            return 1
+        size_kb = rom_path.stat().st_size / 1024.0
+        print(f"BUILD OK: {rom_path} ({size_kb:.1f} KB, LoROM header & checksum verified)")
     else:
         print(f"BUILD OK: {rom_path}")
     return 0

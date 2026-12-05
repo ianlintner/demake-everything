@@ -101,15 +101,38 @@
           </div>
         </div>
 
+        <div class="snes-stage hidden" id="snes-stage">
+          <div class="snes-shell">
+            <div class="snes-top">
+              <span class="snes-logo">DMK<span>&middot;</span>16</span>
+              <span class="snes-cart-label" id="snes-cart-label">SUPER CARTRIDGE</span>
+            </div>
+            <div class="snes-screen">
+              <iframe id="snes-frame" title="SNES emulator" allow="autoplay; gamepad; fullscreen" loading="lazy"></iframe>
+            </div>
+            <div class="snes-keys">
+              <span><kbd>Arrows</kbd> D-pad</span>
+              <span><kbd>X</kbd> B (jump)</span>
+              <span><kbd>S</kbd> Y (mine)</span>
+              <span><kbd>Z</kbd> A (place)</span>
+              <span><kbd>A</kbd> X (craft)</span>
+              <span><kbd>Q</kbd>/<kbd>E</kbd> L/R</span>
+              <span><kbd>Enter</kbd> Start</span>
+              <span><kbd>V</kbd> Select</span>
+            </div>
+            <p class="snes-note">16-bit cartridges run in <a href="https://emulatorjs.org" target="_blank" rel="noopener">EmulatorJS</a> (snes9x core, loaded from its CDN). Keys are remappable from the player's gear menu; USB/Bluetooth pads work too.</p>
+          </div>
+        </div>
+
         <div class="emu-toolbar">
-          <button type="button" id="btn-audio" class="tool-btn" aria-pressed="false">Sound: Off</button>
-          <button type="button" id="btn-palette" class="tool-btn">Palette: DMG Classic</button>
-          <button type="button" id="btn-pause" class="tool-btn">Pause</button>
-          <button type="button" id="btn-reset" class="tool-btn">Reset</button>
+          <button type="button" id="btn-audio" class="tool-btn gb-only" aria-pressed="false">Sound: Off</button>
+          <button type="button" id="btn-palette" class="tool-btn gb-only">Palette: DMG Classic</button>
+          <button type="button" id="btn-pause" class="tool-btn gb-only">Pause</button>
+          <button type="button" id="btn-reset" class="tool-btn gb-only">Reset</button>
           <a id="btn-download" class="tool-btn tool-link" href="#" download>Download .gb</a>
         </div>
 
-        <div class="kbd-bar">
+        <div class="kbd-bar gb-only">
           <span><kbd>&larr;&uarr;&darr;&rarr;</kbd> or <kbd>WASD</kbd> D-Pad</span>
           <span><kbd>X</kbd>/<kbd>J</kbd> A</span>
           <span><kbd>Z</kbd>/<kbd>K</kbd> B</span>
