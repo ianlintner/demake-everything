@@ -4,6 +4,14 @@
 
 Take any modern app or game, extract its essential mechanics and capabilities, triage them through a declarative retro hardware contract, build a real era-accurate binary/ROM, and verify it in a headless emulator.
 
+<p align="center">
+  <a href="https://ianlintner.github.io/demake-everything/#blockcraft-gb">
+    <img src="docs/media/blockcraft-gameboy.png" alt="BlockCraft '89 — a 3D voxel sandbox demaked into a 32 KB Game Boy ROM, running in the browser showcase" width="380" />
+  </a>
+  <br />
+  <sub><b>BlockCraft '89</b> — a Minecraft-style 3D voxel sandbox demaked to a real 32 KB DMG Game Boy ROM. Click to play it in your browser.</sub>
+</p>
+
 **Play the Game Boy showcases live in your browser:** [ianlintner.github.io/demake-everything](https://ianlintner.github.io/demake-everything/)
 
 Inspired by the evidence-driven workflow of `morluto/rea` (Reverse Engineer Anything), applied in reverse across eras: **modern software -> retro hardware** (Game Boy, NES, MS-DOS, Windows 3.1, Amiga, and beyond).
