@@ -1,0 +1,597 @@
+/* Demake Everything — Playable Game Boy DMG Web Showcase (powered by binjgb WASM, MIT) */
+"use strict";
+
+(function () {
+  const SCREEN_WIDTH = 160;
+  const SCREEN_HEIGHT = 144;
+  const CPU_TICKS_PER_SECOND = 4194304;
+  const AUDIO_FRAMES = 4096;
+  const AUDIO_LATENCY_SEC = 0.08;
+  const MAX_UPDATE_SEC = 5 / 60;
+  const EVENT_NEW_FRAME = 1;
+  const EVENT_AUDIO_BUFFER_FULL = 2;
+  const EVENT_UNTIL_TICKS = 4;
+  const CGB_COLOR_CURVE = 2;
+
+  const PALETTES = [
+    {
+      name: "DMG Classic",
+      shades: [[155, 188, 15], [139, 172, 15], [48, 98, 48], [15, 56, 15]],
+    },
+    {
+      name: "Pocket Silver",
+      shades: [[224, 232, 224], [160, 176, 160], [80, 96, 80], [24, 32, 24]],
+    },
+    {
+      name: "Amber CRT",
+      shades: [[255, 207, 102], [217, 130, 24], [115, 56, 9], [31, 13, 3]],
+    },
+    {
+      name: "Graphite",
+      shades: [[232, 237, 242], [147, 161, 178], [58, 70, 86], [11, 13, 15]],
+    },
+  ];
+
+  const KEY_TO_BTN = {
+    ArrowUp: "up",
+    KeyW: "up",
+    ArrowDown: "down",
+    KeyS: "down",
+    ArrowLeft: "left",
+    KeyA: "left",
+    ArrowRight: "right",
+    KeyD: "right",
+    KeyX: "a",
+    KeyJ: "a",
+    KeyZ: "b",
+    KeyK: "b",
+    Enter: "start",
+    ShiftLeft: "select",
+    ShiftRight: "select",
+    Tab: "select",
+  };
+
+  const canvas = document.getElementById("gb-canvas");
+  const ctx = canvas.getContext("2d");
+  const imageData = ctx.createImageData(SCREEN_WIDTH, SCREEN_HEIGHT);
+  const overlay = document.getElementById("emu-overlay");
+  const cartTabsEl = document.getElementById("cartridge-tabs");
+  const activeCartLabel = document.getElementById("active-cart-label");
+  const btnAudio = document.getElementById("btn-audio");
+  const btnPalette = document.getElementById("btn-palette");
+  const btnPause = document.getElementById("btn-pause");
+  const btnReset = document.getElementById("btn-reset");
+  const btnDownload = document.getElementById("btn-download");
+  const romUpload = document.getElementById("rom-upload");
+  const dropZone = document.getElementById("drop-zone");
+
+  let binjgbModule = null;
+  let emulator = null;
+  let manifest = null;
+  let currentShowcase = null;
+  let currentRomBuffer = null;
+  let currentRomName = "";
+  let paletteIndex = 0;
+  let audioEnabled = false;
+  let audioCtx = null;
+  let filterAction = "all";
+  let frameCounter = 0;
+
+  function setOverlay(text) {
+    if (text) {
+      overlay.textContent = text;
+      overlay.classList.remove("hidden");
+    } else {
+      overlay.classList.add("hidden");
+    }
+  }
+
+  function getAudioSampleRate() {
+    if (audioCtx) return audioCtx.sampleRate;
+    return 44100;
+  }
+
+  function ensureAudioContext() {
+    if (!audioCtx) {
+      const AudioCtor = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtor) {
+        audioCtx = new AudioCtor({ sampleRate: 44100 });
+      }
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+  }
+
+  function makeWasmBuffer(mod, ptr, size) {
+    return new Uint8Array(mod.HEAP8.buffer, ptr, size);
+  }
+
+  class DmkEmulator {
+    constructor(mod, romArrayBuffer) {
+      this.mod = mod;
+      const size = (romArrayBuffer.byteLength + 0x7fff) & ~0x7fff;
+      this.romPtr = mod._malloc(size);
+      makeWasmBuffer(mod, this.romPtr, size)
+        .fill(0)
+        .set(new Uint8Array(romArrayBuffer));
+
+      const sampleRate = getAudioSampleRate();
+      this.e = mod._emulator_new_simple(
+        this.romPtr,
+        size,
+        sampleRate,
+        AUDIO_FRAMES,
+        CGB_COLOR_CURVE
+      );
+      if (!this.e) {
+        mod._free(this.romPtr);
+        throw new Error("Invalid Game Boy ROM header or size.");
+      }
+
+      this.joypadPtr = mod._joypad_new();
+      mod._emulator_set_default_joypad_callback(this.e, this.joypadPtr);
+
+      this.fbPtr = mod._get_frame_buffer_ptr(this.e);
+      this.fbSize = mod._get_frame_buffer_size(this.e);
+      this.audioPtr = mod._get_audio_buffer_ptr(this.e);
+      this.audioCap = mod._get_audio_buffer_capacity(this.e);
+
+      this.audioStartSec = 0;
+      this.lastRafSec = 0;
+      this.leftoverTicks = 0;
+      this.paused = false;
+      this.rafId = null;
+    }
+
+    setPalette(builtinId) {
+      this.mod._emulator_set_builtin_palette(this.e, builtinId);
+    }
+
+    setButton(name, pressed) {
+      const v = pressed ? 1 : 0;
+      switch (name) {
+        case "up": this.mod._set_joyp_up(this.e, v); break;
+        case "down": this.mod._set_joyp_down(this.e, v); break;
+        case "left": this.mod._set_joyp_left(this.e, v); break;
+        case "right": this.mod._set_joyp_right(this.e, v); break;
+        case "a": this.mod._set_joyp_A(this.e, v); break;
+        case "b": this.mod._set_joyp_B(this.e, v); break;
+        case "start": this.mod._set_joyp_start(this.e, v); break;
+        case "select": this.mod._set_joyp_select(this.e, v); break;
+        default: break;
+      }
+    }
+
+    get ticks() {
+      return this.mod._emulator_get_ticks_f64(this.e);
+    }
+
+    pushAudio() {
+      if (!audioEnabled || !audioCtx || audioCtx.state !== "running") return;
+      const buf = makeWasmBuffer(this.mod, this.audioPtr, this.audioCap);
+      const nowSec = audioCtx.currentTime;
+      const nowPlus = nowSec + AUDIO_LATENCY_SEC;
+      this.audioStartSec = this.audioStartSec || nowPlus;
+      if (this.audioStartSec < nowSec) {
+        this.audioStartSec = nowPlus;
+      }
+      const audioBuf = audioCtx.createBuffer(2, AUDIO_FRAMES, audioCtx.sampleRate);
+      const ch0 = audioBuf.getChannelData(0);
+      const ch1 = audioBuf.getChannelData(1);
+      const vol = 0.45;
+      for (let i = 0; i < AUDIO_FRAMES; i++) {
+        ch0[i] = ((buf[2 * i] - 128) / 128) * vol;
+        ch1[i] = ((buf[2 * i + 1] - 128) / 128) * vol;
+      }
+      const src = audioCtx.createBufferSource();
+      src.buffer = audioBuf;
+      src.connect(audioCtx.destination);
+      src.start(this.audioStartSec);
+      this.audioStartSec += AUDIO_FRAMES / audioCtx.sampleRate;
+    }
+
+    blitFrame() {
+      const fb = makeWasmBuffer(this.mod, this.fbPtr, this.fbSize);
+      const dst = imageData.data;
+      const shades = PALETTES[paletteIndex].shades;
+      for (let i = 0; i < fb.length; i += 4) {
+        const lum = (fb[i] * 30 + fb[i + 1] * 59 + fb[i + 2] * 11) / 100;
+        const idx = lum >= 210 ? 0 : lum >= 128 ? 1 : lum >= 45 ? 2 : 3;
+        const rgb = shades[idx];
+        dst[i] = rgb[0];
+        dst[i + 1] = rgb[1];
+        dst[i + 2] = rgb[2];
+        dst[i + 3] = 255;
+      }
+      ctx.putImageData(imageData, 0, 0);
+      frameCounter += 1;
+    }
+
+    runUntil(targetTicks) {
+      while (true) {
+        const ev = this.mod._emulator_run_until_f64(this.e, targetTicks);
+        if (ev & EVENT_NEW_FRAME) {
+          this.blitFrame();
+        }
+        if (ev & EVENT_AUDIO_BUFFER_FULL) {
+          this.pushAudio();
+        }
+        if (ev & EVENT_UNTIL_TICKS) {
+          break;
+        }
+      }
+    }
+
+    step(ms) {
+      if (this.paused) return;
+      this.rafId = requestAnimationFrame((t) => this.step(t));
+      const nowSec = ms / 1000;
+      const deltaSec = Math.max(nowSec - (this.lastRafSec || nowSec), 0);
+      const deltaTicks = Math.min(deltaSec, MAX_UPDATE_SEC) * CPU_TICKS_PER_SECOND;
+      const target = this.ticks + deltaTicks - this.leftoverTicks;
+      this.runUntil(target);
+      this.leftoverTicks = (this.ticks - target) | 0;
+      this.lastRafSec = nowSec;
+    }
+
+    start() {
+      this.paused = false;
+      this.lastRafSec = 0;
+      this.rafId = requestAnimationFrame((t) => this.step(t));
+    }
+
+    setPaused(flag) {
+      if (this.paused === flag) return;
+      this.paused = flag;
+      if (flag) {
+        if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      } else {
+        this.lastRafSec = 0;
+        this.audioStartSec = 0;
+        this.start();
+      }
+    }
+
+    destroy() {
+      if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+      this.mod._joypad_delete(this.joypadPtr);
+      this.mod._emulator_delete(this.e);
+      this.mod._free(this.romPtr);
+    }
+  }
+
+  function stopEmulator() {
+    if (emulator) {
+      emulator.destroy();
+      emulator = null;
+    }
+  }
+
+  async function bootRomBuffer(romBuffer, label, downloadHref, downloadFilename) {
+    setOverlay("Booting " + label + "...");
+    stopEmulator();
+    currentRomBuffer = romBuffer;
+    currentRomName = label;
+    const shortLabel = label.replace(/\s*\([^)]*\)\s*$/, "").trim();
+    activeCartLabel.textContent = shortLabel.toUpperCase();
+    if (downloadHref) {
+      btnDownload.href = downloadHref;
+      btnDownload.download = downloadFilename || "cartridge.gb";
+      btnDownload.style.display = "inline-flex";
+    } else {
+      btnDownload.style.display = "none";
+    }
+    btnPause.textContent = "Pause";
+    if (!binjgbModule) {
+      binjgbModule = await Binjgb({
+        locateFile: (file) => "./vendor/" + file,
+      });
+    }
+    emulator = new DmkEmulator(binjgbModule, romBuffer);
+    // Advance 1 frame immediately so the LCD shows pixels even before rAF settles
+    emulator.runUntil(emulator.ticks + CPU_TICKS_PER_SECOND / 30);
+    emulator.start();
+    setOverlay("");
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function renderInspector(sc) {
+    document.getElementById("meta-eyebrow").textContent =
+      `${sc.target_name} (${sc.target_era}) · ${sc.source_kind.toUpperCase()} DEMAKE`;
+    document.getElementById("meta-title").textContent = sc.title;
+    document.getElementById("meta-pitch").textContent = sc.pitch;
+    document.getElementById("meta-rom-badge").textContent =
+      `${(sc.rom_bytes / 1024).toFixed(1)} KB / ${sc.max_rom_kb} KB`;
+
+    const counts = sc.summary.dispositions;
+    document.getElementById("stat-strip").innerHTML = `
+      <span class="stat-pill stat-keep">Keep: ${counts.keep}</span>
+      <span class="stat-pill stat-compress">Compress: ${counts.compress}</span>
+      <span class="stat-pill stat-substitute">Substitute: ${counts.substitute}</span>
+      <span class="stat-pill stat-drop">Drop: ${counts.drop}</span>
+    `;
+
+    renderCutSheetPanel(sc);
+    renderControlsPanel(sc);
+    renderQaPanel(sc);
+  }
+
+  function renderCutSheetPanel(sc) {
+    const el = document.getElementById("panel-cutsheet");
+    const actions = ["all", "keep", "compress", "substitute", "drop"];
+    const filtered = filterAction === "all"
+      ? sc.dispositions
+      : sc.dispositions.filter((d) => d.action === filterAction);
+
+    const chips = actions.map((a) => {
+      const label = a === "all" ? `All (${sc.dispositions.length})` : a.toUpperCase();
+      return `<button type="button" class="filter-chip ${filterAction === a ? "active" : ""}" data-filter="${a}">${label}</button>`;
+    }).join("");
+
+    const items = filtered.map((d) => {
+      const caps = (d.requires || []).map((c) => `<span class="cap-tag">requires:${escapeHtml(c)}</span>`).join("");
+      const rep = d.era_replacement
+        ? `<div class="disp-replace"><strong>Retro form:</strong> ${escapeHtml(d.era_replacement)}</div>`
+        : "";
+      return `
+        <article class="disp-item action-${d.action}">
+          <div class="disp-head">
+            <span class="disp-name">${escapeHtml(d.feature_name)}</span>
+            <span class="action-badge ${d.action}">${d.action}</span>
+          </div>
+          ${rep}
+          <p class="disp-rationale">${escapeHtml(d.rationale)}</p>
+          ${caps ? `<div class="cap-row">${caps}</div>` : ""}
+        </article>
+      `;
+    }).join("");
+
+    el.innerHTML = `<div class="filter-row">${chips}</div><div class="disp-list">${items}</div>`;
+    el.querySelectorAll("[data-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        filterAction = btn.dataset.filter;
+        renderCutSheetPanel(sc);
+      });
+    });
+  }
+
+  function renderControlsPanel(sc) {
+    const hw = sc.hardware || {};
+    const disp = sc.display || { width: 160, height: 144, max_colors: 4 };
+    const el = document.getElementById("panel-controls");
+    const rows = sc.controls.map((c) => `
+      <tr>
+        <td><code>${escapeHtml(c.button)}</code></td>
+        <td>${escapeHtml(c.action)}</td>
+        <td style="color: var(--muted)">${escapeHtml(c.replaces || "—")}</td>
+      </tr>
+    `).join("");
+    const loopItems = sc.core_loop.map((s) => `<li>${escapeHtml(s)}</li>`).join("");
+    el.innerHTML = `
+      <div class="spec-grid">
+        <div class="spec-box"><div class="spec-k">CPU</div><div class="spec-v">${escapeHtml(hw.cpu || "SM83")}</div></div>
+        <div class="spec-box"><div class="spec-k">Display</div><div class="spec-v">${disp.width}&times;${disp.height} &middot; ${disp.max_colors} shades</div></div>
+        <div class="spec-box"><div class="spec-k">RAM / ROM</div><div class="spec-v">${hw.ram_kb} KB RAM / ${hw.max_rom_kb} KB ROM</div></div>
+        <div class="spec-box"><div class="spec-k">Audio</div><div class="spec-v">${escapeHtml(hw.audio_channels)} DMG APU channels</div></div>
+      </div>
+      <h3 class="section-h3">Control Mapping</h3>
+      <table class="ctrl-table">
+        <thead><tr><th>DMG Button</th><th>Action</th><th>Replaces</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <h3 class="section-h3">Modern Core Loop</h3>
+      <ol class="loop-list">${loopItems}</ol>
+    `;
+  }
+
+  function renderQaPanel(sc) {
+    const el = document.getElementById("panel-qa");
+    const qa = sc.qa;
+    const pills = qa
+      ? `
+        <div class="qa-banner">
+          <span class="qa-pill">${qa.ok ? "QA PASS" : "QA FAIL"}</span>
+          <span class="qa-pill">${qa.frame_count} Frames Captured</span>
+          <span class="qa-pill">Non-Blank: ${qa.any_non_blank}</span>
+          <span class="qa-pill">Motion: ${qa.any_motion}</span>
+        </div>
+      `
+      : "";
+    const img = sc.contact_sheet_url
+      ? `<img class="qa-sheet" src="./${encodeURI(sc.contact_sheet_url)}" alt="Mesen2 headless QA contact sheet for ${escapeHtml(sc.title)}" />`
+      : `<p class="pitch">No contact sheet bundled for this showcase.</p>`;
+    el.innerHTML = `${pills}${img}`;
+  }
+
+  async function selectShowcase(slug) {
+    const sc = manifest.showcases.find((s) => s.slug === slug) || manifest.showcases[0];
+    if (!sc) return;
+    currentShowcase = sc;
+    filterAction = "all";
+    cartTabsEl.querySelectorAll(".cart-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.slug === sc.slug);
+    });
+    renderInspector(sc);
+    const resp = await fetch("./" + sc.rom_url);
+    if (!resp.ok) {
+      setOverlay("Failed to load ROM: " + sc.rom_url);
+      return;
+    }
+    const buf = await resp.arrayBuffer();
+    await bootRomBuffer(buf, sc.title, "./" + sc.rom_url, sc.rom_filename);
+    if (window.location.hash !== "#" + sc.slug) {
+      history.replaceState(null, "", "#" + sc.slug);
+    }
+  }
+
+  function setVirtualButton(btnName, pressed) {
+    if (emulator) emulator.setButton(btnName, pressed);
+    document.querySelectorAll(`[data-btn="${btnName}"]`).forEach((el) => {
+      el.classList.toggle("pressed", pressed);
+    });
+  }
+
+  // Pointer + touch binding on DMG shell buttons
+  document.querySelectorAll("[data-btn]").forEach((el) => {
+    const btnName = el.dataset.btn;
+    el.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      if (audioEnabled) ensureAudioContext();
+      el.setPointerCapture(ev.pointerId);
+      setVirtualButton(btnName, true);
+    });
+    const release = (ev) => {
+      ev.preventDefault();
+      setVirtualButton(btnName, false);
+    };
+    el.addEventListener("pointerup", release);
+    el.addEventListener("pointercancel", release);
+  });
+
+  // Keyboard binding
+  window.addEventListener("keydown", (ev) => {
+    if (ev.target && ["INPUT", "TEXTAREA"].includes(ev.target.tagName)) return;
+    if (ev.code === "KeyR" && !ev.metaKey && !ev.ctrlKey) {
+      if (currentRomBuffer) {
+        bootRomBuffer(currentRomBuffer, currentRomName, btnDownload.getAttribute("href"), btnDownload.download);
+      }
+      return;
+    }
+    const btnName = KEY_TO_BTN[ev.code];
+    if (btnName) {
+      ev.preventDefault();
+      if (audioEnabled) ensureAudioContext();
+      setVirtualButton(btnName, true);
+    }
+  });
+
+  window.addEventListener("keyup", (ev) => {
+    const btnName = KEY_TO_BTN[ev.code];
+    if (btnName) {
+      ev.preventDefault();
+      setVirtualButton(btnName, false);
+    }
+  });
+
+  // Inspector tabs
+  document.querySelectorAll(".tab-btn").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      const target = tab.dataset.tab;
+      document.querySelectorAll(".tab-btn").forEach((t) => {
+        const active = t.dataset.tab === target;
+        t.classList.toggle("active", active);
+        t.setAttribute("aria-selected", String(active));
+      });
+      document.querySelectorAll(".tab-panel").forEach((p) => {
+        p.classList.toggle("active", p.id === "panel-" + target);
+      });
+    });
+  });
+
+  // Toolbar controls
+  btnAudio.addEventListener("click", () => {
+    audioEnabled = !audioEnabled;
+    if (audioEnabled) ensureAudioContext();
+    btnAudio.setAttribute("aria-pressed", String(audioEnabled));
+    btnAudio.textContent = audioEnabled ? "Sound: On" : "Sound: Off";
+  });
+
+  btnPalette.addEventListener("click", () => {
+    paletteIndex = (paletteIndex + 1) % PALETTES.length;
+    const pal = PALETTES[paletteIndex];
+    btnPalette.textContent = "Palette: " + pal.name;
+    if (emulator) emulator.blitFrame();
+  });
+
+  btnPause.addEventListener("click", () => {
+    if (!emulator) return;
+    const next = !emulator.paused;
+    emulator.setPaused(next);
+    btnPause.textContent = next ? "Resume" : "Pause";
+  });
+
+  btnReset.addEventListener("click", () => {
+    if (currentRomBuffer) {
+      bootRomBuffer(currentRomBuffer, currentRomName, btnDownload.getAttribute("href"), btnDownload.download);
+    }
+  });
+
+  // Custom .gb upload & drag-drop
+  async function loadUserRomFile(file) {
+    const buf = await file.arrayBuffer();
+    await bootRomBuffer(buf, file.name, null, file.name);
+  }
+
+  romUpload.addEventListener("change", (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    if (file) loadUserRomFile(file);
+  });
+
+  dropZone.addEventListener("dragover", (ev) => {
+    ev.preventDefault();
+    dropZone.classList.add("drag-over");
+  });
+  dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drag-over"));
+  dropZone.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    dropZone.classList.remove("drag-over");
+    const file = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+    if (file) loadUserRomFile(file);
+  });
+
+  // Expose lightweight introspection for browser QA
+  window.__dmkShowcase = {
+    get state() {
+      return {
+        slug: currentShowcase ? currentShowcase.slug : null,
+        frames: frameCounter,
+        palette: PALETTES[paletteIndex].name,
+        ready: Boolean(emulator),
+      };
+    },
+    selectShowcase,
+    pressButton(name, ms = 120) {
+      setVirtualButton(name, true);
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          setVirtualButton(name, false);
+          resolve();
+        }, ms);
+      });
+    },
+  };
+
+  async function init() {
+    try {
+      const resp = await fetch("./manifest.json");
+      if (!resp.ok) throw new Error("manifest.json HTTP " + resp.status);
+      manifest = await resp.json();
+      cartTabsEl.innerHTML = manifest.showcases.map((sc) => `
+        <button type="button" class="cart-btn" data-slug="${escapeHtml(sc.slug)}">
+          <span>${escapeHtml(sc.title)}</span>
+          <span class="cart-tag">${escapeHtml(sc.source_kind)}</span>
+        </button>
+      `).join("");
+      cartTabsEl.querySelectorAll(".cart-btn").forEach((btn) => {
+        btn.addEventListener("click", () => selectShowcase(btn.dataset.slug));
+      });
+      const initialSlug = window.location.hash.replace(/^#/, "");
+      await selectShowcase(initialSlug);
+    } catch (err) {
+      console.error(err);
+      setOverlay("Boot error: " + err.message);
+    }
+  }
+
+  init();
+})();

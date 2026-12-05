@@ -1,0 +1,108 @@
+schema_version: "1.0"
+id: agent-chat-gb
+title: "Agent Chat '89 (DMG-01)"
+source_id: agent-chat-2026
+target_id: gameboy
+artifact:
+  rom_path: "build/agent-chat-89.gb"
+  max_rom_kb: 32
+controls:
+  - button: "START"
+    action: "Enter Prompt Hub from Title Screen or launch selected prompt"
+  - button: "UP/DOWN"
+    action: "Move cursor across prompts in Prompt Hub"
+  - button: "LEFT/RIGHT"
+    action: "Cycle route tier override (AUTO / FAST / DEEP / RSCH)"
+  - button: "A"
+    action: "Run prompt, approve tool call at Approval Gate, or advance reply"
+  - button: "B"
+    action: "Deny tool call at Approval Gate, cancel plan, or open Stats / Cut Sheet"
+  - button: "SELECT"
+    action: "Toggle Instrument Panel Dark (inverted DMG) vs Classic Light DMG palette"
+screens:
+  - id: title
+    title: "Title Screen"
+    purpose: "Introduce Agent Chat '89 hardware envelope and controls."
+  - id: menu
+    title: "Prompt Hub"
+    purpose: "Pick a prompt and optional route tier (AUTO/FAST/DEEP/RSCH)."
+  - id: plan
+    title: "Route Decision & Goal Plan"
+    purpose: "Show routed tier/confidence and animate 3-step execution progress."
+  - id: approve
+    title: "Approval Gate"
+    purpose: "Pause consequential tool execution for explicit [A] Approve or [B] Deny."
+  - id: result
+    title: "Agent Reply & Citation"
+    purpose: "Stream final reply via typewriter effect alongside numbered citation."
+  - id: stats
+    title: "Instrument Stats & Cut Sheet"
+    purpose: "Display local counters (runs/approved/denied/tokens) and era cut summary."
+dispositions:
+  - feature_id: typed_routing
+    action: keep
+    rationale: "Deterministic tier/confidence routing fits easily in 8-bit ROM tables and is central to the app's identity."
+  - feature_id: goal_plan_steps
+    action: keep
+    rationale: "3-step plan progress with [OK]/[..] badges maps cleanly to a 20x18 DMG tile screen."
+  - feature_id: approval_gate
+    action: keep
+    rationale: "Fail-closed human-in-the-loop [A] Approve / [B] Deny modal is the signature safety mechanic."
+  - feature_id: claim_citations
+    action: keep
+    rationale: "Compact [1] source/note footer fits on the reply screen with zero network dependency."
+  - feature_id: theme_parity
+    action: keep
+    rationale: "DMG BGP_REG palette flip (0x1B vs 0xE4) delivers instant Dark Graphite vs Light DMG parity on SELECT."
+  - feature_id: prompt_composer
+    action: substitute
+    era_replacement: "Curated 4-prompt D-Pad selector with LEFT/RIGHT tier override."
+    rationale: "Game Boy lacks a full QWERTY keyboard and high-res text editor; menu selection preserves rapid prompt flow."
+  - feature_id: sse_streaming
+    action: substitute
+    era_replacement: "Frame-paced character-by-character typewriter reveal with DMG APU Channel 1 blips."
+    rationale: "Game Boy has no network/HTTP SSE; typewriter rendering recreates streaming feedback locally."
+  - feature_id: llm_gateway
+    action: substitute
+    era_replacement: "Deterministic on-cartridge 8-bit agent table (plus meta 'PING CLOUD API' cut-sheet demo)."
+    rationale: "Switchyard HTTP gateway requires network (unsupported on DMG-01)."
+  - feature_id: telemetry_obs
+    action: substitute
+    era_replacement: "Local Instrument Stats screen tracking runs, approvals, denials, and estimated tokens."
+    rationale: "Prometheus, Grafana, and OTel require network and multitasking; local counters preserve observability spirit."
+  - feature_id: postgres_pgvector
+    action: drop
+    rationale: "Requires external database and network; cartridge session counters suffice for portable single-session demo."
+  - feature_id: redis_cache
+    action: drop
+    rationale: "Requires external database and network; single-user handheld has no distributed rate-limit need."
+  - feature_id: inngest_durable_runs
+    action: drop
+    rationale: "Requires network and background multitasking; plans execute synchronously across VBlank frames."
+  - feature_id: shadow_dom_embed
+    action: drop
+    rationale: "Requires browser DOM; cartridge is a standalone ROM."
+qa_script:
+  - wait: 35
+    capture: "01_title_dark"
+  - hold: ["start"]
+    frames: 4
+  - wait: 10
+    capture: "02_prompt_hub"
+  - hold: ["a"]
+    frames: 4
+  - wait: 16
+    capture: "03_route_plan"
+  - wait: 34
+    capture: "04_approval_gate"
+  - hold: ["a"]
+    frames: 4
+  - wait: 32
+    capture: "05_reply_cited"
+  - hold: ["select"]
+    frames: 4
+  - wait: 6
+  - hold: ["b"]
+    frames: 4
+  - wait: 10
+    capture: "06_stats_light"

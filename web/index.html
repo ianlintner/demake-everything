@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Demake Everything — Playable Game Boy DMG Showcase</title>
+  <meta name="description" content="Play real 32 KB 1989 Game Boy ROMs demaked from modern software and 3D games, right in your browser alongside their deterministic Cut Sheets." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23f59e0b'/%3E%3Crect x='6' y='6' width='20' height='13' rx='2' fill='%230f380f'/%3E%3Ccircle cx='11' cy='25' r='2.5' fill='%23111'/%3E%3Ccircle cx='22' cy='24' r='2.5' fill='%238f1d4c'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-badge">DMK</span>
+        <div>
+          <h1>Demake Everything</h1>
+          <p class="subtitle">Modern software &amp; 3D games &rarr; real 32&nbsp;KB 1989 Game Boy cartridges</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <label class="btn btn-ghost" for="rom-upload" title="Load any local .gb ROM into the emulator">
+          Load .gb ROM
+          <input id="rom-upload" type="file" accept=".gb,.gbc" hidden />
+        </label>
+        <a class="btn btn-primary" href="https://github.com/ianlintner/demake-everything" target="_blank" rel="noopener noreferrer">GitHub Repo &nearr;</a>
+      </div>
+    </header>
+
+    <nav class="cartridge-bar" aria-label="Select Cartridge">
+      <span class="cartridge-label">CARTRIDGE BAY:</span>
+      <div id="cartridge-tabs" class="cartridge-tabs"></div>
+    </nav>
+
+    <main class="workspace">
+      <section class="console-column" aria-label="Playable Game Boy DMG-01 Console">
+        <div class="dmg-shell" id="drop-zone">
+          <div class="dmg-top-grooves">
+            <span></span>
+            <span class="dmg-power-pill">&#9664; OFF &middot; ON &#9654;</span>
+            <span></span>
+          </div>
+
+          <div class="dmg-bezel">
+            <div class="bezel-header">
+              <span class="bezel-stripe"></span>
+              <span class="bezel-text">DOT MATRIX WITH STEREO SOUND</span>
+              <span class="bezel-stripe short"></span>
+            </div>
+            <div class="bezel-body">
+              <div class="battery-indicator">
+                <span class="led on" id="power-led"></span>
+                <span class="led-label">BATTERY</span>
+              </div>
+              <div class="lcd-frame">
+                <canvas id="gb-canvas" width="160" height="144" aria-label="Game Boy DMG screen"></canvas>
+                <div id="emu-overlay" class="emu-overlay hidden">Loading cartridge...</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="dmg-brand-row">
+            <span class="dmg-logo">DMK-01</span>
+            <span class="dmg-tagline" id="active-cart-label">GAME BOY</span>
+          </div>
+
+          <div class="dmg-controls">
+            <div class="dpad" role="group" aria-label="D-Pad">
+              <button type="button" class="dpad-btn dpad-up" data-btn="up" aria-label="Up">&#9650;</button>
+              <button type="button" class="dpad-btn dpad-left" data-btn="left" aria-label="Left">&#9664;</button>
+              <div class="dpad-center" aria-hidden="true"></div>
+              <button type="button" class="dpad-btn dpad-right" data-btn="right" aria-label="Right">&#9654;</button>
+              <button type="button" class="dpad-btn dpad-down" data-btn="down" aria-label="Down">&#9660;</button>
+            </div>
+
+            <div class="ab-cluster" role="group" aria-label="A and B Buttons">
+              <div class="ab-wrap">
+                <button type="button" class="round-btn" data-btn="b" aria-label="B Button">B</button>
+                <span class="btn-caption">B</span>
+              </div>
+              <div class="ab-wrap ab-a">
+                <button type="button" class="round-btn" data-btn="a" aria-label="A Button">A</button>
+                <span class="btn-caption">A</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="meta-buttons" role="group" aria-label="Select and Start">
+            <div class="pill-wrap">
+              <button type="button" class="pill-btn" data-btn="select" aria-label="Select"></button>
+              <span class="pill-caption">SELECT</span>
+            </div>
+            <div class="pill-wrap">
+              <button type="button" class="pill-btn" data-btn="start" aria-label="Start"></button>
+              <span class="pill-caption">START</span>
+            </div>
+          </div>
+
+          <div class="speaker-grille" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span><span></span>
+          </div>
+        </div>
+
+        <div class="emu-toolbar">
+          <button type="button" id="btn-audio" class="tool-btn" aria-pressed="false">Sound: Off</button>
+          <button type="button" id="btn-palette" class="tool-btn">Palette: DMG Classic</button>
+          <button type="button" id="btn-pause" class="tool-btn">Pause</button>
+          <button type="button" id="btn-reset" class="tool-btn">Reset</button>
+          <a id="btn-download" class="tool-btn tool-link" href="#" download>Download .gb</a>
+        </div>
+
+        <div class="kbd-bar">
+          <span><kbd>&larr;&uarr;&darr;&rarr;</kbd> or <kbd>WASD</kbd> D-Pad</span>
+          <span><kbd>X</kbd>/<kbd>J</kbd> A</span>
+          <span><kbd>Z</kbd>/<kbd>K</kbd> B</span>
+          <span><kbd>Enter</kbd> Start</span>
+          <span><kbd>Shift</kbd>/<kbd>Tab</kbd> Select</span>
+        </div>
+      </section>
+
+      <section class="inspector-column" aria-label="Demake Specification and Cut Sheet">
+        <div class="card">
+          <div class="showcase-header">
+            <div>
+              <div class="eyebrow" id="meta-eyebrow">TARGET: GAME BOY DMG-01 (1989)</div>
+              <h2 id="meta-title">Loading...</h2>
+              <p id="meta-pitch" class="pitch"></p>
+            </div>
+            <div class="rom-badge" id="meta-rom-badge">32 KB</div>
+          </div>
+
+          <div class="stat-strip" id="stat-strip"></div>
+
+          <div class="inspector-tabs" role="tablist">
+            <button type="button" class="tab-btn active" data-tab="cutsheet" role="tab" aria-selected="true">Cut Sheet</button>
+            <button type="button" class="tab-btn" data-tab="controls" role="tab" aria-selected="false">Controls &amp; Specs</button>
+            <button type="button" class="tab-btn" data-tab="qa" role="tab" aria-selected="false">Mesen2 QA</button>
+          </div>
+
+          <div id="panel-cutsheet" class="tab-panel active"></div>
+          <div id="panel-controls" class="tab-panel"></div>
+          <div id="panel-qa" class="tab-panel"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>Powered by <strong>Demake Everything (dmk)</strong> &middot; 3-file IR + GBDK-2020 + Mesen2 QA</span>
+      <span>Browser emulation via <a href="https://github.com/binji/binjgb" target="_blank" rel="noopener noreferrer">binjgb</a> (MIT) &middot; MIT Licensed</span>
+    </footer>
+  </div>
+
+  <script src="./vendor/binjgb.js"></script>
+  <script src="./showcase.js"></script>
+</body>
+</html>

@@ -1,0 +1,102 @@
+schema_version: "1.0"
+id: voxel-sandbox-3d
+name: "3D Voxel Sandbox Survival (Minecraft-style 1P)"
+kind: game
+source:
+  type: concept
+  ref: "3D single-player voxel sandbox survival (Minecraft canonical loop)"
+  notes: "Classic 1-player 3D block-breaking, building, crafting, and survival loop demaked from 3D to 2D on DMG-01."
+essence:
+  pitch: "Explore a procedurally generated blocky world, mine terrain and ore, craft materials on a grid, build structures, and survive day/night cycles."
+  core_loop:
+    - "Spawn into a procedural terrain biome with surface trees and underground stone/ore."
+    - "Move through the world and aim at adjacent blocks."
+    - "Break blocks to harvest resources into a hotbar inventory."
+    - "Open crafting to convert raw logs and ore into planks, torches, and upgraded tools."
+    - "Place harvested or crafted blocks to build shelters or bridges."
+    - "Survive the day/night cycle and patrolling hostile mobs."
+  visual_identity: "Iconic pixelated voxel blocks (grass, dirt, stone, ore, wood, leaves, planks, torch), blocky explorer avatar, bottom hotbar HUD."
+  audio_identity: "Tactile block-break crunch, placement thud, jump step, and crafting chime."
+  screens:
+    - "Title Screen"
+    - "Playable World + Hotbar HUD"
+    - "2x2 Pocket Crafting Overlay"
+features:
+  - id: voxel_world_3d
+    name: "3D Voxel World Rendering"
+    description: "Renders a 3D cube-grid world in perspective with lighting and depth."
+    priority: core
+    requires: [gpu_3d]
+    evidence: "Core 3D first-person voxel engine (OpenGL/DirectX/WebGL cube chunks)."
+  - id: fp_mouse_look
+    name: "First-Person 3D Camera & Mouse Look"
+    description: "Free 360-degree pitch/yaw aiming with pointer raycasting onto block faces."
+    priority: core
+    requires: [gpu_3d, pointer]
+    evidence: "Standard mouse-look + WASD 3D raycast interaction model."
+  - id: procedural_terrain
+    name: "Procedural Terrain, Trees & Ores"
+    description: "Generates hills, grass/dirt topsoil, trees, underground stone, ore veins, and bedrock."
+    priority: core
+    requires: []
+    evidence: "Seeded heightmap + tree/ore placement loop."
+  - id: block_mining
+    name: "Block Mining & Resource Drops"
+    description: "Breaks targeted solid blocks and adds harvested items to player inventory."
+    priority: core
+    requires: []
+    evidence: "Primary sandbox harvesting mechanic."
+  - id: block_placement
+    name: "Block Placement & Building"
+    description: "Places selected inventory blocks into empty adjacent tiles to build structures."
+    priority: core
+    requires: []
+    evidence: "Primary sandbox construction mechanic."
+  - id: hotbar_inventory
+    name: "Hotbar & Resource Inventory"
+    description: "Quick-switch hotbar holding pickaxe and stackable block counts."
+    priority: core
+    requires: []
+    evidence: "Bottom HUD bar for tool/block selection."
+  - id: pocket_crafting
+    name: "2x2 Pocket Crafting"
+    description: "Converts raw wood/stone/ore into planks, torches, and upgraded pickaxes."
+    priority: core
+    requires: []
+    evidence: "Core progression loop from wood -> planks -> tools/torches."
+  - id: day_night_cycle
+    name: "Day/Night Cycle"
+    description: "Cycles ambient world brightness between daylight, dusk, and night."
+    priority: enhance
+    requires: []
+    evidence: "Time-of-day sky/lighting progression."
+  - id: hostile_mob
+    name: "Patrolling Hostile Mob"
+    description: "Surface mob that hops toward the player and can be defeated with a tool."
+    priority: enhance
+    requires: []
+    evidence: "Basic survival tension (slime/creeper archetype)."
+  - id: infinite_chunk_saves
+    name: "Infinite Streaming Worlds & Region Save Files"
+    description: "Streams unbounded chunks to disk region files across gigabytes of storage."
+    priority: enhance
+    requires: [filesystem]
+    evidence: "Anvil region files on disk."
+  - id: multiplayer_realms
+    name: "Online Multiplayer / Realms"
+    description: "Synchronizes block edits and players over TCP/UDP servers."
+    priority: flavor
+    requires: [network, auth]
+    evidence: "Client-server multiplayer protocol."
+  - id: chat_commands
+    name: "Slash Commands & Text Chat"
+    description: "Freeform keyboard chat console and admin slash commands."
+    priority: flavor
+    requires: [keyboard_full, network]
+    evidence: "In-game chat overlay."
+  - id: spatial_3d_audio
+    name: "3D Positional Audio & Orchestral Soundtrack"
+    description: "Streams stereo ambient piano tracks and 3D-attenuated sound effects."
+    priority: flavor
+    requires: [audio_voice]
+    evidence: "OpenAL stereo/positional audio engine."
