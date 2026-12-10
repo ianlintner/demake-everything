@@ -22,6 +22,9 @@ Approving this document locks the scope for the first kanban cut (see [Proposed 
 5. Nothing unredistributable in the repo or on Pages: no proprietary BIOS, Kickstart, KERNAL, Windows or VMS images.
 6. The web hub bundles only permissively licensed emulator cores (MIT, BSD, Apache, zlib). GPL cores are
    fine on the QA server, which is not distributed.
+7. Browser first. The aim is that every planned target ends up playable in the page, through WebAssembly
+   builds of permissive cores or our own TypeScript cores. A target may ship first with a download and a
+   captured clip, but that is a stopgap, not the end state (owner decision, 2026-12-10).
 
 ---
 
@@ -36,9 +39,9 @@ in-browser player, wave.
 |---|---|---|---|---|---|---|---|
 | `snes` | Super Nintendo | 1990 | 256x224, 256 colours, 4 layers, 12 buttons, SRAM | PVSnesLib 4.8.0 | Mesen2 | LakeSnes (MIT, checked), swap in flight | **Shipped** |
 | `nes` | Nintendo Entertainment System | 1983 | 256x240, 25 colours on screen, 8 sprites per line, 2 KB RAM | cc65 (zlib, checked) | Mesen2 | jsnes (Apache-2.0, checked) or NesJs (MIT, checked) | 1 |
-| `sms` | Sega Master System | 1985 | 256x192, 32 of 64 colours, 2 buttons | GBDK-2020 `sms` port | Mesen2 | none permissive found (jsSMS and Gearsystem are GPL-3.0, checked) | 1 |
+| `sms` | Sega Master System | 1985 | 256x192, 32 of 64 colours, 2 buttons | GBDK-2020 `sms` port | Mesen2 | none permissive found (jsSMS and Gearsystem are GPL-3.0, checked); own core later (C14) | 1 |
 | `pcengine` | PC Engine / TurboGrafx-16 | 1987 | 8-bit CPU with 16-bit video, 482 colours, 2 buttons | HuC or cc65 `pce` | Mesen2 | jspce (MIT, checked; quality unverified) | 2 |
-| `genesis` | Sega Mega Drive / Genesis | 1988 | 320x224, 61 of 512 colours, FM synth, 3 or 6 buttons | SGDK (MIT, checked) | BlastEm or MAME | none permissive found (jgenesis is GPL-3.0, checked) | 2 |
+| `genesis` | Sega Mega Drive / Genesis | 1988 | 320x224, 61 of 512 colours, FM synth, 3 or 6 buttons | SGDK (MIT, checked) | BlastEm or MAME | none permissive found (jgenesis is GPL-3.0, checked); own core later (C14) | 2 |
 | `atari2600` | Atari 2600 (VCS) | 1977 | 128 bytes of RAM, no framebuffer, 2 sprites, 1 button | cc65 `atari2600` or dasm | Stella or MAME | 6502.ts / Stellerator (MIT, checked) | 2 |
 | `atari7800` | Atari 7800 | 1986 | display-list sprites, 2 buttons | cc65 `atari7800` | MAME | none known | 3 |
 | `colecovision` | ColecoVision | 1982 | 256x192, 16 colours, keypad controller | SDCC or z88dk | MAME | blocked: needs a BIOS ROM | Stretch |
@@ -55,7 +58,7 @@ in-browser player, wave.
 |---|---|---|---|---|---|---|---|
 | `gameboy` | Game Boy (DMG) | 1989 | 160x144, 4 shades, 8 buttons | GBDK-2020 | Mesen2 | binjgb (MIT, checked) | **Shipped** |
 | `gbc` | Game Boy Color | 1998 | 160x144, 56 colours, double-speed CPU | GBDK-2020 | Mesen2 | binjgb (already vendored) | 1 |
-| `gamegear` | Sega Game Gear | 1990 | 160x144, 32 of 4096 colours | GBDK-2020 `gg` port | Mesen2 | none permissive found | 1 |
+| `gamegear` | Sega Game Gear | 1990 | 160x144, 32 of 4096 colours | GBDK-2020 `gg` port | Mesen2 | none permissive found; shares the `sms` core later (C14) | 1 |
 | `gba` | Game Boy Advance | 2001 | 240x160, 15-bit colour, affine layers, 10 buttons | devkitARM + libtonc, or Butano | Mesen2 | mGBA (MPL-2.0, checked; owner call D1) | 2 |
 | `lynx` | Atari Lynx | 1989 | 160x102, hardware sprite scaling | cc65 `lynx` | MAME | none known | Stretch |
 | `wonderswan` | WonderSwan | 1999 | 224x144, plays upright or sideways | Wonderful toolchain | Mesen2 | none known | Stretch |
@@ -148,7 +151,7 @@ in the browser. Only redistributable OS images ship.
 | `unix-v7` | Research Unix 7th Edition, PDP-11/45 | 1979 | Bourne shell, `make`, pipes | same: to verify | 2 |
 | `bsd-211` | 2.11BSD, PDP-11 | 1991 | `vi` and curses on a VT100 | BSD: to verify | 3 |
 | `bsd-43` | 4.3BSD, VAX-11/780 | 1986 | sockets exist but stay local; job control; curses | BSD: to verify | 3 |
-| `vms` | VAX/VMS style system | 1977 | DCL command procedures, `$` prompt, versioned files | not redistributable: owner call D2 | 3 |
+| `vms` | VAX/VMS style system | 1977 | DCL command procedures, `$` prompt, versioned files | not redistributable: clean-room DCL-style shell (decided, D2) | 3 |
 | `cpm` | CP/M 2.2, Z80 | 1979 | `.COM` programs on an 80x24 terminal, 64 KB | to verify; RunCPM (MIT, checked) as the runner | 2 |
 | `pdp8` | PDP-8 with a teleprinter | 1965 | 12-bit words, 4K of core, FOCAL or assembler | to verify | 3 |
 | `altair` | Altair 8800 class front panel | 1975 | toggle switches and LEDs, then a teleprinter | Tiny BASIC variants: to verify | 3 |
@@ -207,7 +210,13 @@ Features are numbered so tickets can cite them.
 - **C9** Original, generic shell art per machine. No logos or trademarks.
 - **C10** Deep links, offline support, a page-weight budget enforced in CI.
 - **C11** Reduced-motion and mute defaults honoured everywhere.
-- **C12** Fallback for platforms with no permissive core: download, contact sheet and a captured clip (owner call D1).
+- **C12** Stopgap for platforms with no permissive core yet: download, contact sheet and a captured clip.
+- **C13** WebAssembly builds of permissive C cores behind the C2 interface: LakeSnes, SIMH, floooh/chips, and others the licence audit clears.
+- **C14** Our own TypeScript or WebAssembly cores where no permissive one exists, starting with the Sega 8-bit
+  machines (`sms` and `gamegear` share one CPU, video chip and sound chip), then `genesis`. Each core is
+  checked against the QA server's emulator: same ROM, same inputs, matching frames.
+- **C15** Adopt instead of build when a permissive core appears or an in-progress one matures. The licence audit keeps a watch list.
+- **C16** A core test kit: our own test ROMs per platform (CPU, video timing, sound, input) so C13 to C15 cores are verified the same way.
 
 ### D. Teleprinter Room (the `tty-asr33` simulator)
 
@@ -317,17 +326,30 @@ and to be split when cut.
 | 12 | `HUB` | C1, C2, C5 to C12: gallery, era switcher, input, saves | M | 5 |
 | 13 | `WAVE-3` | Long tail from the tables, cut one platform at a time | L | 11 |
 | 14 | `SHOWCASES-2` | H2 to H10 | L | 7, 8 |
+| 15 | `WEB-CORES` | C13 to C16: browser players for targets with no permissive core, Sega 8-bit first, then `genesis`; later work | L | 1, 5, 12 |
 
 Recommended first cut: epics 1 to 4. They need no new QA hosts and no spending.
 
 ## Owner decisions needed
 
-- **D1 Web players without a permissive core.** Sega 8-bit and 16-bit, Amiga, Atari ST, BBC, MSX and Mac have none found so far. Options: (a) download plus captured clip only, recommended; (b) allow MPL-2.0 so `gba` can use mGBA; (c) allow GPL cores loaded from a third-party CDN, as the SNES player does today.
-- **D2 VMS.** The OS cannot be shipped. Options: (a) a clean-room DCL-flavoured shell that runs our own programs, recommended; (b) bring-your-own image, not on Pages; (c) drop it.
+- **D1 Web players without a permissive core. Decided 2026-12-10.** Ship those targets first with a download
+  and a captured clip. Browser players for them are later work (epic `WEB-CORES`): build our own, build on
+  permissive work, or adopt one that is in progress. Still open under D1: whether MPL-2.0 is acceptable, which
+  would let `gba` use mGBA.
+- **D2 VMS. Decided 2026-12-10.** A clean-room DCL-flavoured shell that runs our own programs. If the licence
+  audit finds an openly redistributable alternative, it may be used instead.
 - **D3 16-bit windowed desktop.** Windows 3.x cannot be shipped. Options: (a) target a free GEM-style desktop on FreeDOS, recommended; (b) build Win16 executables and verify them only on a private image; (c) drop it.
 - **D4 First cut.** Epics 1 to 4 as recommended, or a different starting set.
 - **D5 3D-era consoles.** `ps1`, `n64` and `saturn` are stretch. In or out of this program?
 - **D6 Program tracking.** Run this as a program under `~/lab/programs/demake-everything` with its own board, like the other long-running projects?
+
+## Decision log
+
+- 2026-12-10, owner: VMS uses the recommended clean-room shell, or an open option if one exists (D2).
+- 2026-12-10, owner: a web emulator for the Sega machines can be built by us or on existing or in-progress
+  work, as later work (D1, epic `WEB-CORES`).
+- 2026-12-10, owner: as many targets as possible should run in the browser, using WebAssembly or
+  TypeScript cores as needed (ground rule 7).
 
 ## Not planned
 
