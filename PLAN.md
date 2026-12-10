@@ -36,3 +36,7 @@ Build a clean, agent-agnostic framework for taking any modern app or game and de
 ### Phase 4 — Community Target Packs
 - NES (`cc65` / `create-nes-game` + `emu-qa` / `rgqa`).
 - Amiga (`vbcc` + `FS-UAE`), Atari 2600 (`dasm` + `Stella`), C64 (`cc65` + `VICE`), Palm OS.
+
+## Platform and feature roadmap
+
+The full proposed platform catalogue, feature list and epic order is in [docs/ROADMAP.md](docs/ROADMAP.md).
