@@ -56,8 +56,8 @@ in-browser player, wave.
 
 | id | Machine | Year | Defining limits | Toolchain | QA | Web player | Wave |
 |---|---|---|---|---|---|---|---|
-| `gameboy` | Game Boy (DMG) | 1989 | 160x144, 4 shades, 8 buttons | GBDK-2020 | Mesen2 | binjgb blocked: bootstrap palette data | **Shipped** |
-| `gbc` | Game Boy Color | 1998 | 160x144, 56 colours, double-speed CPU | GBDK-2020 | Mesen2 | binjgb blocked: bootstrap palette data | 1 |
+| `gameboy` | Game Boy (DMG) | 1989 | 160x144, 4 shades, 8 buttons | GBDK-2020 | Mesen2 | binjgb patched build (original palettes) | **Shipped** |
+| `gbc` | Game Boy Color | 1998 | 160x144, 56 colours, double-speed CPU | GBDK-2020 | Mesen2 | binjgb patched build; GBC not wired up | 1 |
 | `gamegear` | Sega Game Gear | 1990 | 160x144, 32 of 4096 colours | GBDK-2020 `gg` port | Mesen2 | No bundle; shares future SMS core (C14) | 1 |
 | `gba` | Game Boy Advance | 2001 | 240x160, 15-bit colour, affine layers, 10 buttons | devkitARM + libtonc, or Butano | Mesen2 | mGBA (MPL-2.0): link out only; D1 open | 2 |
 | `lynx` | Atari Lynx | 1989 | 160x102, hardware sprite scaling | cc65 `lynx` | MAME | Not audited (stretch) | Stretch |

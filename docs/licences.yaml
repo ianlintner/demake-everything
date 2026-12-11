@@ -8,13 +8,20 @@
   ref: 666cb0c8cd52b9a34fcea8f4b3ff00f26dcba447
   evidence: https://github.com/binji/binjgb/blob/666cb0c8cd52b9a34fcea8f4b3ff00f26dcba447/LICENSE
   read_on: '2026-12-11'
-  contains: CGB bootstrap-derived palette data; no executable boot ROM found.
-  verdict: blocked
-  notes: Ben Smith's code grant requires retaining the notice. No separate grant verified for the palette
-    collection; rebuild with original palettes and audit again before bundling.
+  contains: 'Patched build only (tools/binjgb): upstream src/builtin-palettes.def (CGB bootstrap palette
+    colours) deleted and replaced by six original palettes; absence checked by hash windows in
+    tests/test_binjgb.py. Compiled sources (memory, common, emulator, joypad, rewind, wrapper) inspected: no
+    boot ROM, logo bitmap or font (logo is a checksum; the tom-thumb font is only in the SDL front end,
+    not compiled); remaining tables are numeric emulation data (timer masks, noise divisors, colour curves
+    credited to SameBoy and gambatte in comments).'
+  verdict: bundle
+  notes: Only the build made by tools/binjgb/build.sh at the pin, with the palette patch. The stock upstream
+    docs/binjgb.wasm stays blocked (bootstrap palette data). Preserve LICENSE.binjgb with its modification
+    note. Rebuild and re-inspect when the pin changes.
   vendor_files:
   - binjgb.js
   - binjgb.wasm
+  - binjgb.build.json
   - LICENSE.binjgb
   vendor_notice: LICENSE.binjgb
 - id: lakesnes
