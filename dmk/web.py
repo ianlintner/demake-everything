@@ -9,6 +9,15 @@ from typing import Any
 from dmk.validator import REPO_ROOT, load_target_platform, load_yaml, validate_demake
 
 WEB_SRC_DIR = REPO_ROOT / "web"
+# Vendored emulator cores that every generated site must carry.
+REQUIRED_VENDOR_FILES = (
+    "lakesnes.js",
+    "lakesnes.wasm",
+    "LICENSE.lakesnes",
+    "lakesnes.build.json",
+)
+# Local build scratch that must never be published.
+IGNORED_NAMES = shutil.ignore_patterns(".scratch", ".worktrees", "__pycache__", ".DS_Store")
 SHOWCASES_DIR = REPO_ROOT / "showcases"
 
 
@@ -104,15 +113,21 @@ def build_web_showcase(
     src_web = web_src_dir or WEB_SRC_DIR
     src_showcases = showcases_dir or SHOWCASES_DIR
 
+    missing = [n for n in REQUIRED_VENDOR_FILES if not (src_web / "vendor" / n).is_file()]
+    if missing:
+        raise ValueError(f"vendored LakeSnes files missing from {src_web / 'vendor'}: {', '.join(missing)}")
+
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Copy static web shell & vendored MIT binjgb WASM core
+    # Copy static web shell & vendored MIT cores (binjgb, LakeSnes), skipping local scratch
     for item in src_web.iterdir():
+        if item.name in (".scratch", ".worktrees", "__pycache__", ".DS_Store"):
+            continue
         dst = out_dir / item.name
         if item.is_dir():
-            shutil.copytree(item, dst)
+            shutil.copytree(item, dst, ignore=IGNORED_NAMES)
         else:
             shutil.copy2(item, dst)
 
