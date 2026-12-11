@@ -51,6 +51,13 @@
       "path": "tools/lakesnes/patches/0001-remove-boot-rom-window.patch",
       "sha256": "b309308cd5c66d639fac1d6ee4f2ee49eacb53a1ba63fe3e1f344de6726e1c05",
       "license": "MIT"
+    },
+    {
+      "path": "tools/lakesnes/patches/0002-native-ipl-upload.patch",
+      "sha256": "b0886acf26beb91e8a12186b67a38e6556d88e64f269f9362497687277360936",
+      "license": "MIT",
+      "protocol_url": "https://snes.nesdev.org/wiki/Booting_the_SPC700",
+      "note": "Original MIT code written from the published protocol description only."
     }
   ],
   "outputs": {
@@ -59,18 +66,18 @@
       "bytes": 11960
     },
     "lakesnes.wasm": {
-      "sha256": "e25c90df9b2c1de4260a0801ce157640a5a04a4e02b002dbbbea590963ad3078",
-      "bytes": 90526
+      "sha256": "9b0fcee9c84faff6a2eac854285265a0105f1345579622fd1cca43e3a74a3800",
+      "bytes": 90943
     }
   },
   "builds": [
     {
       "lakesnes.js": "a57a3e626e49e8e813b3e91571d466a14d984f7aecf42b77741750bb6cccc643",
-      "lakesnes.wasm": "e25c90df9b2c1de4260a0801ce157640a5a04a4e02b002dbbbea590963ad3078"
+      "lakesnes.wasm": "9b0fcee9c84faff6a2eac854285265a0105f1345579622fd1cca43e3a74a3800"
     },
     {
       "lakesnes.js": "a57a3e626e49e8e813b3e91571d466a14d984f7aecf42b77741750bb6cccc643",
-      "lakesnes.wasm": "e25c90df9b2c1de4260a0801ce157640a5a04a4e02b002dbbbea590963ad3078"
+      "lakesnes.wasm": "9b0fcee9c84faff6a2eac854285265a0105f1345579622fd1cca43e3a74a3800"
     }
   ]
 }

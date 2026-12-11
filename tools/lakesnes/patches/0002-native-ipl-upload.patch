@@ -1,0 +1,142 @@
+Native four-port upload handshake replacing the SPC boot ROM.
+
+Original MIT-licensed code (see web/vendor/LICENSE.lakesnes), written only from the
+published protocol description: https://snes.nesdev.org/wiki/Booting_the_SPC700
+No disassembly, other emulator or ROM contents were consulted.
+
+--- a/snes/apu.h
++++ b/snes/apu.h
+@@ -31,12 +31,22 @@
+   uint8_t inPorts[6]; // includes 2 bytes of ram
+   uint8_t outPorts[4];
+   Timer timer[3];
++  // Native four-port upload handshake that stands in for the boot ROM.
++  // Written from the published protocol description at
++  // https://snes.nesdev.org/wiki/Booting_the_SPC700 (MIT, see LICENSE.lakesnes).
++  bool iplActive;  // true until the uploaded program is started
++  bool iplBlock;   // a destination address has been accepted
++  uint8_t iplEcho; // last port 0 value acknowledged to the main CPU
++  uint8_t iplNext; // next expected data index within the block
++  uint16_t iplAdr; // next destination address
++  uint32_t iplSig; // port 0-3 values seen by the previous poll
+ };
+ 
+ Apu* apu_init(Snes* snes);
+ void apu_free(Apu* apu);
+ void apu_reset(Apu* apu);
+ void apu_handleState(Apu* apu, StateHandler* sh);
++void apu_iplPoll(Apu* apu);
+ int apu_runCycles(Apu* apu, int wantedCycles);
+ uint8_t apu_read(Apu* apu, uint16_t adr);
+ void apu_write(Apu* apu, uint16_t adr, uint8_t val);
+--- a/snes/apu.c
++++ b/snes/apu.c
+@@ -13,6 +13,8 @@
+ 
+ 
+ static void apu_cycle(Apu* apu);
++static void apu_iplStart(Apu* apu);
++static void apu_iplRun(Apu* apu, uint16_t adr);
+ 
+ Apu* apu_init(Snes* snes) {
+   Apu* apu = malloc(sizeof(Apu));
+@@ -45,10 +47,83 @@
+     apu->timer[i].counter = 0;
+     apu->timer[i].enabled = false;
+   }
++  apu_iplStart(apu);
++}
++
++// Native upload handshake (replaces the boot ROM, no ROM bytes are present).
++// Protocol: https://snes.nesdev.org/wiki/Booting_the_SPC700
++//  - at start the APU shows $AA on port 0 and $BB on port 1;
++//  - the first command is $CC on port 0 with a destination address on ports 2/3
++//    and a non-zero port 1 (zero would start the program);
++//  - each data byte goes to port 1 with a running index (0, 1, 2, ...) on port 0,
++//    and the APU echoes the index back on port 0 after storing the byte;
++//  - a new command is a port 0 value that is not the next index, with the address on
++//    ports 2/3: port 1 non-zero starts a new block, port 1 zero starts the program there.
++// Limitations: the exchange completes on the main CPU's second port access after a change,
++// so its timing is not that of the original; the handshake is not run as SPC code, so the ROM window at
++// $ffc0 is not readable and a program cannot jump back into the boot code.
++static void apu_iplStart(Apu* apu) {
++  apu->iplActive = true;
++  apu->iplBlock = false;
++  apu->iplEcho = 0;
++  apu->iplNext = 0;
++  apu->iplAdr = 0;
++  apu->iplSig = 0;
++  apu->outPorts[0] = 0xaa;
++  apu->outPorts[1] = 0xbb;
++}
++
++static void apu_iplRun(Apu* apu, uint16_t adr) {
++  Spc* spc = apu->spc;
++  apu->iplActive = false;
++  spc->a = 0;
++  spc->x = 0;
++  spc->y = 0;
++  spc->sp = 0xef; // the protocol page does not specify the stack pointer; programs set their own
++  spc->pc = adr;
++  spc->c = spc->z = spc->v = spc->n = spc->i = spc->h = spc->p = spc->b = false;
++  spc->stopped = false;
++  spc->resetWanted = false;
++}
++
++void apu_iplPoll(Apu* apu) {
++  if(!apu->iplActive) return;
++  uint8_t cmd = apu->inPorts[0];
++  if(cmd == apu->iplEcho) return; // nothing new from the main CPU
++  // The main CPU may write the ports one after another (a 16-bit store writes port 0 first),
++  // so act only once the four values have stayed unchanged between two polls.
++  uint32_t sig = cmd | (apu->inPorts[1] << 8) | (apu->inPorts[2] << 16) | ((uint32_t) apu->inPorts[3] << 24);
++  if(sig != apu->iplSig) {
++    apu->iplSig = sig;
++    return;
++  }
++  if(!apu->iplBlock && cmd != 0xcc) return; // the first command must be $cc
++  if(apu->iplBlock && cmd == apu->iplNext) {
++    // data byte: store it (through apu_write so I/O registers such as $f2/$f3 work), echo the index
++    apu_write(apu, apu->iplAdr++, apu->inPorts[1]);
++    apu->iplNext++;
++    apu->iplEcho = cmd;
++    apu->outPorts[0] = cmd;
++    return;
++  }
++  // command: new block (port 1 non-zero) or start the program (port 1 zero)
++  uint16_t adr = apu->inPorts[2] | (apu->inPorts[3] << 8);
++  apu->iplEcho = cmd;
++  apu->outPorts[0] = cmd;
++  if(apu->inPorts[1] != 0) {
++    apu->iplBlock = true;
++    apu->iplAdr = adr;
++    apu->iplNext = 0;
++  } else {
++    apu_iplRun(apu, adr);
++  }
+ }
+ 
+ void apu_handleState(Apu* apu, StateHandler* sh) {
+-  sh_handleBools(sh, &apu->romReadable, NULL);
++  sh_handleBools(sh, &apu->romReadable, &apu->iplActive, &apu->iplBlock, NULL);
++  sh_handleBytes(sh, &apu->iplEcho, &apu->iplNext, NULL);
++  sh_handleWords(sh, &apu->iplAdr, NULL);
++  sh_handleInts(sh, &apu->iplSig, NULL);
+   sh_handleBytes(sh,
+     &apu->dspAdr, &apu->inPorts[0], &apu->inPorts[1], &apu->inPorts[2], &apu->inPorts[3], &apu->inPorts[4],
+     &apu->inPorts[5], &apu->outPorts[0], &apu->outPorts[1], &apu->outPorts[2], &apu->outPorts[3], NULL
+@@ -65,6 +140,14 @@
+ }
+ 
+ int apu_runCycles(Apu* apu, int wantedCycles) {
++  if(apu->iplActive) {
++    apu_iplPoll(apu);
++    if(apu->iplActive) {
++      // no SPC code is running yet: only keep the DSP and timers ticking
++      for(int i = 0; i < wantedCycles; i++) apu_cycle(apu);
++      return wantedCycles;
++    }
++  }
+   int runCycles = 0;
+   uint32_t startCycles = apu->cycles;
+   while(runCycles < wantedCycles) {

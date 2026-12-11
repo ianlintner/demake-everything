@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Build the LakeSnes WebAssembly core into web/vendor (core only, no SDL).
+# Usage: build.sh [--prepare-only]   (prints the prepared work dir, skips the compile)
 # Needs: git, patch, python3, a docker-compatible CLI with the emsdk image cached.
 set -euo pipefail
 
@@ -23,7 +24,9 @@ cleanup() {
     "$SCRATCH"/build.*) if [ -d "$WORK" ]; then rm -rf -- "$WORK"; fi ;;
   esac
 }
-trap cleanup EXIT
+PREPARE_ONLY=0
+if [ "${1:-}" = "--prepare-only" ]; then PREPARE_ONLY=1; fi
+trap '[ "$PREPARE_ONLY" = 1 ] || cleanup' EXIT
 
 SOURCES=(snes/spc.c snes/dsp.c snes/apu.c snes/cpu.c snes/dma.c snes/ppu.c snes/cart.c
          snes/input.c snes/statehandler.c snes/snes.c snes/snes_other.c)
@@ -53,6 +56,12 @@ for p in "${PATCHES[@]}"; do
 done
 if grep -q 'bootRom' "$WORK/src/snes/apu.c"; then echo "boot array reference remains" >&2; exit 1; fi
 cp "$HERE/shim.c" "$WORK/src/shim.c"
+
+if [ "$PREPARE_ONLY" = 1 ]; then
+  # Leave the stripped and patched tree in place and print its work dir on stdout.
+  echo "$WORK"
+  exit 0
+fi
 
 compile() {
   local out=$1
