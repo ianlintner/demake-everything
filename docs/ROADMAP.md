@@ -345,6 +345,8 @@ Recommended first cut: epics 1 to 4. They need no new QA hosts and no spending.
 
 ## Decision log
 
+- 2026-12-10, owner approval of PR #2: D3 is option (a), a free GEM-style desktop on FreeDOS; D4, the first cut, is epics 1 to 4. D6: tracked as a program with its own board.
+
 - 2026-12-10, owner: VMS uses the recommended clean-room shell, or an open option if one exists (D2).
 - 2026-12-10, owner: a web emulator for the Sega machines can be built by us or on existing or in-progress
   work, as later work (D1, epic `WEB-CORES`).

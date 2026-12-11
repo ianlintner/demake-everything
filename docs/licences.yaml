@@ -1,0 +1,14 @@
+# Partial audit; unlisted components have no clearance.
+- id: binjgb
+  kind: web_core
+  used_by: [gameboy, gbc]
+  upstream: https://github.com/binji/binjgb
+  licence: MIT
+  ref: 666cb0c8cd52b9a34fcea8f4b3ff00f26dcba447
+  evidence: https://github.com/binji/binjgb/blob/666cb0c8cd52b9a34fcea8f4b3ff00f26dcba447/LICENSE
+  read_on: '2026-12-11'
+  contains: CGB bootstrap-derived palette data; no executable boot ROM found.
+  verdict: blocked
+  notes: Ben Smith's code grant requires retaining the notice. No separate grant verified for the palette collection; rebuild with original palettes and audit again before bundling.
+  vendor_files: [binjgb.js, binjgb.wasm, LICENSE.binjgb]
+  vendor_notice: LICENSE.binjgb
