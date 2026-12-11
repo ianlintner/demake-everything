@@ -38,9 +38,9 @@ class TestSpecExamples(unittest.TestCase):
                 self.assertTrue(any(d is not None for d in docs), f"{SPEC.name}:{line}: empty yaml block")
 
     def test_every_json_block_parses(self) -> None:
-        for lang, line, body in self.blocks:
-            if lang != "json":
-                continue
+        json_blocks = [b for b in self.blocks if b[0] == "json"]
+        self.assertGreaterEqual(len(json_blocks), 3, "expected JSON Schema fragments in the spec")
+        for _, line, body in json_blocks:
             with self.subTest(line=line):
                 try:
                     json.loads(body)

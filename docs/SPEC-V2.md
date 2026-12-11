@@ -39,9 +39,11 @@ separate cursor keys). The layout lives inline in the platform; the `layout` id 
 | `pointer` | platform has `pointer` | value is `MOVE` or one of `pointer.buttons` |
 | `text` | platform has `keyboard` | value is `char` or `line`: free typing, checked against `display.charset` in QA |
 
-Chord grammar for `button` and `key`: `+` means pressed together, `/` means alternatives. `CTRL+C` and
-`UP/DOWN` are both legal; every part must be valid. The error names the control field, the bad part and
-the device, e.g. `controls[3].key: 'F11' is not a key on layout pc-83`.
+Chord grammar for `button` and `key`: `+` means pressed together, `/` means alternatives, and `+` binds
+tighter, so `CTRL+C/CTRL+X` is `(CTRL+C)` or `(CTRL+X)`. There are no parentheses. `CTRL+C` and
+`UP/DOWN` are both legal; every part must be valid. `MOVE` is reserved for pointer motion: it may not
+appear in `pointer.buttons` (validator error), so a pointer control is never ambiguous. The error names
+the control field, the bad part and the device, e.g. `controls[3].key: 'F11' is not a key on layout pc-83`.
 
 Cross-checks with `capabilities` (errors in 2.0): a `keyboard` requires `keyboard_full` other than `none`;
 a `pointer` requires `capabilities.pointer` other than `none`, and the reverse.
@@ -94,7 +96,7 @@ by `if`/`then` in the schema; the other rules are in the validator.
 | `window_gui` | as `bitmap` | `input.pointer` required |
 | `text_grid` | `columns`, `rows`, `charset` | QA may use `assert_text`; `width`/`height` optional (pixels) |
 | `block_form` | as `text_grid` | `input.keyboard.transmit_key` required; QA steps use `assert_field` |
-| `line_printer` | `columns`, `charset` | `rows`, `height` and `max_colors` forbidden (paper has no bottom); `timing.chars_per_second` required; plan must produce a `transcript`; QA steps are transcript steps only (section 4), no `capture` |
+| `line_printer` | `columns`, `charset` | `rows`, `height` and `max_colors` forbidden (paper has no bottom); `timing.chars_per_second` set or derivable from `baud` and `bits_per_char` (section 4, rule 1); plan must produce a `transcript`; QA steps are transcript steps only (section 4), no `capture` |
 | `vector` | `width`, `height`, `persistence` (`refresh` or `storage`) | `max_colors` optional; `capture` allowed |
 | `segment_lcd` | `segments` (list of segment names) | no `width`/`height`; a plan screen may list `segments`, each must exist |
 
@@ -140,15 +142,31 @@ default_profile: pc-cga
 Profile ids are unique across all packs (they are already globally named in roadmap table 1.5), so
 `--profile pc-ega` never needs the pack name.
 
-**What a profile may override.** Applying a profile is a shallow replace per key: a key the profile sets
-replaces that key in the base, whole.
+**What a profile may override, and how it merges.** Each top-level key a profile may set has one merge
+rule. **Field merge** means the profile's fields replace the same fields in the base and every other base
+field is kept (one level deep: these blocks hold only scalars). **Whole replace** means the profile's value
+replaces the base value entirely. A key the profile does not set is inherited unchanged; any other key
+(`hardware`, `artifacts`, `toolchain`, `guidelines`) is not allowed in a profile.
 
-| Key | Rule |
-|---|---|
-| `display`, `timing`, `emulator`, `build_env` | free to replace (`timing` per field) |
-| `palette`, `text_attributes` | profile-only data for A10 (below) |
-| `capabilities` | may only **narrow**: each value must sit at or before the base value in its enum order |
-| `input` | may only **narrow**: subsets of `buttons`, `keyboard.keys`, `pointer.buttons`; may remove a device |
+| Key | Merge | Rule |
+|---|---|---|
+| `capabilities` | field merge | may only **narrow** (below) |
+| `emulator`, `timing`, `build_env` | field merge | free; `build_env` merges per variable |
+| `display` | whole replace | free; the result must be a complete `display` for its `ui_paradigm` |
+| `input` | whole replace | may only **narrow**: subsets of `buttons`, `keyboard.keys`, `pointer.buttons`; may drop a device |
+| `palette`, `text_attributes` | whole replace | profile-only data for A10 (below) |
+
+So the §8.2 `pc-mda` profile keeps `emulator.adapter` and `core` from the pack and adds `machine`, and its
+`capabilities: {pointer: none}` changes one field and keeps the other eleven. `display` and `input` are
+replaced whole because a partial display (CGA columns with MDA rows) or a merged key list is never what a
+profile means; the validator still checks that a replaced `input` is a subset of the base.
+
+**Narrowing capabilities.** Five capabilities are ordinal, and their enum lists them weakest first:
+`keyboard_full`, `high_res_text`, `gpu_3d`, `audio_voice`, `multitasking`. For these a profile may set any
+value at or before the base value. Every other capability (`network`, `auth`, `pointer`, `filesystem`,
+`database`, `realtime_clock`, `browser_dom`) is nominal: `mouse` is not more or less than `lightpen`, and
+`tape` is not less than `floppy`. A profile may set a nominal capability only to the base value or to
+`none`. The validator holds the ordinal list; a new capability is nominal unless it is added to it.
 
 So the pack base is the most capable machine, and each profile takes away. A pack with profiles may omit
 `display` from its base; every profile must then give a complete `display`. `build_env` is a map of
@@ -218,7 +236,10 @@ artifact rules a dozen times and cannot express "one program, many legal display
 The **platform** says what the pack can produce, with hard limits and the verifier that checks it. The
 **plan** says what this demake produces, with its own budget. Matching is by `kind` and `format`; a plan
 artifact with no matching platform entry is an error. For every key named `max_*` in the plan budget, the
-value must be at most the platform limit of the same name; a missing plan budget inherits the limits.
+value must be at most the platform limit of the same name; a missing plan budget inherits the limits. A
+plan `max_*` key with no platform limit of that name is legal: it is a budget the demake sets itself, and
+the verifier enforces it at build time (e.g. `max_lines: 200` on a paper roll, which has no line limit).
+Non-`max_*` keys (`media`, `charset`) must equal the platform's value when the platform sets one.
 `hardware.max_rom_kb` and `toolchain.artifact_ext` move into the platform `artifacts` entry.
 
 | Kind | Example formats | Budget fields (all optional, `max_*` compared to platform) |
@@ -492,8 +513,10 @@ toolchain:
 5. `--containers`: `docker` or `podman` `image inspect <image>@<digest>` succeeds locally. It never pulls.
 6. `--qa`: opens a TCP connection to `EMU_QA_URL` (5 s timeout) and reports reachable or not.
 
-Exit code 0 when every selected pack is `ok`; 1 on `mismatch` or `checksum-mismatch`; 2 when the worst
-status is `missing` or `unpinned` (a CI machine without toolchains can tell "not installed" from "wrong").
+Exit code, from the statuses of all selected packs: 1 if any pack is `mismatch` or `checksum-mismatch`,
+whatever the others are; otherwise 2 if any pack is `missing` or `unpinned`; otherwise 0. "Wrong" beats
+"not installed", so a CI machine without toolchains (exit 2) can tell the two apart, and one wrong pin is
+never hidden by another pack being absent. `--json` reports each pack's status separately.
 `dmk build` runs check 3 for the plan's pack first and refuses on `mismatch` unless
 `--allow-toolchain-mismatch` is given, which it prints in the build output.
 
@@ -533,8 +556,12 @@ The digest field makes containers reproducible when they arrive, without requiri
 | `demake-plan.yaml` | `artifact: {rom_path: P, max_rom_kb: N}` | `artifacts: [{kind: rom, format: F, path: P, budget: {max_kb: N}}]`, F = `gb-dmg` or `snes-lorom` |
 | `source-spec.yaml` | `schema_version: "1.0"` | `"2.0"` (no other change) |
 
-`controls`, `screens`, `dispositions` and `qa_script` are untouched. Readers of `plan["artifact"]` in
-`dmk/cutsheet.py` and `dmk/web.py` switch to the first `rom` entry of `artifacts`; regenerated
+`controls`, `screens`, `dispositions` and `qa_script` are untouched. Every reader of `plan["artifact"]`
+switches to `artifacts`: `dmk/cli.py` (the build path at lines 73-94, replaced by the verifier loop of
+section 3, and the QA path at line 115, which takes the first artifact the QA adapter can run, today the
+first `rom`), `dmk/validator.py:107` (replaced by the budget rule of section 3), and `dmk/cutsheet.py:33`
+and `dmk/web.py:24,86` (the first `rom` entry). `grep -n 'plan\["artifact"\]' dmk` must be empty after
+ticket 1. Regenerated
 `CUTSHEET.md` files must come out byte-identical, and a diff there is a bug in the migration.
 
 **The committed ROMs stay byte-identical.** No SPEC-V2 ticket rebuilds a showcase. Ticket 1 adds
