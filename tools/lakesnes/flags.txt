@@ -1,0 +1,14 @@
+-O3
+-Wall
+-Wno-unused-function
+-Wno-unused-variable
+-Wno-unused-but-set-variable
+-Isnes
+-sMODULARIZE=1
+-sEXPORT_NAME=createLakeSnes
+-sENVIRONMENT=web,worker,node
+-sALLOW_MEMORY_GROWTH=1
+-sFILESYSTEM=0
+-sSTACK_SIZE=262144
+-sEXPORTED_FUNCTIONS=_malloc,_free,_ls_create,_ls_destroy,_ls_load_rom,_ls_reset,_ls_frame,_ls_video,_ls_video_width,_ls_video_height,_ls_audio,_ls_audio_frames,_ls_button,_ls_battery_read,_ls_battery_write
+-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP16
