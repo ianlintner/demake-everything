@@ -12,8 +12,8 @@ import yaml
 from dmk.adapters.emu_qa import run_emu_qa
 from dmk.cutsheet import render_cutsheet
 from dmk.rules.artifacts import first_rom
-from dmk.validator import (TARGETS_DIR, load_target_platform, load_yaml,
-                           validate_demake)
+from dmk.validator import (TARGETS_DIR, load_showcase_ir, load_target_platform,
+                           load_yaml, validate_demake)
 from dmk.verifiers import get_verifier
 from dmk.web import build_web_showcase
 
@@ -70,8 +70,8 @@ def cmd_build(args: argparse.Namespace) -> int:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
 
-    plan = load_yaml(showcase / "demake-plan.yaml")
-    plat_path, platform = load_target_platform(plan["target_id"])
+    _, plan, platform = load_showcase_ir(showcase)
+    plat_path = TARGETS_DIR / plan["target_id"] / "platform.yaml"
     build_script = plat_path.parent / platform["toolchain"]["build_script"]
     platform_artifacts = {
         (a["kind"], a["format"]): a for a in platform["artifacts"]
@@ -117,8 +117,7 @@ def cmd_qa(args: argparse.Namespace) -> int:
         for err in res.errors:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
-    plan = load_yaml(showcase / "demake-plan.yaml")
-    _, platform = load_target_platform(plan["target_id"])
+    _, plan, platform = load_showcase_ir(showcase)
     rom_artifact = first_rom(plan["artifacts"])
     if rom_artifact is None:
         print("ERROR: plan has no ROM artifact the QA adapter can run", file=sys.stderr)

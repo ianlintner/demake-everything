@@ -64,9 +64,32 @@ def load_document(path: Path, schema_name: str, label: str,
     errors = validate_schema(doc, schema_name, label, version=version)
     if version == "1.0":
         warnings.append(f"schema 1.0 is deprecated; run dmk migrate {path}")
-        doc = upgrade(doc)
+        try:
+            doc = upgrade(doc)
+        except ValueError as exc:
+            return doc, [f"[{label}] migration error: {exc}"]
         errors.extend(validate_schema(doc, schema_name, label))
     return doc, errors
+
+
+def load_showcase_ir(showcase_dir: Path, targets_dir: Path | None = None,
+                     warnings: list[str] | None = None) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """Load a showcase's source, upgraded plan and upgraded platform for readers.
+
+    Readers must not index the raw YAML: 1.0 files stay valid (SPEC-V2 section 7).
+    """
+    diag: list[str] = []
+    source, source_errors = load_document(showcase_dir / "source-spec.yaml",
+                                          "source-spec", "source-spec.yaml", diag)
+    plan, plan_errors = load_document(showcase_dir / "demake-plan.yaml",
+                                      "demake-plan", "demake-plan.yaml", diag)
+    errors = source_errors + plan_errors
+    if errors:
+        raise ValueError("; ".join(errors))
+    if warnings is not None:
+        warnings.extend(diag)
+    _, platform = load_target_platform(plan["target_id"], targets_dir=targets_dir, warnings=warnings)
+    return source, plan, platform
 
 
 def load_target_platform(target_id: str, targets_dir: Path | None = None,

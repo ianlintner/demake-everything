@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from dmk.rules.artifacts import first_rom
-from dmk.validator import REPO_ROOT, load_target_platform, load_yaml, validate_demake
+from dmk.validator import REPO_ROOT, load_showcase_ir, validate_demake
 
 WEB_SRC_DIR = REPO_ROOT / "web"
 # Vendored emulator cores that every generated site must carry.
@@ -27,9 +27,7 @@ def _collect_showcase_entry(showcase_dir: Path, out_dir: Path) -> dict[str, Any]
     if not res.ok:
         raise ValueError(f"Showcase {showcase_dir.name} failed validation: {'; '.join(res.errors)}")
 
-    source = load_yaml(showcase_dir / "source-spec.yaml")
-    plan = load_yaml(showcase_dir / "demake-plan.yaml")
-    _, platform = load_target_platform(plan["target_id"])
+    source, plan, platform = load_showcase_ir(showcase_dir)
 
     rom_artifact = first_rom(plan["artifacts"])
     if rom_artifact is None:

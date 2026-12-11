@@ -16,6 +16,8 @@ def _format_for(target: str) -> tuple[str, str]:
     if target not in FORMAT_BY_TARGET:
         raise ValueError(f"cannot migrate unknown target '{target}': no 2.0 artifact format is defined")
     return FORMAT_BY_TARGET[target], VERIFIER_BY_TARGET[target]
+
+
 ALIAS_PARADIGMS = {"tui": "text_grid", "vga": "bitmap", "win16": "window_gui", "workbench": "window_gui"}
 
 

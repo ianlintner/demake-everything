@@ -12,6 +12,9 @@ class TestRules(unittest.TestCase):
     def test_key_range_expansion(self) -> None:
         self.assertEqual(expand_key("A..C"), ["A", "B", "C"])
         self.assertEqual(expand_key("F1..F3"), ["F1", "F2", "F3"])
+        # SPEC-V2 examples include ranges that cross a digit-count boundary.
+        self.assertEqual(expand_key("F1..F10"), [f"F{n}" for n in range(1, 11)])
+        self.assertEqual(expand_key("KP_0..KP_10"), [f"KP_{n}" for n in range(0, 11)])
         self.assertEqual(expand_key("A..A"), ["A"])
         self.assertEqual(expanded_keys(["KP_0..KP_2", "RETURN"]),
                          {"KP_0", "KP_1", "KP_2", "RETURN"})

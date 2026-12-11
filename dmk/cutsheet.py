@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from dmk.rules.artifacts import first_rom
-from dmk.validator import load_target_platform, load_yaml
+from dmk.validator import load_showcase_ir
 
 ACTION_HEADERS = [
     ("keep", "Kept (Direct Port)"),
@@ -15,9 +15,7 @@ ACTION_HEADERS = [
 
 
 def render_cutsheet(showcase_dir: Path, targets_dir: Path | None = None) -> str:
-    source = load_yaml(showcase_dir / "source-spec.yaml")
-    plan = load_yaml(showcase_dir / "demake-plan.yaml")
-    _, platform = load_target_platform(plan["target_id"], targets_dir=targets_dir)
+    source, plan, platform = load_showcase_ir(showcase_dir, targets_dir=targets_dir)
 
     feats = {f["id"]: f for f in source["features"]}
     rom = first_rom(plan["artifacts"])

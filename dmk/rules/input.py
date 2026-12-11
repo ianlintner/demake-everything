@@ -17,21 +17,26 @@ def expand_key(key: str) -> list[str]:
         raise ValueError(f"invalid key range '{key}'")
     if start == end:
         return [start]
-    prefix_len = 0
-    while prefix_len < min(len(start), len(end)) and start[prefix_len] == end[prefix_len]:
-        prefix_len += 1
-    prefix = start[:prefix_len]
-    a, b = start[prefix_len:], end[prefix_len:]
-    if not (a.isdigit() and b.isdigit()) and not (len(a) == len(b) == 1 and a.isalpha() and b.isalpha()):
-        raise ValueError(f"invalid key range '{key}'")
-    if a.isdigit():
-        if int(b) < int(a):
+    # A..Z style letter ranges have no digits.
+    if len(start) == len(end) == 1 and start.isalpha() and end.isalpha():
+        if end < start:
             raise ValueError(f"descending key range '{key}'")
-        width = len(a)
-        return [f"{prefix}{n:0{width}d}" for n in range(int(a), int(b) + 1)]
-    if b < a:
+        return [chr(n) for n in range(ord(start), ord(end) + 1)]
+    # Split an alphabetic prefix from the trailing decimal digits. Using a
+    # character-wise common prefix breaks ranges like F1..F10 (prefix "F1").
+    match = re.fullmatch(r"([A-Z][A-Z0-9_]*?|)([0-9]+)", start)
+    if match is None:
+        raise ValueError(f"invalid key range '{key}'")
+    prefix, a = match.groups()
+    if not end.startswith(prefix):
+        raise ValueError(f"invalid key range '{key}'")
+    b = end[len(prefix):]
+    if not (b.isdigit() and NAME_RE.fullmatch(end)):
+        raise ValueError(f"invalid key range '{key}'")
+    if int(b) < int(a):
         raise ValueError(f"descending key range '{key}'")
-    return [f"{prefix}{chr(n)}" for n in range(ord(a), ord(b) + 1)]
+    width = len(a)
+    return [f"{prefix}{n:0{width}d}" for n in range(int(a), int(b) + 1)]
 
 
 def expanded_keys(keys: list[str]) -> set[str]:
