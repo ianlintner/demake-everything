@@ -1,0 +1,76 @@
+{
+  "name": "lakesnes",
+  "upstream": {
+    "repo": "https://github.com/angelo-wf/LakeSnes.git",
+    "sha": "9db90b86e46a377609305e298dd92d71cd1d4c8a",
+    "license": "MIT"
+  },
+  "emsdk": {
+    "image": "docker.io/emscripten/emsdk",
+    "version": "3.1.74",
+    "emcc": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 3.1.74 (1092ec30a3fb1d46b1782ff1b4db5094d3d06ae5)"
+  },
+  "sources": [
+    "snes/spc.c",
+    "snes/dsp.c",
+    "snes/apu.c",
+    "snes/cpu.c",
+    "snes/dma.c",
+    "snes/ppu.c",
+    "snes/cart.c",
+    "snes/input.c",
+    "snes/statehandler.c",
+    "snes/snes.c",
+    "snes/snes_other.c",
+    "shim.c"
+  ],
+  "compiler_flags": [
+    "-O3",
+    "-Wall",
+    "-Wno-unused-function",
+    "-Wno-unused-variable",
+    "-Wno-unused-but-set-variable",
+    "-Isnes",
+    "-sMODULARIZE=1",
+    "-sEXPORT_NAME=createLakeSnes",
+    "-sENVIRONMENT=web,worker,node",
+    "-sALLOW_MEMORY_GROWTH=1",
+    "-sFILESYSTEM=0",
+    "-sSTACK_SIZE=262144",
+    "-sEXPORTED_FUNCTIONS=_malloc,_free,_ls_create,_ls_destroy,_ls_load_rom,_ls_reset,_ls_frame,_ls_video,_ls_video_width,_ls_video_height,_ls_audio,_ls_audio_frames,_ls_button,_ls_battery_read,_ls_battery_write",
+    "-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP16"
+  ],
+  "command": "emcc -O3 -Wall -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable -Isnes -sMODULARIZE=1 -sEXPORT_NAME=createLakeSnes -sENVIRONMENT=web,worker,node -sALLOW_MEMORY_GROWTH=1 -sFILESYSTEM=0 -sSTACK_SIZE=262144 -sEXPORTED_FUNCTIONS=_malloc,_free,_ls_create,_ls_destroy,_ls_load_rom,_ls_reset,_ls_frame,_ls_video,_ls_video_width,_ls_video_height,_ls_audio,_ls_audio_frames,_ls_button,_ls_battery_read,_ls_battery_write -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP16 snes/spc.c snes/dsp.c snes/apu.c snes/cpu.c snes/dma.c snes/ppu.c snes/cart.c snes/input.c snes/statehandler.c snes/snes.c snes/snes_other.c shim.c -o lakesnes.js",
+  "boot_rom_removal": {
+    "symbol": "bootRom",
+    "tool": "tools/lakesnes/strip_symbol.py",
+    "method": "definition located and deleted by name; contents never displayed, stored or diffed"
+  },
+  "patches": [
+    {
+      "path": "tools/lakesnes/patches/0001-remove-boot-rom-window.patch",
+      "sha256": "b309308cd5c66d639fac1d6ee4f2ee49eacb53a1ba63fe3e1f344de6726e1c05",
+      "license": "MIT"
+    }
+  ],
+  "outputs": {
+    "lakesnes.js": {
+      "sha256": "a57a3e626e49e8e813b3e91571d466a14d984f7aecf42b77741750bb6cccc643",
+      "bytes": 11960
+    },
+    "lakesnes.wasm": {
+      "sha256": "e25c90df9b2c1de4260a0801ce157640a5a04a4e02b002dbbbea590963ad3078",
+      "bytes": 90526
+    }
+  },
+  "builds": [
+    {
+      "lakesnes.js": "a57a3e626e49e8e813b3e91571d466a14d984f7aecf42b77741750bb6cccc643",
+      "lakesnes.wasm": "e25c90df9b2c1de4260a0801ce157640a5a04a4e02b002dbbbea590963ad3078"
+    },
+    {
+      "lakesnes.js": "a57a3e626e49e8e813b3e91571d466a14d984f7aecf42b77741750bb6cccc643",
+      "lakesnes.wasm": "e25c90df9b2c1de4260a0801ce157640a5a04a4e02b002dbbbea590963ad3078"
+    }
+  ]
+}

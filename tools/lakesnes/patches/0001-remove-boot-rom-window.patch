@@ -1,0 +1,12 @@
+--- a/snes/apu.c
++++ b/snes/apu.c
+@@ -131,9 +131,6 @@
+       return ret;
+     }
+   }
+-  if(apu->romReadable && adr >= 0xffc0) {
+-    return bootRom[adr - 0xffc0];
+-  }
+   return apu->ram[adr];
+ }
+ 

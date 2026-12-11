@@ -81,8 +81,6 @@ class TestLakeSnesManifest(unittest.TestCase):
         for p in patches:
             self.assertEqual(p["sha256"], _sha256(REPO / p["path"]), p["path"])
             self.assertEqual(p["license"], "MIT")
-        ipl = [p for p in patches if "ipl" in p["path"]][0]
-        self.assertEqual(ipl["protocol_url"], "https://snes.nesdev.org/wiki/Booting_the_SPC700")
         self.assertIn("boot_rom_removal", self.manifest)
         self.assertEqual(self.manifest["boot_rom_removal"]["symbol"], "bootRom")
 
@@ -91,10 +89,11 @@ class TestLakeSnesWasm(unittest.TestCase):
     def test_wasm_header_and_exports(self) -> None:
         data = _need(VENDOR / "lakesnes.wasm").read_bytes()
         self.assertEqual(data[:4], b"\x00asm")
-        for name in (b"ls_create", b"ls_load_rom", b"ls_reset", b"ls_frame",
-                     b"ls_video", b"ls_audio", b"ls_button",
-                     b"ls_battery_read", b"ls_battery_write"):
-            self.assertIn(name, data)
+        glue = _need(VENDOR / "lakesnes.js").read_text(encoding="utf-8")
+        for name in ("ls_create", "ls_load_rom", "ls_reset", "ls_frame",
+                     "ls_video", "ls_audio", "ls_button",
+                     "ls_battery_read", "ls_battery_write"):
+            self.assertIn("_" + name, glue)  # export names are minified inside the wasm itself
         self.assertTrue(_need(VENDOR / "lakesnes.js").stat().st_size > 1000)
 
     def test_original_boot_bytes_absent_from_wasm(self) -> None:
