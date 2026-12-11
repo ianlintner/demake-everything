@@ -43,7 +43,12 @@
   let corePromise = null;
   let activePlayer = null; // the core is a singleton; only its owner may touch it
   function loadCore() {
-    if (!corePromise) corePromise = createLakeSnes({ locateFile: (f) => "./vendor/" + f });
+    if (!corePromise) {
+      const attempt = Promise.resolve(createLakeSnes({ locateFile: (f) => "./vendor/" + f }));
+      corePromise = attempt;
+      // A failed load must not be cached for the rest of the session: let the next start retry.
+      attempt.catch(() => { if (corePromise === attempt) corePromise = null; });
+    }
     return corePromise;
   }
 
@@ -174,10 +179,15 @@
     /* ---- input ---- */
     key(ev, down) {
       const bit = KEY_TO_BIT[ev.code];
-      if (bit === undefined || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (bit === undefined) return;
+      if (!down) { // a release always counts, even if a modifier went down while the key was held
+        this.keyMask &= ~(1 << bit);
+        return;
+      }
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (ev.target && ["INPUT", "TEXTAREA", "SELECT"].includes(ev.target.tagName)) return;
       ev.preventDefault();
-      if (down) this.keyMask |= 1 << bit; else this.keyMask &= ~(1 << bit);
+      this.keyMask |= 1 << bit;
     }
 
     pollPad() {

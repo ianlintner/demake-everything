@@ -106,6 +106,26 @@ class TestHeadlessVerify(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
+    def test_hub_switch_regressions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp) / "site"
+            build_web_showcase(site)
+            res = subprocess.run(
+                ["node", str(REPO_ROOT / "tests" / "browser" / "hub_regressions.mjs"), "--site", str(site)],
+                capture_output=True, text=True, timeout=300,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+class TestSnesPlayerUnit(unittest.TestCase):
+    def test_node_unit_tests_pass(self) -> None:
+        res = subprocess.run(
+            ["node", "--test", str(REPO_ROOT / "tests" / "js")],
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

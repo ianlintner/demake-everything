@@ -78,6 +78,8 @@
   let currentShowcase = null;
   let currentRomBuffer = null;
   let currentRomName = "";
+  let currentDownload = null; // {href, filename} of the running Game Boy cartridge, null for a user upload
+  let snesMode = false; // which stage the page is showing; true even while a SNES cartridge is still loading
   let paletteIndex = 0;
   let audioEnabled = false;
   let audioCtx = null;
@@ -281,6 +283,15 @@
     }
   }
 
+  function applyMode(isSnes) {
+    snesMode = isSnes;
+    dmgShell.classList.toggle("hidden", isSnes);
+    document.querySelector(".workspace").classList.toggle("snes-active", isSnes);
+    snesStage.classList.toggle("hidden", !isSnes);
+    document.querySelectorAll(".gb-only").forEach((el) => el.classList.toggle("hidden", isSnes));
+    if (isSnes) document.querySelectorAll("[data-btn].pressed").forEach((el) => el.classList.remove("pressed"));
+  }
+
   function setSnesOverlay(text) {
     snesOverlay.textContent = text || "";
     snesOverlay.classList.toggle("hidden", !text);
@@ -321,11 +332,12 @@
     stopEmulator();
     currentRomBuffer = romBuffer;
     currentRomName = label;
+    currentDownload = downloadHref ? { href: downloadHref, filename: downloadFilename || "cartridge.gb" } : null;
     const shortLabel = label.replace(/\s*\([^)]*\)\s*$/, "").trim();
     activeCartLabel.textContent = shortLabel.toUpperCase();
-    if (downloadHref) {
-      btnDownload.href = downloadHref;
-      btnDownload.download = downloadFilename || "cartridge.gb";
+    if (currentDownload) {
+      btnDownload.href = currentDownload.href;
+      btnDownload.download = currentDownload.filename;
       btnDownload.style.display = "inline-flex";
     } else {
       btnDownload.style.display = "none";
@@ -470,10 +482,8 @@
     });
     renderInspector(sc);
     const isSnes = sc.target_id === "snes";
-    dmgShell.classList.toggle("hidden", isSnes);
-    document.querySelector(".workspace").classList.toggle("snes-active", isSnes);
-    snesStage.classList.toggle("hidden", !isSnes);
-    document.querySelectorAll(".gb-only").forEach((el) => el.classList.toggle("hidden", isSnes));
+    applyMode(isSnes);
+    currentRomBuffer = null; // nothing for Reset to reboot until this cartridge has loaded
     if (isSnes) {
       setOverlay("");
       snesCartLabel.textContent = sc.title.replace(/\s*\([^)]*\)\s*$/, "").toUpperCase();
@@ -499,6 +509,15 @@
     await bootRomBuffer(buf, sc.title, "./" + sc.rom_url, sc.rom_filename);
     if (window.location.hash !== "#" + sc.slug) {
       history.replaceState(null, "", "#" + sc.slug);
+    }
+  }
+
+  function resetCurrent() {
+    if (snesMode) {
+      if (snesPlayer) snesPlayer.reset(); // still loading: nothing to reset, and never boot the old Game Boy
+    } else if (currentRomBuffer) {
+      bootRomBuffer(currentRomBuffer, currentRomName,
+        currentDownload && currentDownload.href, currentDownload && currentDownload.filename);
     }
   }
 
@@ -530,14 +549,10 @@
   window.addEventListener("keydown", (ev) => {
     if (ev.target && ["INPUT", "TEXTAREA"].includes(ev.target.tagName)) return;
     if (ev.code === "KeyR" && !ev.metaKey && !ev.ctrlKey) {
-      if (snesPlayer) {
-        snesPlayer.reset();
-      } else if (currentRomBuffer) {
-        bootRomBuffer(currentRomBuffer, currentRomName, btnDownload.getAttribute("href"), btnDownload.download);
-      }
+      resetCurrent();
       return;
     }
-    if (snesPlayer) return; // the SNES player listens for its own keys
+    if (snesMode) return; // the SNES player listens for its own keys
     const btnName = KEY_TO_BTN[ev.code];
     if (btnName) {
       ev.preventDefault();
@@ -547,6 +562,7 @@
   });
 
   window.addEventListener("keyup", (ev) => {
+    if (snesMode) return; // never touch Game Boy state (or swallow the event) while the SNES stage is up
     const btnName = KEY_TO_BTN[ev.code];
     if (btnName) {
       ev.preventDefault();
@@ -597,17 +613,22 @@
     btnPause.textContent = next ? "Resume" : "Pause";
   });
 
-  btnReset.addEventListener("click", () => {
-    if (snesPlayer) {
-      snesPlayer.reset();
-    } else if (currentRomBuffer) {
-      bootRomBuffer(currentRomBuffer, currentRomName, btnDownload.getAttribute("href"), btnDownload.download);
-    }
-  });
+  btnReset.addEventListener("click", resetCurrent);
 
   // Custom .gb upload & drag-drop
   async function loadUserRomFile(file) {
+    const token = ++loadToken; // a newer switch (or upload) invalidates this read
+    stopEmulator();
+    currentRomBuffer = null;
+    applyMode(false);
+    setSnesOverlay("");
+    currentShowcase = null;
+    cartTabsEl.querySelectorAll(".cart-btn").forEach((b) => b.classList.remove("active"));
+    btnDownload.textContent = "Download .gb";
+    btnDownload.style.display = "none";
+    if (window.location.hash) history.replaceState(null, "", window.location.pathname + window.location.search);
     const buf = await file.arrayBuffer();
+    if (token !== loadToken) return;
     await bootRomBuffer(buf, file.name, null, file.name);
   }
 
@@ -633,9 +654,10 @@
     get state() {
       return {
         slug: currentShowcase ? currentShowcase.slug : null,
-        frames: frameCounter,
+        frames: snesPlayer ? snesPlayer.frames : frameCounter,
         palette: PALETTES[paletteIndex].name,
-        ready: Boolean(emulator),
+        backend: snesPlayer ? "snes" : emulator ? "gb" : null,
+        ready: Boolean(emulator || snesPlayer),
       };
     },
     selectShowcase,
