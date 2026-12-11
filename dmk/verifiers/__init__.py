@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar, Mapping, Protocol
 
+from dmk.rules.timing import effective_cps
+
 # Canonical Nintendo Game Boy cartridge logo bytes at 0x0104..0x0133
 GB_NINTENDO_LOGO = bytes([
     0xCE, 0xED, 0x66, 0x66, 0xCC, 0x0D, 0x00, 0x0B,
@@ -142,6 +144,23 @@ class SizeOnlyVerifier:
         return VerifyResult(errors=errors, facts={"size_kb": len(data) / 1024.0, "summary": "size checked"})
 
 
+def _charset_characters(charset: str) -> set[str] | None:
+    """Characters a declared charset can represent; None means charset is undecodable."""
+    ascii_set = {chr(c) for c in range(32, 127)} | {"\r", "\n", "\t"}
+    if charset == "ascii":
+        return ascii_set
+    if charset == "ascii-upper":
+        return set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;-!?\r\n")
+    if charset == "cp437":
+        # Every byte of CP437 is printable, including its extended Latin block.
+        return {bytes([b]).decode("cp437") for b in range(32, 256)} | {"\r", "\n", "\t"}
+    # Other 8-bit home-computer charsets share printable ASCII at minimum.
+    # Reject anything outside that rather than skipping the check entirely.
+    if charset in {"petscii", "atascii", "zx81", "teletext"}:
+        return ascii_set
+    return None
+
+
 @register
 class TranscriptTextVerifier:
     id = "transcript_text"
@@ -171,23 +190,27 @@ class TranscriptTextVerifier:
                 errors.append(
                     f"charset: budget '{charset}' does not match display charset '{display_charset}'"
                 )
-            allowed = {
-                "ascii-upper": set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;-!?\r\n"),
-                "ascii": {chr(c) for c in range(32, 127)} | {"\r", "\n", "\t"},
-            }.get(charset)
+            allowed = _charset_characters(charset)
             if allowed is not None:
                 bad = sorted({c for c in text if c not in allowed})
                 if bad:
                     errors.append(f"charset: characters {bad!r} are not in {charset}")
+        cps, cps_errors = effective_cps(platform.get("timing", {}))
+        errors.extend(f"timing.{e}" if e.startswith("timing.") else e for e in cps_errors)
         max_seconds = budget.get("max_seconds")
-        if max_seconds is not None:
-            cps = platform.get("timing", {}).get("chars_per_second")
-            seconds = len(text) / cps if cps else None
+        max_session = budget.get("max_session_seconds")
+        if (max_seconds is not None or max_session is not None) and cps is not None:
+            seconds = len(text) / cps
             facts["printing_seconds"] = seconds
-            if seconds is not None and seconds > max_seconds:
+            if max_seconds is not None and seconds > max_seconds:
                 errors.append(
-                    f"max_seconds: {len(text)} characters at {cps} char/s takes {seconds:.1f}s "
+                    f"max_seconds: {len(text)} characters at {cps:g} char/s takes {seconds:.1f}s "
                     f"(budget {max_seconds}s)"
+                )
+            if max_session is not None and seconds > max_session:
+                errors.append(
+                    f"max_session_seconds: {len(text)} characters at {cps:g} char/s takes "
+                    f"{seconds:.1f}s (budget {max_session}s)"
                 )
         facts["summary"] = "transcript text checked"
         return VerifyResult(errors=errors, facts=facts)

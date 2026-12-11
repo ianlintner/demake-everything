@@ -98,9 +98,12 @@ class TestMigration(unittest.TestCase):
         }
         out = upgrade(v1)
         self.assertEqual(out["display"]["ui_paradigm"], "text_grid")
-        self.assertNotIn("keyboard", out["input"])  # boolean removed: no object means none
-        self.assertNotIn("pointer", out["input"])
+        # The 1.0 booleans become inline 2.0 device objects: a declared device
+        # must survive migration so its capability stays legal.
+        self.assertEqual(out["input"]["keyboard"]["layout"], "legacy")
+        self.assertEqual(out["input"]["pointer"]["device"], "mouse")
         self.assertEqual(out["capabilities"]["pointer"], "mouse")
+        self.assertEqual(out["capabilities"]["keyboard_full"], "full")
         self.assertEqual(out["artifacts"][0]["format"], "gb-dmg")
 
     def test_upgrade_refuses_unknown_target(self) -> None:

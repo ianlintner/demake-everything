@@ -38,10 +38,10 @@ def validate_artifacts(plan_artifacts: list[Mapping[str, Any]],
                 errors.append(f"{budget_loc}.{field}: does not apply to artifact kind '{kind}'")
             if field.startswith("max_") and field in plat.get("limits", {}) \
                     and value > plat["limits"][field]:
-                detail = " KB" if field == "max_kb" else ""
+                unit = " KB" if field == "max_kb" else ""
+                limit = plat["limits"][field]
                 errors.append(
-                    f"{budget_loc}.{field}: {value} exceeds platform limit "
-                    f"({plat['limits'][field]}{detail})"
+                    f"{budget_loc}.{field}: {value} exceeds platform limit ({limit}{unit})"
                 )
         for field, value in budget.items():
             if field == "media" and "media" in plat.get("limits", {}) \

@@ -19,7 +19,13 @@ def render_cutsheet(showcase_dir: Path, targets_dir: Path | None = None) -> str:
 
     feats = {f["id"]: f for f in source["features"]}
     rom = first_rom(plan["artifacts"])
-    max_kb = rom["budget"]["max_kb"] if rom and "budget" in rom else 0
+    max_kb = rom.get("budget", {}).get("max_kb") if rom else 0
+    if rom and max_kb is None:
+        max_kb = next(
+            (a.get("limits", {}).get("max_kb", 0) for a in platform.get("artifacts", [])
+             if a.get("kind") == "rom" and a.get("format") == rom.get("format")),
+            0,
+        )
     grouped: dict[str, list[dict]] = {k: [] for k, _ in ACTION_HEADERS}
     for disp in plan["dispositions"]:
         grouped[disp["action"]].append(disp)
@@ -39,7 +45,13 @@ def render_cutsheet(showcase_dir: Path, targets_dir: Path | None = None) -> str:
         "",
     ]
     for ctrl in plan["controls"]:
-        lines.append(f"- `{ctrl['button']}`: {ctrl['action']}")
+        device, value = next(
+            ((field, ctrl[field]) for field in ("button", "key", "pointer", "text")
+             if field in ctrl),
+            ("button", "?"),
+        )
+        lines.append(f"- `{value}` ({device}): {ctrl['action']}" if device != "button"
+                     else f"- `{value}`: {ctrl['action']}")
 
     lines.extend(["", "## Screens", ""])
     for scr in plan["screens"]:

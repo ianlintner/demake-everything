@@ -57,9 +57,19 @@ def _upgrade_platform(doc: dict[str, Any]) -> dict[str, Any]:
     pointer_bool = inp.pop("pointer", None)
     keyboard_bool = inp.pop("keyboard", None)
     caps = out["capabilities"]
-    if pointer_bool is True and caps.get("pointer", "none") == "none":
-        caps["pointer"] = "mouse"
-    if keyboard_bool is True and caps.get("keyboard_full", "none") == "none":
+    # A 1.0 file with the boolean device set to true still declares a device.
+    # Give it a minimal inline 2.0 device so the capability cross-checks keep
+    # passing after migration (1.0 files stay valid, SPEC-V2 section 7).
+    if pointer_bool is True:
+        pointer_caps = caps.get("pointer", "none")
+        device = pointer_caps if pointer_caps in ("lightpen", "touch") else "mouse"
+        inp["pointer"] = {"device": device, "buttons": []}
+    if keyboard_bool is True:
+        inp["keyboard"] = {"layout": "legacy", "keys": ["A..Z", "0..9", "RETURN"]}
+    # Conversely, a device without its capability is upgraded to match.
+    if "pointer" in inp and caps.get("pointer", "none") == "none":
+        caps["pointer"] = inp["pointer"]["device"]
+    if "keyboard" in inp and caps.get("keyboard_full", "none") == "none":
         caps["keyboard_full"] = "full"
     paradigm = out["display"].get("ui_paradigm")
     out["display"]["ui_paradigm"] = ALIAS_PARADIGMS.get(paradigm, paradigm)

@@ -64,6 +64,11 @@ def load_document(path: Path, schema_name: str, label: str,
     errors = validate_schema(doc, schema_name, label, version=version)
     if version == "1.0":
         warnings.append(f"schema 1.0 is deprecated; run dmk migrate {path}")
+        # Report schema errors against the declared version before migrating:
+        # a document missing a required 1.0 field cannot be upgraded, and the
+        # raw schema error names the field for the caller.
+        if errors:
+            return doc, errors
         try:
             doc = upgrade(doc)
         except ValueError as exc:

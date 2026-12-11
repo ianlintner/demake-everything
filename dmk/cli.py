@@ -77,15 +77,23 @@ def cmd_build(args: argparse.Namespace) -> int:
         (a["kind"], a["format"]): a for a in platform["artifacts"]
     }
 
-    for artifact in plan["artifacts"]:
+    for i, artifact in enumerate(plan["artifacts"]):
         plat_artifact = platform_artifacts.get((artifact["kind"], artifact["format"]))
         if plat_artifact is None:
             print(f"ERROR: no platform artifact for {artifact['kind']}/{artifact['format']}", file=sys.stderr)
             return 1
-        out_path = showcase / artifact["path"]
+        out_path = (showcase / artifact["path"]).resolve()
+        if not out_path.is_relative_to(showcase):
+            print(f"ERROR: artifacts[{i}].path escapes the showcase directory", file=sys.stderr)
+            return 1
         out_path.parent.mkdir(parents=True, exist_ok=True)
         budget = dict(plat_artifact.get("limits", {}))
         budget.update(artifact.get("budget", {}))
+        # The plan's session budget applies to every artifact's timing check
+        # (SPEC-V2 section 4, rule 2); the verifier reads it from the budget.
+        max_session = plan.get("timing_budget", {}).get("max_session_seconds")
+        if max_session is not None:
+            budget["max_session_seconds"] = max_session
 
         cmd = ["bash", str(build_script), str(showcase / "src"), str(out_path)]
         proc = subprocess.run(cmd, capture_output=True, text=True)
