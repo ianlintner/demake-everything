@@ -145,8 +145,10 @@ Profile ids are unique across all packs (they are already globally named in road
 **What a profile may override, and how it merges.** Each top-level key a profile may set has one merge
 rule. **Field merge** means the profile's fields replace the same fields in the base and every other base
 field is kept (one level deep: these blocks hold only scalars). **Whole replace** means the profile's value
-replaces the base value entirely. A key the profile does not set is inherited unchanged; any other key
-(`hardware`, `artifacts`, `toolchain`, `guidelines`) is not allowed in a profile.
+replaces the base value entirely. A key the profile does not set is inherited unchanged. A profile file
+also carries **metadata**, which is required and never merged: `schema_version`, `id`, `pack` (must equal
+the directory's pack), `name` and `year`. Any key that is neither metadata nor in the table below
+(`hardware`, `artifacts`, `toolchain`, `guidelines`, ...) is not allowed in a profile.
 
 | Key | Merge | Rule |
 |---|---|---|
@@ -237,9 +239,14 @@ The **platform** says what the pack can produce, with hard limits and the verifi
 **plan** says what this demake produces, with its own budget. Matching is by `kind` and `format`; a plan
 artifact with no matching platform entry is an error. For every key named `max_*` in the plan budget, the
 value must be at most the platform limit of the same name; a missing plan budget inherits the limits. A
-plan `max_*` key with no platform limit of that name is legal: it is a budget the demake sets itself, and
-the verifier enforces it at build time (e.g. `max_lines: 200` on a paper roll, which has no line limit).
-Non-`max_*` keys (`media`, `charset`) must equal the platform's value when the platform sets one.
+plan `max_*` key with no platform limit of that name is legal: it is a budget the demake sets itself (e.g.
+`max_lines: 200` on a paper roll, which has no line limit). Every `max_*` key in force, whether set by the
+plan or inherited from platform `limits`, must be in the selected verifier's `measures` set (below);
+`dmk check` rejects any other with `artifacts[i].budget.max_files: verifier size_only cannot measure it`,
+so no budget is ever declared that nothing enforces. A pack that wants `max_files` on a disk names a
+verifier that reads the directory. `media` is a declaration, compared at check time only: it must equal
+the platform's value when the platform sets one. `charset` must equal the display's and is measured by
+the verifier that lists it.
 `hardware.max_rom_kb` and `toolchain.artifact_ext` move into the platform `artifacts` entry.
 
 | Kind | Example formats | Budget fields (all optional, `max_*` compared to platform) |
@@ -296,6 +303,7 @@ class VerifyResult:
 class Verifier(Protocol):
     id: ClassVar[str]                  # matches platform artifacts[].verifier
     kinds: ClassVar[frozenset[str]]    # kinds it accepts; a mismatch is a check-time error
+    measures: ClassVar[frozenset[str]] # budget keys it enforces; any other max_* in force fails dmk check
     def verify(self, path: Path, budget: Mapping[str, Any], platform: Mapping[str, Any]) -> VerifyResult: ...
 
 REGISTRY: dict[str, Verifier]  # filled by @register; get_verifier(id) raises on unknown ids
@@ -304,15 +312,21 @@ REGISTRY: dict[str, Verifier]  # filled by @register; get_verifier(id) raises on
 `platform` is the effective platform, so a verifier can read `timing` or `display.columns`. `cmd_build`
 runs the verifier for every plan artifact and prints `BUILD OK: <path> (<size>, <summary>)`, keeping
 today's wording. `dmk check` fails a platform whose `verifier` id is not registered. The old silent
-`BUILD OK` for unknown targets goes away. First implementations:
+`BUILD OK` for unknown targets goes away. First implementations, with their `measures`:
 
-- `gb_dmg` and `snes_lorom`: today's `verify_gb_rom` and `verify_snes_rom`, unchanged logic.
+- `gb_dmg` and `snes_lorom`: today's `verify_gb_rom` and `verify_snes_rom`, unchanged logic. `{max_kb}`.
 - `size_only`: file exists, size within `max_kb`. For packs with no format check yet; `dmk targets --all`
-  shows it.
+  shows it. `{max_kb}`.
 - `transcript_text`: lines within `max_lines`, every line within `max_columns`, every character in
-  `charset`, and `max_seconds` against the printing time (section 4).
-- `paper_tape_bytes`: size within `max_bytes`.
+  `charset`, and `max_seconds` against the printing time (section 4). `{max_lines, max_columns,
+  max_seconds, charset}`.
+- `paper_tape_bytes`: size within `max_bytes`. `{max_bytes}`.
 - `dos_com` (with the `dos` pack, not in SPEC-V2): size at most 65,280 bytes and no `MZ` signature.
+  `{max_kb}`.
+
+No first verifier measures `max_files`, `max_ram_kb`, `max_load_seconds` or `max_cards`, so until one
+exists those keys fail `dmk check` wherever they are set; the schema keeps them so adding the verifier
+needs no schema change.
 
 **Rejected:** one verifier per target id, looked up by `target_id`. A pack with two artifact kinds (a
 `.COM` and a disk image) needs two verifiers, and formats are shared across packs (`dos-com` and
@@ -345,8 +359,9 @@ Enforcement rules:
    `chars_per_second <= baud / bits_per_char` (110 / 11 = 10 for the ASR-33). If `chars_per_second` is
    missing it is derived. A `line_printer` display without either is an error.
 2. Build time, static: `transcript_text` computes `characters / chars_per_second` and fails if it exceeds
-   the artifact's `max_seconds` or the plan's `max_session_seconds`. A `tape_image` fails if
-   `size / tape_bytes_per_second` exceeds `max_load_seconds`.
+   the artifact's `max_seconds` or the plan's `max_session_seconds`. The first tape verifier (not in
+   SPEC-V2) will list `max_load_seconds` in its `measures` and fail if `size / tape_bytes_per_second`
+   exceeds it; until then section 3 makes `dmk check` reject that key.
 3. QA time: the `terminal` adapter (B5) fails if output arrives faster than `chars_per_second` by more
    than 5 % over any 10-character window. Every adapter fails a run whose first assertion passes later
    than `max_boot_seconds`; an adapter that cannot measure it reports `boot_seconds: not_measured`, which
@@ -560,8 +575,9 @@ The digest field makes containers reproducible when they arrive, without requiri
 switches to `artifacts`: `dmk/cli.py` (the build path at lines 73-94, replaced by the verifier loop of
 section 3, and the QA path at line 115, which takes the first artifact the QA adapter can run, today the
 first `rom`), `dmk/validator.py:107` (replaced by the budget rule of section 3), and `dmk/cutsheet.py:33`
-and `dmk/web.py:24,86` (the first `rom` entry). `grep -n 'plan\["artifact"\]' dmk` must be empty after
-ticket 1. Regenerated
+and `dmk/web.py:24,86` (the first `rom` entry). After ticket 1,
+`grep -rnE "\[[\"']artifact[\"']\]" dmk` must exit 1 (no match, either quote style); exit 0 is a
+leftover reader and exit 2 is a broken search, and both fail the ticket. Regenerated
 `CUTSHEET.md` files must come out byte-identical, and a diff there is a bug in the migration.
 
 **The committed ROMs stay byte-identical.** No SPEC-V2 ticket rebuilds a showcase. Ticket 1 adds
