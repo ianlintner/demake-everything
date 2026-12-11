@@ -27,6 +27,31 @@ class LicenceAudit(unittest.TestCase):
                 if row['kind'] == 'web_core' and row['verdict'] == 'bundle':
                     self.assertIn(row['licence'], {'MIT', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0', 'Zlib', 'ISC'})
 
+    def test_pinned_evidence(self):
+        for row in self.rows:
+            with self.subTest(component=row['id']):
+                if row['verdict'] == 'not_audited':
+                    continue
+                self.assertTrue(all(row.values()))
+                self.assertIsInstance(row['used_by'], list)
+                self.assertRegex(row['upstream'], r'^https://github\.com/[\w.-]+/[\w.-]+$')
+                self.assertRegex(row['ref'], r'^[0-9a-f]{40}$')
+                repo, sha = row['upstream'], row['ref']
+                if row['evidence'] == f'{repo}/tree/{sha}':
+                    self.assertEqual(row['verdict'], 'blocked')
+                    self.assertEqual(row['licence'], 'none')
+                    self.assertRegex(row['notes'], r'Searched .+')
+                else:
+                    prefix = f'{repo}/blob/{sha}/'
+                    self.assertTrue(row['evidence'].startswith(prefix))
+                    if (row['id'], row['evidence'][len(prefix):]) in {
+                        ('hatari', 'readme.txt'), ('cbios', 'src/main.asm'),
+                        ('freedos', 'kernel/main.c'),
+                    }:  # Actual grants in source headers or the manual.
+                        continue
+                    self.assertRegex(row['evidence'][len(prefix):],
+                                     r'(?i)^(?:[\w.-]+/)*(?:licen[cs]e|copying|copyright|caldera-license|gpl)(?:\.[\w.-]+)?$')
+
     def test_vendor_coverage(self):
         covered = set()
         for row in self.rows:
@@ -34,7 +59,9 @@ class LicenceAudit(unittest.TestCase):
                 path = VENDOR / name
                 notice = VENDOR / row['vendor_notice']
                 self.assertEqual(path.parent, notice.parent)
-                self.assertTrue(notice.is_file() and notice.read_text().strip())
+                self.assertEqual(notice.name, 'LICENSE.' + row['id'])
+                self.assertIn('Permission is hereby granted', notice.read_text())
+                self.assertIn('THE SOFTWARE IS PROVIDED', notice.read_text())
                 self.assertNotIn(path, covered)
                 covered.add(path)
         self.assertEqual(covered, {p for p in VENDOR.rglob('*') if p.is_file()})

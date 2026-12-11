@@ -9,8 +9,8 @@ Approving this document locks the scope for the first kanban cut (see [Proposed 
 - **Wave 1 to 3** is the proposed order. **Stretch** is listed so it is not forgotten; it is not planned.
 - Hardware figures are planning numbers written from memory. Each target pack must cite a source for its
   `platform.yaml` when it is written.
-- Licences marked **checked** were read from the GitHub API on 2026-12-10. Everything else is unverified
-  and belongs to the licence audit (epic `LICENCE`).
+- See [the audit](LICENCES.md) for binding verdicts, including blocked tools. Named candidates are not approvals.
+  Stretch targets are outside this audit. Shipped describes implementation, not clearance.
 
 ## Ground rules (unchanged)
 
@@ -37,71 +37,71 @@ in-browser player, wave.
 
 | id | Machine | Year | Defining limits | Toolchain | QA | Web player | Wave |
 |---|---|---|---|---|---|---|---|
-| `snes` | Super Nintendo | 1990 | 256x224, 256 colours, 4 layers, 12 buttons, SRAM | PVSnesLib 4.8.0 | Mesen2 | LakeSnes (MIT, checked), swap in flight | **Shipped** |
-| `nes` | Nintendo Entertainment System | 1983 | 256x240, 25 colours on screen, 8 sprites per line, 2 KB RAM | cc65 (zlib, checked) | Mesen2 | jsnes (Apache-2.0, checked) or NesJs (MIT, checked) | 1 |
-| `sms` | Sega Master System | 1985 | 256x192, 32 of 64 colours, 2 buttons | GBDK-2020 `sms` port | Mesen2 | none permissive found (jsSMS and Gearsystem are GPL-3.0, checked); own core later (C14) | 1 |
-| `pcengine` | PC Engine / TurboGrafx-16 | 1987 | 8-bit CPU with 16-bit video, 482 colours, 2 buttons | HuC or cc65 `pce` | Mesen2 | jspce (MIT, checked; quality unverified) | 2 |
-| `genesis` | Sega Mega Drive / Genesis | 1988 | 320x224, 61 of 512 colours, FM synth, 3 or 6 buttons | SGDK (MIT, checked) | BlastEm or MAME | none permissive found (jgenesis is GPL-3.0, checked); own core later (C14) | 2 |
-| `atari2600` | Atari 2600 (VCS) | 1977 | 128 bytes of RAM, no framebuffer, 2 sprites, 1 button | cc65 `atari2600` or dasm | Stella or MAME | 6502.ts / Stellerator (MIT, checked) | 2 |
-| `atari7800` | Atari 7800 | 1986 | display-list sprites, 2 buttons | cc65 `atari7800` | MAME | none known | 3 |
+| `snes` | Super Nintendo | 1990 | 256x224, 256 colours, 4 layers, 12 buttons, SRAM | PVSnesLib 4.8.0 | Mesen2 | LakeSnes MIT: bundle patched manifest build only; SPC boot ROM removed | **Shipped** |
+| `nes` | Nintendo Entertainment System | 1983 | 256x240, 25 colours on screen, 8 sprites per line, 2 KB RAM | cc65 | Mesen2 | jsnes (Apache-2.0) or NesJs (MIT): link out only | 1 |
+| `sms` | Sega Master System | 1985 | 256x192, 32 of 64 colours, 2 buttons | GBDK-2020 `sms` port | Mesen2 | jsSMS and Gearsystem (GPLv3): link out only; own core later (C14) | 1 |
+| `pcengine` | PC Engine / TurboGrafx-16 | 1987 | 8-bit CPU with 16-bit video, 482 colours, 2 buttons | HuC or cc65 `pce` | Mesen2 | jspce (MIT): link out only; quality not assessed | 2 |
+| `genesis` | Sega Mega Drive / Genesis | 1988 | 320x224, 61 of 512 colours, FM synth, 3 or 6 buttons | SGDK | BlastEm or MAME | jgenesis (GPLv3): link out only; own core later (C14) | 2 |
+| `atari2600` | Atari 2600 (VCS) | 1977 | 128 bytes of RAM, no framebuffer, 2 sprites, 1 button | cc65 `atari2600` or dasm | Stella or MAME | 6502.ts / Stellerator (MIT): link out only | 2 |
+| `atari7800` | Atari 7800 | 1986 | display-list sprites, 2 buttons | cc65 `atari7800` | MAME | No player cleared (C12) | 3 |
 | `colecovision` | ColecoVision | 1982 | 256x192, 16 colours, keypad controller | SDCC or z88dk | MAME | blocked: needs a BIOS ROM | Stretch |
 | `intellivision` | Intellivision | 1979 | 16-way disc, 12-key keypad with overlays | IntyBASIC | MAME | blocked: needs an EXEC ROM | Stretch |
 | `vectrex` | Vectrex | 1982 | vector display, no pixels | CMOC | MAME | own vector renderer (shared with `crt-tek4010`) | Stretch |
 | `neogeo` | Neo Geo | 1990 | huge sprites, no tile background | ngdevkit | MAME | blocked: needs a BIOS ROM | Stretch |
-| `ps1` | PlayStation | 1994 | first 3D target: affine textures, no z-buffer | PSn00bSDK | DuckStation or MAME | none | Stretch (owner call D5) |
-| `n64` | Nintendo 64 | 1996 | 3D with a tiny texture cache | libdragon | ares or MAME | none | Stretch (owner call D5) |
-| `saturn` | Sega Saturn | 1994 | quads, two video chips | libyaul | Mednafen or MAME | none | Stretch (owner call D5) |
+| `ps1` | PlayStation | 1994 | first 3D target: affine textures, no z-buffer | PSn00bSDK | DuckStation or MAME | Not audited (stretch) | Stretch (owner call D5) |
+| `n64` | Nintendo 64 | 1996 | 3D with a tiny texture cache | libdragon | ares or MAME | Not audited (stretch) | Stretch (owner call D5) |
+| `saturn` | Sega Saturn | 1994 | quads, two video chips | libyaul | Mednafen or MAME | Not audited (stretch) | Stretch (owner call D5) |
 
 ### 1.2 Handhelds
 
 | id | Machine | Year | Defining limits | Toolchain | QA | Web player | Wave |
 |---|---|---|---|---|---|---|---|
-| `gameboy` | Game Boy (DMG) | 1989 | 160x144, 4 shades, 8 buttons | GBDK-2020 | Mesen2 | binjgb (MIT, checked) | **Shipped** |
-| `gbc` | Game Boy Color | 1998 | 160x144, 56 colours, double-speed CPU | GBDK-2020 | Mesen2 | binjgb (already vendored) | 1 |
-| `gamegear` | Sega Game Gear | 1990 | 160x144, 32 of 4096 colours | GBDK-2020 `gg` port | Mesen2 | none permissive found; shares the `sms` core later (C14) | 1 |
-| `gba` | Game Boy Advance | 2001 | 240x160, 15-bit colour, affine layers, 10 buttons | devkitARM + libtonc, or Butano | Mesen2 | mGBA (MPL-2.0, checked; owner call D1) | 2 |
-| `lynx` | Atari Lynx | 1989 | 160x102, hardware sprite scaling | cc65 `lynx` | MAME | none known | Stretch |
-| `wonderswan` | WonderSwan | 1999 | 224x144, plays upright or sideways | Wonderful toolchain | Mesen2 | none known | Stretch |
-| `ngpc` | Neo Geo Pocket Color | 1999 | 160x152, clicky stick | ngpcraft or asm | MAME | none known | Stretch |
-| `virtualboy` | Virtual Boy | 1995 | red on black, stereo 3D | VUEngine | Mednafen | none known | Stretch |
+| `gameboy` | Game Boy (DMG) | 1989 | 160x144, 4 shades, 8 buttons | GBDK-2020 | Mesen2 | binjgb blocked: bootstrap palette data | **Shipped** |
+| `gbc` | Game Boy Color | 1998 | 160x144, 56 colours, double-speed CPU | GBDK-2020 | Mesen2 | binjgb blocked: bootstrap palette data | 1 |
+| `gamegear` | Sega Game Gear | 1990 | 160x144, 32 of 4096 colours | GBDK-2020 `gg` port | Mesen2 | No bundle; shares future SMS core (C14) | 1 |
+| `gba` | Game Boy Advance | 2001 | 240x160, 15-bit colour, affine layers, 10 buttons | devkitARM + libtonc, or Butano | Mesen2 | mGBA (MPL-2.0): link out only; D1 open | 2 |
+| `lynx` | Atari Lynx | 1989 | 160x102, hardware sprite scaling | cc65 `lynx` | MAME | Not audited (stretch) | Stretch |
+| `wonderswan` | WonderSwan | 1999 | 224x144, plays upright or sideways | Wonderful toolchain | Mesen2 | Not audited (stretch) | Stretch |
+| `ngpc` | Neo Geo Pocket Color | 1999 | 160x152, clicky stick | ngpcraft or asm | MAME | Not audited (stretch) | Stretch |
+| `virtualboy` | Virtual Boy | 1995 | red on black, stereo 3D | VUEngine | Mednafen | Not audited (stretch) | Stretch |
 | `lcd-handheld` | Generic segment-LCD handheld | 1980 | fixed segments that are on or off, 2 to 4 buttons, beeper | own tiny VM | own simulator | own simulator (clean room) | 3 |
 
 ### 1.3 8-bit home computers
 
 | id | Machine | Year | Defining limits | Toolchain | QA | Web player | Wave |
 |---|---|---|---|---|---|---|---|
-| `c64` | Commodore 64 | 1982 | 320x200, 16 fixed colours, 8 sprites, SID sound | cc65 or llvm-mos | VICE | floooh/chips (zlib, checked); needs an open ROM path | 2 |
-| `zxspectrum` | ZX Spectrum 48K | 1982 | 256x192, attribute clash (2 colours per 8x8 cell), rubber keys | z88dk | Fuse or MAME | floooh/chips; needs an open ROM path | 2 |
-| `apple2` | Apple II / IIe | 1977 | 40x24 text, 6-colour hi-res with artifact colour | cc65 | MAME | apple2js (MIT, checked); needs an open ROM path | 2 |
-| `vic20` | Commodore VIC-20 | 1980 | 22x23 characters, 5 KB RAM | cc65 | VICE | floooh/chips | 3 |
-| `pet` | Commodore PET | 1977 | 40x25 green text, character graphics only | cc65 | VICE | none known | 3 |
-| `atari8` | Atari 400/800 | 1979 | display lists, player/missile graphics | cc65 `atari` | Atari800 or MAME | none known | 3 |
-| `zx81` | Sinclair ZX81 | 1981 | 32x24 black on white, 1 KB RAM | z88dk | MAME | none known | 3 |
-| `cpc` | Amstrad CPC 464 | 1984 | 160x200 at 16 colours of 27 | z88dk or SDCC | MAME | floooh/chips | 3 |
-| `msx` | MSX1 | 1983 | 256x192, 16 colours, 4 sprites per line | z88dk, or GBDK-2020 `msxdos` | openMSX (C-BIOS) | WebMSX has no licence file (checked): not usable as-is | 3 |
-| `bbc` | BBC Micro | 1981 | 8 screen modes, Teletext mode 7 | cc65 or beebasm | MAME | jsbeeb is GPL-3.0 (checked): link out only | 3 |
-| `trs80` | TRS-80 Model I/III | 1977 | 64x16 white text, 128x48 block graphics | z88dk | MAME | lkesteloot/trs80 (MIT, checked) | 3 |
-| `coco` | TRS-80 Color Computer | 1980 | 6809 CPU, 4-colour graphics | CMOC | MAME | none known | Stretch |
-| `ti99` | TI-99/4A | 1981 | 16-bit CPU, 256 bytes of fast RAM | gcc-tms9900 | MAME | none known | Stretch |
-| `oric` | Oric-1 / Atmos | 1983 | serial colour attributes | cc65 `atmos` | MAME | none known | Stretch |
+| `c64` | Commodore 64 | 1982 | 320x200, 16 fixed colours, 8 sprites, SID sound | cc65 or llvm-mos | VICE | floooh/chips and Open ROMs: link out only | 2 |
+| `zxspectrum` | ZX Spectrum 48K | 1982 | 256x192, attribute clash (2 colours per 8x8 cell), rubber keys | z88dk | Fuse or MAME | floooh/chips and Open82: link out only | 2 |
+| `apple2` | Apple II / IIe | 1977 | 40x24 text, 6-colour hi-res with artifact colour | cc65 | MAME | apple2js: link out only; ROM blocked | 2 |
+| `vic20` | Commodore VIC-20 | 1980 | 22x23 characters, 5 KB RAM | cc65 | VICE | floooh/chips: link out only; no firmware cleared | 3 |
+| `pet` | Commodore PET | 1977 | 40x25 green text, character graphics only | cc65 | VICE | No player cleared (C12) | 3 |
+| `atari8` | Atari 400/800 | 1979 | display lists, player/missile graphics | cc65 `atari` | Atari800 or MAME | No player cleared (C12) | 3 |
+| `zx81` | Sinclair ZX81 | 1981 | 32x24 black on white, 1 KB RAM | z88dk | MAME | No player cleared (C12) | 3 |
+| `cpc` | Amstrad CPC 464 | 1984 | 160x200 at 16 colours of 27 | z88dk or SDCC | MAME | floooh/chips: link out only; no firmware cleared | 3 |
+| `msx` | MSX1 | 1983 | 256x192, 16 colours, 4 sprites per line | z88dk, or GBDK-2020 `msxdos` | openMSX (C-BIOS) | WebMSX blocked: missing grant; C-BIOS link only | 3 |
+| `bbc` | BBC Micro | 1981 | 8 screen modes, Teletext mode 7 | cc65 or beebasm | MAME | jsbeeb (GPLv3): link out only | 3 |
+| `trs80` | TRS-80 Model I/III | 1977 | 64x16 white text, 128x48 block graphics | z88dk | MAME | lkesteloot/trs80 (MIT): link out only | 3 |
+| `coco` | TRS-80 Color Computer | 1980 | 6809 CPU, 4-colour graphics | CMOC | MAME | Not audited (stretch) | Stretch |
+| `ti99` | TI-99/4A | 1981 | 16-bit CPU, 256 bytes of fast RAM | gcc-tms9900 | MAME | Not audited (stretch) | Stretch |
+| `oric` | Oric-1 / Atmos | 1983 | serial colour attributes | cc65 `atmos` | MAME | Not audited (stretch) | Stretch |
 
 ### 1.4 16-bit and 32-bit computers
 
 | id | Machine | Year | Defining limits | Toolchain | QA | Web player | Wave |
 |---|---|---|---|---|---|---|---|
-| `amiga` | Commodore Amiga 500 | 1987 | 32 of 4096 colours, blitter, copper, mouse | vbcc or bebbo gcc | FS-UAE with AROS ROM | none permissive found | 3 |
-| `atarist` | Atari ST | 1985 | 16 of 512 colours, or 640x400 mono | vbcc or MiNT gcc | Hatari with EmuTOS | none permissive found | 3 |
-| `mac-classic` | Macintosh 128K / Plus | 1984 | 512x342, 1-bit black and white, one-button mouse | Retro68 (GPL-3.0, checked) | Mini vMac or MAME | blocked: needs a ROM | Stretch |
-| `x68000` | Sharp X68000 | 1987 | arcade-class sprites | elf2x68k gcc | MAME | none | Stretch |
-| `pc98` | NEC PC-9801 | 1982 | 640x400, 16 colours | OpenWatcom | MAME or NP2 | none | Stretch |
-| `archimedes` | Acorn Archimedes | 1987 | early ARM, RISC OS | gcc | MAME | none | Stretch |
+| `amiga` | Commodore Amiga 500 | 1987 | 32 of 4096 colours, blitter, copper, mouse | vbcc or bebbo gcc | FS-UAE with AROS ROM | No core cleared; AROS ROM blocked | 3 |
+| `atarist` | Atari ST | 1985 | 16 of 512 colours, or 640x400 mono | vbcc or MiNT gcc | Hatari with EmuTOS | No core cleared; EmuTOS link only | 3 |
+| `mac-classic` | Macintosh 128K / Plus | 1984 | 512x342, 1-bit black and white, one-button mouse | Retro68 (not audited) | Mini vMac or MAME | blocked: needs a ROM | Stretch |
+| `x68000` | Sharp X68000 | 1987 | arcade-class sprites | elf2x68k gcc | MAME | Not audited (stretch) | Stretch |
+| `pc98` | NEC PC-9801 | 1982 | 640x400, 16 colours | OpenWatcom | MAME or NP2 | Not audited (stretch) | Stretch |
+| `archimedes` | Acorn Archimedes | 1987 | early ARM, RISC OS | gcc | MAME | Not audited (stretch) | Stretch |
 
 ### 1.5 IBM PC display eras
 
 One `dos` target pack, many **display profiles**. The same program is built once per profile and must stay
-legal for that adapter. Toolchain: OpenWatcom v2 (16-bit real mode) with DJGPP as an option for VGA.
-Runs on FreeDOS or as a bare `.COM`. QA: headless DOSBox-X with the matching `machine=` type.
-Web player: PCjs (MIT, checked) for MDA/CGA/EGA machines, v86 (BSD-2-Clause, checked) for VGA.
+legal for that adapter. OpenWatcom v2 (16-bit real mode) and DOSBox-X are private QA tools; DJGPP blocked.
+FreeDOS kernel: link only; no disk cleared. Keep the bare `.COM` path and matching `machine=` type.
+PCjs (MIT) for MDA/CGA/EGA and v86 (BSD-2-Clause) for VGA: link only; no BIOS or fonts cleared.
 
 | id | Adapter | Year | Mode | Colours | Wave |
 |---|---|---|---|---|---|
@@ -142,23 +142,23 @@ on transcripts. No third-party core is needed.
 
 ### 1.7 Minicomputers, mainframes and early micros behind the terminals
 
-All run under SIMH (MIT-style licence text, checked) both on the QA server and, compiled to WebAssembly,
-in the browser. Only redistributable OS images ship.
+SIMH: unmodified private QA only (custom terms); browser build not cleared.
+Guest software needs separate permission. No complete guest image cleared.
 
 | id | System | Year | What a demake looks like | OS image status | Wave |
 |---|---|---|---|---|---|
-| `unix-v6` | Research Unix 6th Edition, PDP-11/40 | 1975 | K&R C compiled inside the guest, edited with `ed`, on a teleprinter | released under the 2002 ancient-Unix licence: to verify | 2 |
-| `unix-v7` | Research Unix 7th Edition, PDP-11/45 | 1979 | Bourne shell, `make`, pipes | same: to verify | 2 |
-| `bsd-211` | 2.11BSD, PDP-11 | 1991 | `vi` and curses on a VT100 | BSD: to verify | 3 |
-| `bsd-43` | 4.3BSD, VAX-11/780 | 1986 | sockets exist but stay local; job control; curses | BSD: to verify | 3 |
+| `unix-v6` | Research Unix 6th Edition, PDP-11/40 | 1975 | K&R C compiled inside the guest, edited with `ed`, on a teleprinter | Caldera 2002: link only; no disk cleared | 2 |
+| `unix-v7` | Research Unix 7th Edition, PDP-11/45 | 1979 | Bourne shell, `make`, pipes | Caldera 2002: link only; no disk cleared | 2 |
+| `bsd-211` | 2.11BSD, PDP-11 | 1991 | `vi` and curses on a VT100 | Blocked: no whole-image grant established | 3 |
+| `bsd-43` | 4.3BSD, VAX-11/780 | 1986 | sockets exist but stay local; job control; curses | Blocked: no whole-image grant established | 3 |
 | `vms` | VAX/VMS style system | 1977 | DCL command procedures, `$` prompt, versioned files | not redistributable: clean-room DCL-style shell (decided, D2) | 3 |
-| `cpm` | CP/M 2.2, Z80 | 1979 | `.COM` programs on an 80x24 terminal, 64 KB | to verify; RunCPM (MIT, checked) as the runner | 2 |
-| `pdp8` | PDP-8 with a teleprinter | 1965 | 12-bit words, 4K of core, FOCAL or assembler | to verify | 3 |
-| `altair` | Altair 8800 class front panel | 1975 | toggle switches and LEDs, then a teleprinter | Tiny BASIC variants: to verify | 3 |
-| `rt11` / `rsx11` | DEC PDP-11 operating systems | 1970s | single-user or real-time monitor | to verify | Stretch |
-| `tops20` | PDP-10 timesharing | 1976 | 36-bit, command completion with ESC | to verify | Stretch |
+| `cpm` | CP/M 2.2, Z80 | 1979 | `.COM` programs on an 80x24 terminal, 64 KB | DRDOS grant includes CP/M 2.2; link only, including RunCPM (MIT); no disk cleared | 2 |
+| `pdp8` | PDP-8 with a teleprinter | 1965 | 12-bit words, 4K of core, FOCAL or assembler | OS/8 and FOCAL blocked; original code only | 3 |
+| `altair` | Altair 8800 class front panel | 1975 | toggle switches and LEDs, then a teleprinter | Tiny BASIC Extended blocked; boot original code via switches | 3 |
+| `rt11` / `rsx11` | DEC PDP-11 operating systems | 1970s | single-user or real-time monitor | Not audited (stretch) | Stretch |
+| `tops20` | PDP-10 timesharing | 1976 | 36-bit, command completion with ESC | Not audited (stretch) | Stretch |
 | `apple1` | Apple I class TV typewriter | 1976 | 40x24, monitor ROM, no cursor keys | ROM blocked | Stretch |
-| `mvs` | IBM mainframe batch + 3270 | 1974 | JCL decks, block-mode forms | public-domain MVS 3.8j: to verify | Stretch |
+| `mvs` | IBM mainframe batch + 3270 | 1974 | JCL decks, block-mode forms | Not audited (stretch) | Stretch |
 
 ---
 
@@ -335,13 +335,14 @@ Recommended first cut: epics 1 to 4. They need no new QA hosts and no spending.
 - **D1 Web players without a permissive core. Decided 2026-12-10.** Ship those targets first with a download
   and a captured clip. Browser players for them are later work (epic `WEB-CORES`): build our own, build on
   permissive work, or adopt one that is in progress. Still open under D1: whether MPL-2.0 is acceptable, which
-  would let `gba` use mGBA.
+  would let `gba` use mGBA. Recommend keeping the permissive rule and using C12 meanwhile.
 - **D2 VMS. Decided 2026-12-10.** A clean-room DCL-flavoured shell that runs our own programs. If the licence
   audit finds an openly redistributable alternative, it may be used instead.
 - **D3 16-bit windowed desktop.** Windows 3.x cannot be shipped. Options: (a) target a free GEM-style desktop on FreeDOS, recommended; (b) build Win16 executables and verify them only on a private image; (c) drop it.
 - **D4 First cut.** Epics 1 to 4 as recommended, or a different starting set.
 - **D5 3D-era consoles.** `ps1`, `n64` and `saturn` are stretch. In or out of this program?
 - **D6 Program tracking.** Run this as a program under `~/lab/programs/demake-everything` with its own board, like the other long-running projects?
+- **Guest images (open).** Keep GPL guests off Pages (recommended), or allow separate compliant images under an explicit policy change. See [options](LICENCES.md).
 
 ## Decision log
 
