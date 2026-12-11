@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Demake Platform Spec (v2)",
   "type": "object",
-  "required": ["schema_version", "id", "name", "era", "hardware", "display", "input", "capabilities", "toolchain", "emulator"],
+  "required": ["schema_version", "id", "name", "era", "hardware", "input", "capabilities", "toolchain", "emulator"],
   "additionalProperties": false,
   "properties": {
     "schema_version": { "type": "string", "const": "2.0" },
@@ -149,9 +149,42 @@
         "core": { "type": "string" }
       }
     },
+    "build_env": { "type": "object", "additionalProperties": { "type": "string" } },
+    "palette": {"$ref": "#/$defs/palette"},
+    "text_attributes": {"$ref": "#/$defs/text_attributes"},
+    "profile": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "profiles": { "type": "array", "minItems": 1, "uniqueItems": true,
+                  "items": { "type": "string", "pattern": "^[a-z0-9-]+$" } },
+    "default_profile": { "type": "string", "pattern": "^[a-z0-9-]+$" },
     "guidelines": { "type": "array", "items": { "type": "string" } }
   },
+  "allOf": [
+    {"if": {"not": {"required": ["profiles"]}}, "then": {"required": ["display"]}},
+    {"if": {"required": ["profiles"]}, "then": {"required": ["default_profile"]}}
+  ],
   "$defs": {
+    "rgb": { "type": "string", "pattern": "^#[0-9A-F]{6}$" },
+    "palette": {
+      "type": "object", "required": ["source", "max_on_screen"], "additionalProperties": false,
+      "oneOf": [{"required": ["colors"]}, {"required": ["generate"]}],
+      "properties": {
+        "source": { "enum": ["nominal", "measured"] },
+        "colors": { "type": "array", "minItems": 2, "items": {"$ref": "#/$defs/rgb"} },
+        "generate": { "type": "object", "required": ["levels"],
+          "properties": {"levels": {"type": "array", "items": {"type": "string", "pattern": "^[0-9A-F]{2}$"}}}},
+        "max_on_screen": { "type": "integer", "minimum": 2 },
+        "sets": { "type": "array", "items": {"type": "object", "required": ["name", "colors"],
+          "properties": {"name": {"type": "string"},
+                         "colors": {"type": "array", "items": {"$ref": "#/$defs/rgb"}}}}},
+        "free": { "type": "integer", "minimum": 0 },
+        "tolerance": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "active_area": { "type": "object", "required": ["x", "y", "w", "h"],
+          "additionalProperties": {"type": "integer", "minimum": 0}}
+      }
+    },
+    "text_attributes": { "type": "object", "required": ["allowed"],
+      "properties": {"allowed": {"type": "array", "items": {"enum": ["normal", "bright", "underline",
+        "reverse", "blink", "fg16", "bg8", "bg16"]}}}},
     "name": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9_]*$" },
     "ui_paradigm": {"enum": ["tilemap", "bitmap", "window_gui", "text_grid", "block_form", "line_printer", "vector", "segment_lcd"]},
     "charset": {"enum": ["ascii-upper", "ascii", "cp437", "petscii", "atascii", "zx81", "teletext"]},

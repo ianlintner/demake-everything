@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -22,22 +23,32 @@ def cmd_targets(_args: argparse.Namespace) -> int:
     for path in sorted(TARGETS_DIR.glob("*/platform.yaml")):
         plat = load_yaml(path)
         print(f"{plat['id']:12s}  {plat['name']} ({plat['era']}) — {plat['toolchain']['name']}")
+        for pid in plat.get("profiles", []):
+            profile_path = path.parent / "profiles" / f"{pid}.yaml"
+            if profile_path.is_file():
+                profile = load_yaml(profile_path)
+                print(f"    {pid:16s} {profile.get('name', pid)} ({profile.get('year', '?')})")
+            else:
+                print(f"    {pid:16s} (missing profile file)")
     return 0
 
 
 def cmd_check(args: argparse.Namespace) -> int:
     showcase = Path(args.showcase).resolve()
-    res = validate_demake(showcase)
+    res = validate_demake(showcase, profile_id=args.profile)
     if args.json:
         print(json.dumps({"ok": res.ok, "errors": res.errors, "warnings": res.warnings, "summary": res.summary}, indent=2))
     else:
         if res.ok:
             s = res.summary
             d = s["dispositions"]
+            profiles = s.get("profiles")
+            profile_text = f" | profiles: {', '.join(profiles)}" if profiles else ""
             print(
                 f"PASS: {s['title']} ({s['source']} -> {s['target']}) | "
                 f"{s['feature_count']} features: {d['keep']} keep, {d['compress']} compress, "
                 f"{d['substitute']} substitute, {d['drop']} drop | {s['screens']} screens"
+                f"{profile_text}"
             )
         else:
             print(f"FAIL: {showcase}")
@@ -64,68 +75,92 @@ def cmd_cutsheet(args: argparse.Namespace) -> int:
 
 def cmd_build(args: argparse.Namespace) -> int:
     showcase = Path(args.showcase).resolve()
-    res = validate_demake(showcase)
+    res = validate_demake(showcase, profile_id=args.profile)
     if not res.ok:
         for err in res.errors:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
 
-    _, plan, platform = load_showcase_ir(showcase)
-    plat_path = TARGETS_DIR / plan["target_id"] / "platform.yaml"
-    build_script = plat_path.parent / platform["toolchain"]["build_script"]
-    platform_artifacts = {
-        (a["kind"], a["format"]): a for a in platform["artifacts"]
-    }
+    _, plan, _ = load_showcase_ir(showcase)
+    platform_path, base = load_target_platform(plan["target_id"])
+    profiles = res.summary.get("profiles") or [None]
+    for profile_id in profiles:
+        # Each profile gets its own effective platform and output path.
+        if profile_id is not None:
+            from dmk.rules.profiles import effective_platform
+            platform = effective_platform(base, profile_id, platform_path=platform_path)
+        else:
+            platform = base
+        plat_path = TARGETS_DIR / plan["target_id"] / "platform.yaml"
+        build_script = plat_path.parent / platform["toolchain"]["build_script"]
+        platform_artifacts = {
+            (a["kind"], a["format"]): a for a in platform["artifacts"]
+        }
+        env = os.environ.copy()
+        if profile_id is not None:
+            env["DMK_PROFILE"] = profile_id
+            for key, value in platform.get("build_env", {}).items():
+                env[key] = str(value)
 
-    for i, artifact in enumerate(plan["artifacts"]):
-        plat_artifact = platform_artifacts.get((artifact["kind"], artifact["format"]))
-        if plat_artifact is None:
-            print(f"ERROR: no platform artifact for {artifact['kind']}/{artifact['format']}", file=sys.stderr)
-            return 1
-        out_path = (showcase / artifact["path"]).resolve()
-        if not out_path.is_relative_to(showcase):
-            print(f"ERROR: artifacts[{i}].path escapes the showcase directory", file=sys.stderr)
-            return 1
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        budget = dict(plat_artifact.get("limits", {}))
-        budget.update(artifact.get("budget", {}))
-        # The plan's session budget applies to every artifact's timing check
-        # (SPEC-V2 section 4, rule 2); the verifier reads it from the budget.
-        max_session = plan.get("timing_budget", {}).get("max_session_seconds")
-        if max_session is not None:
-            budget["max_session_seconds"] = max_session
+        for i, artifact in enumerate(plan["artifacts"]):
+            raw_path = artifact["path"]
+            path = raw_path.replace("{profile}", profile_id) if profile_id else raw_path
+            plat_artifact = platform_artifacts.get((artifact["kind"], artifact["format"]))
+            if plat_artifact is None:
+                print(f"ERROR: no platform artifact for {artifact['kind']}/{artifact['format']}", file=sys.stderr)
+                return 1
+            out_path = (showcase / path).resolve()
+            if not out_path.is_relative_to(showcase):
+                print(f"ERROR: artifacts[{i}].path escapes the showcase directory", file=sys.stderr)
+                return 1
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            budget = dict(plat_artifact.get("limits", {}))
+            budget.update(artifact.get("budget", {}))
+            # The plan's session budget applies to every artifact's timing check
+            # (SPEC-V2 section 4, rule 2); the verifier reads it from the budget.
+            max_session = plan.get("timing_budget", {}).get("max_session_seconds")
+            if max_session is not None:
+                budget["max_session_seconds"] = max_session
 
-        cmd = ["bash", str(build_script), str(showcase / "src"), str(out_path)]
-        proc = subprocess.run(cmd, capture_output=True, text=True)
-        if proc.stdout:
-            print(proc.stdout.rstrip())
-        if proc.returncode != 0:
-            if proc.stderr:
-                print(proc.stderr.rstrip(), file=sys.stderr)
-            return proc.returncode
+            cmd = ["bash", str(build_script), str(showcase / "src"), str(out_path)]
+            proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
+            if proc.stdout:
+                print(proc.stdout.rstrip())
+            if proc.returncode != 0:
+                if proc.stderr:
+                    print(proc.stderr.rstrip(), file=sys.stderr)
+                return proc.returncode
 
-        verifier = get_verifier(plat_artifact["verifier"])
-        result = verifier.verify(out_path, budget, platform)
-        if result.errors:
-            for err in result.errors:
-                print(f"ARTIFACT CHECK ERROR: {err}", file=sys.stderr)
-            return 1
-        for warn in result.warnings:
-            print(f"WARN: {warn}")
-        size = result.facts.get("size_kb")
-        size_text = f"{size:.1f} KB" if size is not None else str(out_path.stat().st_size)
-        print(f"BUILD OK: {out_path} ({size_text}, {result.facts.get('summary', 'verified')})")
+            verifier = get_verifier(plat_artifact["verifier"])
+            result = verifier.verify(out_path, budget, platform)
+            if result.errors:
+                for err in result.errors:
+                    print(f"ARTIFACT CHECK ERROR: {err}", file=sys.stderr)
+                return 1
+            for warn in result.warnings:
+                print(f"WARN: {warn}")
+            size = result.facts.get("size_kb")
+            size_text = f"{size:.1f} KB" if size is not None else str(out_path.stat().st_size)
+            label = f" [{profile_id}]" if profile_id else ""
+            print(f"BUILD OK{label}: {out_path} ({size_text}, {result.facts.get('summary', 'verified')})")
     return 0
 
 
 def cmd_qa(args: argparse.Namespace) -> int:
     showcase = Path(args.showcase).resolve()
-    res = validate_demake(showcase)
+    res = validate_demake(showcase, profile_id=args.profile)
     if not res.ok:
         for err in res.errors:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
     _, plan, platform = load_showcase_ir(showcase)
+    profile_id = getattr(args, "profile", None)
+    if profile_id is not None and platform.get("profile") != profile_id:
+        platform_path, base = load_target_platform(plan["target_id"])
+        from dmk.rules.profiles import effective_platform
+        platform = effective_platform(base, profile_id, platform_path=platform_path)
+    qa_script = plan.get("qa_script_by_profile", {}).get(profile_id, plan["qa_script"]) \
+        if profile_id else plan["qa_script"]
     rom_artifact = first_rom(plan["artifacts"])
     if rom_artifact is None:
         print("ERROR: plan has no ROM artifact the QA adapter can run", file=sys.stderr)
@@ -141,7 +176,7 @@ def cmd_qa(args: argparse.Namespace) -> int:
         return 2
 
     qa_dir = showcase / "qa"
-    report = run_emu_qa(rom_path, plan["qa_script"], qa_dir, record_mp4=args.mp4)
+    report = run_emu_qa(rom_path, qa_script, qa_dir, record_mp4=args.mp4)
     verdict = "PASS" if report.get("ok") else "FAIL"
     print(
         f"QA {verdict}: run={report.get('run_id')} frames={report.get('frame_count')} "
@@ -194,6 +229,7 @@ def main(argv: list[str] | None = None) -> int:
     p_check = sub.add_parser("check", help="Validate source-spec, platform rules, and demake-plan")
     p_check.add_argument("showcase", help="Path to showcase directory")
     p_check.add_argument("--json", action="store_true", help="Emit JSON result")
+    p_check.add_argument("--profile", help="Check only this profile from the plan")
     p_check.set_defaults(func=cmd_check)
 
     p_cut = sub.add_parser("cutsheet", help="Render CUTSHEET.md from validated demake-plan")
@@ -203,11 +239,13 @@ def main(argv: list[str] | None = None) -> int:
 
     p_build = sub.add_parser("build", help="Build retro artifact via Target Pack toolchain")
     p_build.add_argument("showcase", help="Path to showcase directory")
+    p_build.add_argument("--profile", help="Build only this profile (must be selected by the plan)")
     p_build.set_defaults(func=cmd_build)
 
     p_qa = sub.add_parser("qa", help="Run headless emulator QA and capture contact sheet")
     p_qa.add_argument("showcase", help="Path to showcase directory")
     p_qa.add_argument("--mp4", action="store_true", help="Also record MP4 video")
+    p_qa.add_argument("--profile", help="Use this profile's QA script and artifact")
     p_qa.set_defaults(func=cmd_qa)
 
     p_migrate = sub.add_parser("migrate", help="Upgrade a schema 1.0 IR file to 2.0")

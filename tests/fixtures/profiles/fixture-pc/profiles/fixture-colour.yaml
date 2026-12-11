@@ -1,0 +1,13 @@
+schema_version: "2.0"
+id: fixture-colour
+pack: fixture-pc
+name: "Fixture 320x200 four-colour display"
+year: 1981
+display: {ui_paradigm: bitmap, width: 320, height: 200, max_colors: 4}
+palette:
+  source: measured
+  colors: ["#000000", "#00AA00", "#AA0000", "#AA5500"]
+  max_on_screen: 4
+  active_area: {x: 0, y: 0, w: 320, h: 200}
+emulator: {machine: colour}
+build_env: {DMK_VIDEO: colour}

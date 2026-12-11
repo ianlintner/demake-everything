@@ -1,0 +1,16 @@
+schema_version: "2.0"
+id: fixture-mono
+pack: fixture-pc
+name: "Fixture monochrome text display"
+year: 1981
+display: {ui_paradigm: text_grid, columns: 80, rows: 25, charset: cp437, width: 720, height: 350}
+text_attributes: {allowed: [normal, bright, underline, reverse]}
+capabilities: {pointer: none, high_res_text: limited}
+input:
+  keyboard:
+    layout: pc-83
+    keys: [ESC, "A..Z", "0..9", ENTER, SPACE, UP, DOWN, LEFT, RIGHT]
+    aliases: {UP: UP, DOWN: DOWN, LEFT: LEFT, RIGHT: RIGHT}
+    case: mixed
+emulator: {machine: mono}
+build_env: {DMK_VIDEO: mono}

@@ -1,0 +1,18 @@
+schema_version: "2.0"
+id: profile-fixture-plan
+title: "Profile Fixture"
+source_id: profile-fixture-source
+target_id: fixture-pc
+profiles: [fixture-mono, fixture-colour]
+artifacts:
+  - {kind: executable, format: dos-com, path: "build/fixture-{profile}.com", budget: {max_kb: 48}}
+controls:
+  - {pointer: LEFT, action: "Select an item"}
+  - {key: ENTER, action: "Confirm"}
+screens:
+  - {id: main, title: "Main", purpose: "Test screen"}
+dispositions:
+  - {feature_id: pointer_move, action: keep, rationale: "Pointer is present on the colour profile."}
+  - {feature_id: text_entry, action: keep, rationale: "Keyboard is present."}
+qa_script:
+  - wait: 1

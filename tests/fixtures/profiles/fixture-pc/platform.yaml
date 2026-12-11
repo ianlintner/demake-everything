@@ -1,0 +1,35 @@
+# Fixture pack used only by profile tests. Not a real dos pack.
+schema_version: "2.0"
+id: fixture-pc
+name: "Fixture PC for display profile tests"
+era: "1981-1990 PC"
+hardware: {cpu: "Fixture 8088 @ 4.77 MHz", ram_kb: 640, audio_channels: 1}
+# Base is the most capable machine; profiles only narrow it.
+display: {ui_paradigm: bitmap, width: 640, height: 350, max_colors: 16}
+input:
+  keyboard:
+    layout: pc-83
+    keys: [ESC, "A..Z", "0..9", ENTER, SPACE, UP, DOWN, LEFT, RIGHT]
+    aliases: {UP: UP, DOWN: DOWN, LEFT: LEFT, RIGHT: RIGHT}
+    case: mixed
+  pointer: {device: mouse, buttons: [LEFT, RIGHT]}
+capabilities:
+  network: none
+  auth: none
+  pointer: mouse
+  keyboard_full: full
+  filesystem: floppy
+  database: flatfile
+  realtime_clock: none
+  gpu_3d: none
+  high_res_text: full
+  audio_voice: none
+  multitasking: none
+  browser_dom: none
+timing: {boot_seconds: 20, frame_rate_hz: 60}
+artifacts:
+  - {kind: executable, format: dos-com, ext: .com, verifier: size_only, limits: {max_kb: 63.75}}
+toolchain: {name: "Fixture toolchain", build_script: build.sh}
+emulator: {adapter: fixture, core: "Fixture emulator"}
+profiles: [fixture-mono, fixture-colour]
+default_profile: fixture-colour
