@@ -7,7 +7,15 @@ from typing import Any
 from dmk.verifiers import get_verifier
 
 FORMAT_BY_TARGET = {"gameboy": "gb-dmg", "snes": "snes-lorom"}
+VERIFIER_BY_TARGET = {"gameboy": "gb_dmg", "snes": "snes_lorom"}
 FRAME_RATE_BY_TARGET = {"gameboy": 59.73, "snes": 60.10}
+
+
+def _format_for(target: str) -> tuple[str, str]:
+    """Look up a known target's format and verifier; fail loudly on an unknown one."""
+    if target not in FORMAT_BY_TARGET:
+        raise ValueError(f"cannot migrate unknown target '{target}': no 2.0 artifact format is defined")
+    return FORMAT_BY_TARGET[target], VERIFIER_BY_TARGET[target]
 ALIAS_PARADIGMS = {"tui": "text_grid", "vga": "bitmap", "win16": "window_gui", "workbench": "window_gui"}
 
 
@@ -21,7 +29,7 @@ def _upgrade_plan(doc: dict[str, Any]) -> dict[str, Any]:
     out = deepcopy(doc)
     out["schema_version"] = "2.0"
     artifact = out.pop("artifact")
-    fmt = FORMAT_BY_TARGET.get(doc.get("target_id"), "gb-dmg")
+    fmt, _ = _format_for(str(doc.get("target_id")))
     out["artifacts"] = [{
         "kind": "rom",
         "format": fmt,
@@ -37,8 +45,7 @@ def _upgrade_platform(doc: dict[str, Any]) -> dict[str, Any]:
     hw = out["hardware"]
     max_kb = hw.pop("max_rom_kb")
     ext = out["toolchain"].pop("artifact_ext")
-    fmt = FORMAT_BY_TARGET.get(doc.get("id"), "gb-dmg")
-    verifier = "gb_dmg" if fmt == "gb-dmg" else "snes_lorom"
+    fmt, verifier = _format_for(str(doc.get("id")))
     get_verifier(verifier)  # fail early on a missing verifier rather than write a broken pack
     out["artifacts"] = [{
         "kind": "rom", "format": fmt, "ext": ext, "verifier": verifier,

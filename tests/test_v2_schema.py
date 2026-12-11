@@ -50,7 +50,7 @@ class TestV2Rejections(unittest.TestCase):
             res = validate_demake(work)
             self.assertFalse(res.ok)
             self.assertTrue(
-                any("controls[6].key" in e and "F11" in e for e in res.errors), res.errors
+                any(e == "controls[6].key: 'F11' is not a key on gameboy" for e in res.errors), res.errors
             )
 
     def test_artifact_over_budget_is_rejected(self) -> None:

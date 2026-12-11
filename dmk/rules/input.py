@@ -14,17 +14,23 @@ def expand_key(key: str) -> list[str]:
         return [key]
     start, end = key.split("..", 1)
     if not NAME_RE.fullmatch(start) or not NAME_RE.fullmatch(end):
-        return [key]
+        raise ValueError(f"invalid key range '{key}'")
+    if start == end:
+        return [start]
     prefix_len = 0
     while prefix_len < min(len(start), len(end)) and start[prefix_len] == end[prefix_len]:
         prefix_len += 1
     prefix = start[:prefix_len]
     a, b = start[prefix_len:], end[prefix_len:]
     if not (a.isdigit() and b.isdigit()) and not (len(a) == len(b) == 1 and a.isalpha() and b.isalpha()):
-        return [key]
+        raise ValueError(f"invalid key range '{key}'")
     if a.isdigit():
+        if int(b) < int(a):
+            raise ValueError(f"descending key range '{key}'")
         width = len(a)
         return [f"{prefix}{n:0{width}d}" for n in range(int(a), int(b) + 1)]
+    if b < a:
+        raise ValueError(f"descending key range '{key}'")
     return [f"{prefix}{chr(n)}" for n in range(ord(a), ord(b) + 1)]
 
 
@@ -46,7 +52,11 @@ def validate_controls(controls: list[Mapping[str, Any]], platform: Mapping[str, 
     caps = platform.get("capabilities", {})
     buttons = set(inp.get("buttons", []))
     keyboard = inp.get("keyboard")
-    keys = expanded_keys(keyboard["keys"]) if keyboard else set()
+    try:
+        keys = expanded_keys(keyboard["keys"]) if keyboard else set()
+    except ValueError as exc:
+        keys = set()
+        errors.append(f"input.keyboard.keys: {exc}")
     aliases = keyboard.get("aliases", {}) if keyboard else {}
     pointer = inp.get("pointer")
     pointer_buttons = set(pointer.get("buttons", [])) if pointer else set()
@@ -78,8 +88,8 @@ def validate_controls(controls: list[Mapping[str, Any]], platform: Mapping[str, 
                     for part in chord:
                         if part not in buttons:
                             errors.append(
-                                f"{loc}: '{value}' references button '{part}' not available on {platform['name']} "
-                                f"(valid: {sorted(buttons)})"
+                                f"{loc}: '{value}' is not a valid button control on {platform['name']}: "
+                                f"'{part}' is not a button (valid: {sorted(buttons)})"
                             )
             elif field == "key":
                 for chord in parse_chord(value):
@@ -87,9 +97,7 @@ def validate_controls(controls: list[Mapping[str, Any]], platform: Mapping[str, 
                         physical = aliases.get(part, part)
                         if physical not in keys:
                             device = f"layout {layout}" if keyboard else pack
-                            errors.append(
-                                f"{loc}: '{value}' references '{part}', which is not a key on {device}"
-                            )
+                            errors.append(f"{loc}: '{part}' is not a key on {device}")
             elif field == "pointer":
                 if not pointer:
                     errors.append(f"{loc}: {pack} has no pointer")

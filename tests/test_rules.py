@@ -12,8 +12,13 @@ class TestRules(unittest.TestCase):
     def test_key_range_expansion(self) -> None:
         self.assertEqual(expand_key("A..C"), ["A", "B", "C"])
         self.assertEqual(expand_key("F1..F3"), ["F1", "F2", "F3"])
+        self.assertEqual(expand_key("A..A"), ["A"])
         self.assertEqual(expanded_keys(["KP_0..KP_2", "RETURN"]),
                          {"KP_0", "KP_1", "KP_2", "RETURN"})
+        for bad in ("9..1", "Z..A", "F10..F1"):
+            with self.subTest(range=bad):
+                with self.assertRaises(ValueError):
+                    expand_key(bad)
 
     def test_chord_grammar_plus_binds_tighter(self) -> None:
         self.assertEqual(parse_chord("CTRL+C/CTRL+X"), [["CTRL", "C"], ["CTRL", "X"]])
@@ -28,7 +33,18 @@ class TestRules(unittest.TestCase):
         }
         self.assertEqual(validate_controls([{"key": "CTRL+ENTER", "action": "run"}], platform), [])
         errors = validate_controls([{"key": "CTRL+F11", "action": "run"}], platform)
-        self.assertTrue(any("controls[0].key" in e and "F11" in e for e in errors))
+        self.assertEqual(errors, ["controls[0].key: 'F11' is not a key on layout pc-83"])
+
+    def test_bad_key_range_is_reported(self) -> None:
+        platform = {
+            "id": "dos", "name": "DOS", "capabilities": {"keyboard_full": "full", "pointer": "none"},
+            "input": {"keyboard": {"layout": "pc-83", "keys": ["9..1"]}, "buttons": ["A"]},
+            "display": {"charset": "cp437"},
+        }
+        self.assertEqual(
+            validate_controls([{"key": "A", "action": "run"}], platform)[0],
+            "input.keyboard.keys: descending key range '9..1'",
+        )
 
     def test_pointer_move_and_text_rules(self) -> None:
         platform = {
@@ -50,6 +66,16 @@ class TestRules(unittest.TestCase):
         self.assertTrue(validate_timing(
             {"display": {"ui_paradigm": "line_printer"}}, {}
         ))
+
+    def test_boot_budget_is_at_most_platform_boot_seconds(self) -> None:
+        # SPEC-V2 section 4: max_boot_seconds must be at most platform boot_seconds.
+        platform = {"timing": {"boot_seconds": 20}}
+        self.assertEqual(validate_timing(platform, {"timing_budget": {"max_boot_seconds": 10}}), [])
+        self.assertEqual(validate_timing(platform, {"timing_budget": {"max_boot_seconds": 20}}), [])
+        self.assertEqual(
+            validate_timing(platform, {"timing_budget": {"max_boot_seconds": 30}}),
+            ["timing_budget.max_boot_seconds: 30 exceeds platform boot_seconds (20)"],
+        )
 
     def test_budget_measurability_and_media(self) -> None:
         platform = [{"kind": "disk_image", "format": "img-360k", "ext": ".img",

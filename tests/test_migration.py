@@ -87,7 +87,7 @@ class TestMigration(unittest.TestCase):
 
     def test_upgrade_maps_input_aliases_and_v1_booleans(self) -> None:
         v1 = {
-            "schema_version": "1.0", "id": "dos", "name": "DOS", "era": "1981",
+            "schema_version": "1.0", "id": "gameboy", "name": "DOS", "era": "1981",
             "hardware": {"cpu": "8088", "ram_kb": 640, "max_rom_kb": 32},
             "display": {"width": 80, "height": 25, "max_colors": 16, "ui_paradigm": "tui",
                         "charset": "cp437", "columns": 80, "rows": 25},
@@ -102,6 +102,16 @@ class TestMigration(unittest.TestCase):
         self.assertNotIn("pointer", out["input"])
         self.assertEqual(out["capabilities"]["pointer"], "mouse")
         self.assertEqual(out["artifacts"][0]["format"], "gb-dmg")
+
+    def test_upgrade_refuses_unknown_target(self) -> None:
+        v1 = load_yaml(FIXTURES / "agent-chat-plan.yaml")
+        v1["target_id"] = "unknown-console"
+        with self.assertRaisesRegex(ValueError, "unknown target 'unknown-console'"):
+            upgrade(v1)
+        v1_platform = load_yaml(FIXTURES / "gameboy-platform.yaml")
+        v1_platform["id"] = "unknown-console"
+        with self.assertRaisesRegex(ValueError, "unknown target 'unknown-console'"):
+            upgrade(v1_platform)
 
     def test_migrate_cli_prints_upgrade(self) -> None:
         out = io.StringIO()
