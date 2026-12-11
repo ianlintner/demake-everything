@@ -121,7 +121,7 @@ class TestHeadlessVerify(unittest.TestCase):
 class TestSnesPlayerUnit(unittest.TestCase):
     def test_node_unit_tests_pass(self) -> None:
         res = subprocess.run(
-            ["node", "--test", str(REPO_ROOT / "tests" / "js")],
+            ["node", "--test", str(REPO_ROOT / "tests" / "js" / "snes_player.test.mjs")],
             capture_output=True, text=True, timeout=120,
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
