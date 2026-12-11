@@ -1,4 +1,4 @@
-schema_version: "1.0"
+schema_version: "2.0"
 id: voxel-sandbox-3d
 name: "3D Voxel Sandbox Survival (Minecraft-style 1P)"
 kind: game

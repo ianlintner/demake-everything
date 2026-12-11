@@ -1,11 +1,10 @@
-schema_version: "1.0"
+schema_version: "2.0"
 id: blockcraft-snes
 title: "BlockCraft '93 (2D Super Nintendo Demake)"
 source_id: voxel-sandbox-3d
 target_id: snes
-artifact:
-  rom_path: "build/blockcraft-93.sfc"
-  max_rom_kb: 256
+artifacts:
+  - {kind: rom, format: snes-lorom, path: "build/blockcraft-93.sfc", budget: {max_kb: 256}}
 controls:
   - button: "LEFT/RIGHT"
     action: "Walk (camera follows across a 64x32 block world)"

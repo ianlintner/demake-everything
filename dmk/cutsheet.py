@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dmk.validator import load_target_platform, load_yaml
+from dmk.rules.artifacts import first_rom
+from dmk.validator import load_showcase_ir
 
 ACTION_HEADERS = [
     ("keep", "Kept (Direct Port)"),
@@ -14,11 +15,17 @@ ACTION_HEADERS = [
 
 
 def render_cutsheet(showcase_dir: Path, targets_dir: Path | None = None) -> str:
-    source = load_yaml(showcase_dir / "source-spec.yaml")
-    plan = load_yaml(showcase_dir / "demake-plan.yaml")
-    _, platform = load_target_platform(plan["target_id"], targets_dir=targets_dir)
+    source, plan, platform = load_showcase_ir(showcase_dir, targets_dir=targets_dir)
 
     feats = {f["id"]: f for f in source["features"]}
+    rom = first_rom(plan["artifacts"])
+    max_kb = rom.get("budget", {}).get("max_kb") if rom else 0
+    if rom and max_kb is None:
+        max_kb = next(
+            (a.get("limits", {}).get("max_kb", 0) for a in platform.get("artifacts", [])
+             if a.get("kind") == "rom" and a.get("format") == rom.get("format")),
+            0,
+        )
     grouped: dict[str, list[dict]] = {k: [] for k, _ in ACTION_HEADERS}
     for disp in plan["dispositions"]:
         grouped[disp["action"]].append(disp)
@@ -30,7 +37,7 @@ def render_cutsheet(showcase_dir: Path, targets_dir: Path | None = None) -> str:
         f"- **Retro Target:** {platform['name']} ({platform['era']})",
         f"- **Hardware Envelope:** {platform['hardware']['cpu']}, {platform['hardware']['ram_kb']} KB RAM, "
         f"{platform['display']['width']}x{platform['display']['height']} ({platform['display']['max_colors']} colors), "
-        f"max {plan['artifact']['max_rom_kb']} KB ROM",
+        f"max {max_kb} KB ROM",
         f"- **Feature Triage:** {len(grouped['keep'])} kept · {len(grouped['compress'])} compressed · "
         f"{len(grouped['substitute'])} substituted · {len(grouped['drop'])} dropped",
         "",
@@ -38,7 +45,13 @@ def render_cutsheet(showcase_dir: Path, targets_dir: Path | None = None) -> str:
         "",
     ]
     for ctrl in plan["controls"]:
-        lines.append(f"- `{ctrl['button']}`: {ctrl['action']}")
+        device, value = next(
+            ((field, ctrl[field]) for field in ("button", "key", "pointer", "text")
+             if field in ctrl),
+            ("button", "?"),
+        )
+        lines.append(f"- `{value}` ({device}): {ctrl['action']}" if device != "button"
+                     else f"- `{value}`: {ctrl['action']}")
 
     lines.extend(["", "## Screens", ""])
     for scr in plan["screens"]:

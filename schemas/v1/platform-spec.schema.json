@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Demake Platform Spec",
+  "type": "object",
+  "required": ["schema_version", "id", "name", "era", "hardware", "display", "input", "capabilities", "toolchain", "emulator"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "name": { "type": "string", "minLength": 1 },
+    "era": { "type": "string", "minLength": 1 },
+    "hardware": {
+      "type": "object",
+      "required": ["cpu", "ram_kb", "max_rom_kb"],
+      "additionalProperties": true,
+      "properties": {
+        "cpu": { "type": "string" },
+        "ram_kb": { "type": "number", "exclusiveMinimum": 0 },
+        "vram_kb": { "type": "number", "minimum": 0 },
+        "max_rom_kb": { "type": "number", "exclusiveMinimum": 0 },
+        "audio_channels": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "display": {
+      "type": "object",
+      "required": ["width", "height", "max_colors", "ui_paradigm"],
+      "additionalProperties": true,
+      "properties": {
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "tile_cols": { "type": "integer", "minimum": 1 },
+        "tile_rows": { "type": "integer", "minimum": 1 },
+        "max_colors": { "type": "integer", "minimum": 2 },
+        "ui_paradigm": { "type": "string", "enum": ["tilemap", "tui", "vga", "win16", "workbench", "vector"] }
+      }
+    },
+    "input": {
+      "type": "object",
+      "required": ["buttons"],
+      "additionalProperties": false,
+      "properties": {
+        "buttons": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "pointer": { "type": "boolean" },
+        "keyboard": { "type": "boolean" }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "required": [
+        "network",
+        "auth",
+        "pointer",
+        "keyboard_full",
+        "filesystem",
+        "database",
+        "realtime_clock",
+        "gpu_3d",
+        "high_res_text",
+        "audio_voice",
+        "multitasking",
+        "browser_dom"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "network": { "type": "string", "enum": ["none", "serial", "dialup", "lan"] },
+        "auth": { "type": "string", "enum": ["none", "local", "network"] },
+        "pointer": { "type": "string", "enum": ["none", "mouse"] },
+        "keyboard_full": { "type": "string", "enum": ["none", "limited", "full"] },
+        "filesystem": { "type": "string", "enum": ["none", "sram", "floppy", "hdd"] },
+        "database": { "type": "string", "enum": ["none", "flatfile", "local"] },
+        "realtime_clock": { "type": "string", "enum": ["none", "rtc"] },
+        "gpu_3d": { "type": "string", "enum": ["none", "software", "hardware"] },
+        "high_res_text": { "type": "string", "enum": ["none", "limited", "full"] },
+        "audio_voice": { "type": "string", "enum": ["none", "pcm", "full"] },
+        "multitasking": { "type": "string", "enum": ["none", "cooperative", "preemptive"] },
+        "browser_dom": { "type": "string", "enum": ["none"] }
+      }
+    },
+    "toolchain": {
+      "type": "object",
+      "required": ["name", "build_script", "artifact_ext"],
+      "additionalProperties": true,
+      "properties": {
+        "name": { "type": "string" },
+        "build_script": { "type": "string" },
+        "artifact_ext": { "type": "string" }
+      }
+    },
+    "emulator": {
+      "type": "object",
+      "required": ["adapter", "core"],
+      "additionalProperties": true,
+      "properties": {
+        "adapter": { "type": "string" },
+        "core": { "type": "string" }
+      }
+    },
+    "guidelines": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

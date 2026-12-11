@@ -1,0 +1,67 @@
+"""Artifact kind/budget rules (SPEC-V2 section 3)."""
+from __future__ import annotations
+
+from typing import Any, Mapping
+
+from dmk.verifiers import get_verifier
+
+# Which budget keys apply to which artifact kind. A key outside this set is an error.
+KIND_KEYS: dict[str, frozenset[str]] = {
+    "rom": frozenset({"max_kb"}),
+    "disk_image": frozenset({"max_kb", "max_files", "media"}),
+    "tape_image": frozenset({"max_kb", "max_load_seconds"}),
+    "executable": frozenset({"max_kb", "max_ram_kb"}),
+    "source_deck": frozenset({"max_cards", "max_lines", "max_columns"}),
+    "paper_tape": frozenset({"max_bytes"}),
+    "transcript": frozenset({"max_lines", "max_columns", "max_seconds", "charset"}),
+}
+
+
+def validate_artifacts(plan_artifacts: list[Mapping[str, Any]],
+                       platform_artifacts: list[Mapping[str, Any]],
+                       display: Mapping[str, Any]) -> list[str]:
+    errors: list[str] = []
+    available = {(a["kind"], a["format"]): a for a in platform_artifacts}
+    for index, artifact in enumerate(plan_artifacts):
+        loc = f"artifacts[{index}]"
+        key = (artifact.get("kind"), artifact.get("format"))
+        plat = available.get(key)
+        if plat is None:
+            errors.append(f"{loc}: no platform artifact of kind '{key[0]}' and format '{key[1]}'")
+            continue
+        budget = dict(plat.get("limits", {}))
+        budget.update(artifact.get("budget", {}))
+        budget_loc = f"{loc}.budget"
+        kind = artifact["kind"]
+        for field, value in artifact.get("budget", {}).items():
+            if field not in KIND_KEYS.get(kind, frozenset()):
+                errors.append(f"{budget_loc}.{field}: does not apply to artifact kind '{kind}'")
+            if field.startswith("max_") and field in plat.get("limits", {}) \
+                    and value > plat["limits"][field]:
+                unit = " KB" if field == "max_kb" else ""
+                limit = plat["limits"][field]
+                errors.append(
+                    f"{budget_loc}.{field}: {value} exceeds platform limit ({limit}{unit})"
+                )
+        for field, value in budget.items():
+            if field == "media" and "media" in plat.get("limits", {}) \
+                    and value != plat["limits"]["media"]:
+                errors.append(f"{budget_loc}.media: '{value}' does not match platform media")
+            if field == "charset" and display.get("charset") and value != display["charset"]:
+                errors.append(f"{budget_loc}.charset: '{value}' does not match display charset")
+        try:
+            verifier = get_verifier(plat["verifier"])
+        except ValueError as exc:
+            errors.append(f"{loc}: {exc}")
+            continue
+        if kind not in verifier.kinds:
+            errors.append(f"{loc}: verifier {verifier.id} does not accept kind '{kind}'")
+        for field in budget:
+            if field.startswith("max_") and field not in verifier.measures:
+                errors.append(f"{budget_loc}.{field}: verifier {verifier.id} cannot measure it")
+    return errors
+
+
+def first_rom(artifacts: list[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+    """The first ROM entry, for the QA path today (SPEC-V2 section 7)."""
+    return next((a for a in artifacts if a.get("kind") == "rom"), None)
