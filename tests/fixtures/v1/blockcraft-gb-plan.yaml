@@ -1,0 +1,142 @@
+schema_version: "1.0"
+id: blockcraft-gb
+title: "BlockCraft '89 (2D Game Boy Demake)"
+source_id: voxel-sandbox-3d
+target_id: gameboy
+artifact:
+  rom_path: "build/blockcraft-89.gb"
+  max_rom_kb: 32
+controls:
+  - button: "LEFT/RIGHT"
+    action: "Walk left/right and scroll the 2D tile world"
+  - button: "UP/DOWN"
+    action: "Aim block reticle (above, ahead, or below feet) / move crafting cursor"
+  - button: "A"
+    action: "Jump (or Craft selected recipe in Crafting menu)"
+  - button: "B"
+    action: "Use hotbar item: mine block with Pickaxe or place selected block"
+  - button: "SELECT"
+    action: "Cycle hotbar slot (PICK / DIRT / WOOD / STNE / PLNK / TRCH)"
+  - button: "START"
+    action: "Start game from Title or toggle 2x2 Pocket Crafting overlay"
+screens:
+  - id: title
+    title: "BlockCraft '89 Title"
+    purpose: "Pixel-art block banner introducing the 3D->2D DMG sandbox and controls."
+  - id: world
+    title: "2D Scrolling Voxel World + HUD"
+    purpose: "Playable 64x16 side-view terrain with sprite miner, target reticle, mob, and Window HUD."
+  - id: craft
+    title: "Pocket Crafting Menu"
+    purpose: "Convert harvested wood/ore/stone into planks, torches, and upgraded stone pickaxe."
+dispositions:
+  - feature_id: voxel_world_3d
+    action: substitute
+    era_replacement: "2D side-scrolling 64x16 tilemap world (8x8 custom 2bpp DMG tiles) with hardware SCX scrolling."
+    rationale: "Game Boy DMG-01 has no 3D GPU (gpu_3d: none); 2D side-view slice preserves vertical digging, surface trees, and sky building cleanly."
+  - feature_id: fp_mouse_look
+    action: substitute
+    era_replacement: "D-Pad directional targeting reticle (OAM sprite) selecting the adjacent tile ahead, above, or below the miner."
+    rationale: "DMG has no 3D camera or mouse pointer; a visible 1-tile aim cursor makes mining and building instant with D-Pad."
+  - feature_id: procedural_terrain
+    action: keep
+    rationale: "Deterministic LCG heightmap + trees + stone + ore + bedrock fits in 1 KB of WRAM."
+  - feature_id: block_mining
+    action: keep
+    rationale: "Pressing B with Pickaxe breaks targeted solid blocks (except bedrock) and increments inventory counters."
+  - feature_id: block_placement
+    action: keep
+    rationale: "Pressing B with a block slot selected places that block into any adjacent empty non-overlapping tile."
+  - feature_id: hotbar_inventory
+    action: compress
+    era_replacement: "Non-scrolling 2-row DMG Window HUD showing active slot, count, hearts, and day/night badge."
+    rationale: "Compressed from 9+27 inventory slots into 6 core hotbar slots fitting 20 tile columns."
+  - feature_id: pocket_crafting
+    action: compress
+    era_replacement: "3-recipe Pocket Crafting overlay (1 WOOD -> 4 PLNK, 1 WOOD+1 ORE -> 4 TRCH, 3 STNE -> STONE PICK)."
+    rationale: "Menu recipes preserve progression without requiring mouse drag-and-drop onto a 3x3 grid."
+  - feature_id: day_night_cycle
+    action: compress
+    era_replacement: "Periodic DMG BGP_REG palette shift across Day (0xE4), Dusk (0xD2), and Night (0x93) with HUD indicator."
+    rationale: "Authentic 4-shade palette cycling conveys day/night atmosphere with zero extra VRAM cost."
+  - feature_id: hostile_mob
+    action: compress
+    era_replacement: "Single hopping Slime sprite patrolling the surface meadow that drops ore when bonked with Pickaxe."
+    rationale: "Fits comfortably within DMG OAM sprite budget while preserving survival action."
+  - feature_id: infinite_chunk_saves
+    action: substitute
+    era_replacement: "Fixed 64x16 (1024-tile) seeded world in WRAM with instant reset."
+    rationale: "32 KB ROM-only DMG build avoids large disk region files while keeping exploration snappy."
+  - feature_id: multiplayer_realms
+    action: drop
+    rationale: "Requires network and auth (unsupported on DMG-01); 1-player portable cartridge focus."
+  - feature_id: chat_commands
+    action: drop
+    rationale: "Requires full keyboard and network; unnecessary for single-player Game Boy controls."
+  - feature_id: spatial_3d_audio
+    action: substitute
+    era_replacement: "DMG APU Channel 1 (pulse) and Channel 4 (noise) chiptune SFX for jump, mine crunch, place thud, and craft chime."
+    rationale: "Game Boy lacks PCM/3D audio streams; hardware synth SFX gives authentic handheld feedback."
+qa_script:
+  - wait: 48
+    capture: "01_title"
+  - hold: ["start"]
+    frames: 4
+  - wait: 10
+    capture: "02_world_spawn"
+  - hold: ["right"]
+    frames: 26
+  - wait: 4
+  - hold: ["b"]
+    frames: 4
+  - wait: 6
+  - hold: ["down"]
+    frames: 4
+  - wait: 4
+  - hold: ["b"]
+    frames: 4
+  - wait: 12
+    capture: "03_mined_blocks"
+  - hold: ["start"]
+    frames: 4
+  - wait: 8
+  - hold: ["a"]
+    frames: 4
+  - wait: 8
+    capture: "04_craft_menu"
+  - hold: ["start"]
+    frames: 4
+  - wait: 8
+  - hold: ["a", "left"]
+    frames: 16
+  - wait: 6
+  - hold: ["right"]
+    frames: 2
+  - wait: 3
+  - hold: ["up"]
+    frames: 3
+  - wait: 3
+  - hold: ["select"]
+    frames: 3
+  - wait: 3
+  - hold: ["select"]
+    frames: 3
+  - wait: 3
+  - hold: ["select"]
+    frames: 3
+  - wait: 3
+  - hold: ["select"]
+    frames: 3
+  - wait: 3
+  - hold: ["b"]
+    frames: 4
+  - wait: 8
+    capture: "05_placed_block"
+  - hold: ["a", "right"]
+    frames: 18
+  - hold: ["right"]
+    frames: 65
+  - hold: ["a", "right"]
+    frames: 16
+  - wait: 4
+    capture: "06_explore_scroll"

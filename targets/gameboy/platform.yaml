@@ -1,4 +1,4 @@
-schema_version: "1.0"
+schema_version: "2.0"
 id: gameboy
 name: "Nintendo Game Boy (DMG-01)"
 era: "1989 Handheld 8-bit"
@@ -6,7 +6,6 @@ hardware:
   cpu: "Sharp LR35902 @ 4.19 MHz"
   ram_kb: 8
   vram_kb: 8
-  max_rom_kb: 32
   audio_channels: 4
 display:
   width: 160
@@ -25,8 +24,6 @@ input:
     - B
     - START
     - SELECT
-  pointer: false
-  keyboard: false
 capabilities:
   network: none
   auth: none
@@ -40,10 +37,13 @@ capabilities:
   audio_voice: none
   multitasking: none
   browser_dom: none
+timing:
+  frame_rate_hz: 59.73
+artifacts:
+  - {kind: rom, format: gb-dmg, ext: .gb, verifier: gb_dmg, limits: {max_kb: 32}}
 toolchain:
   name: "GBDK-2020 (lcc / SDCC)"
   build_script: "build.sh"
-  artifact_ext: ".gb"
 emulator:
   adapter: "emu_qa"
   core: "Mesen2 (Game Boy DMG)"

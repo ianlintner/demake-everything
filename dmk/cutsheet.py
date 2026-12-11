@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from dmk.rules.artifacts import first_rom
 from dmk.validator import load_target_platform, load_yaml
 
 ACTION_HEADERS = [
@@ -19,6 +20,8 @@ def render_cutsheet(showcase_dir: Path, targets_dir: Path | None = None) -> str:
     _, platform = load_target_platform(plan["target_id"], targets_dir=targets_dir)
 
     feats = {f["id"]: f for f in source["features"]}
+    rom = first_rom(plan["artifacts"])
+    max_kb = rom["budget"]["max_kb"] if rom and "budget" in rom else 0
     grouped: dict[str, list[dict]] = {k: [] for k, _ in ACTION_HEADERS}
     for disp in plan["dispositions"]:
         grouped[disp["action"]].append(disp)
@@ -30,7 +33,7 @@ def render_cutsheet(showcase_dir: Path, targets_dir: Path | None = None) -> str:
         f"- **Retro Target:** {platform['name']} ({platform['era']})",
         f"- **Hardware Envelope:** {platform['hardware']['cpu']}, {platform['hardware']['ram_kb']} KB RAM, "
         f"{platform['display']['width']}x{platform['display']['height']} ({platform['display']['max_colors']} colors), "
-        f"max {plan['artifact']['max_rom_kb']} KB ROM",
+        f"max {max_kb} KB ROM",
         f"- **Feature Triage:** {len(grouped['keep'])} kept · {len(grouped['compress'])} compressed · "
         f"{len(grouped['substitute'])} substituted · {len(grouped['drop'])} dropped",
         "",

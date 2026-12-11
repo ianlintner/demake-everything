@@ -1,11 +1,10 @@
-schema_version: "1.0"
+schema_version: "2.0"
 id: blockcraft-gb
 title: "BlockCraft '89 (2D Game Boy Demake)"
 source_id: voxel-sandbox-3d
 target_id: gameboy
-artifact:
-  rom_path: "build/blockcraft-89.gb"
-  max_rom_kb: 32
+artifacts:
+  - {kind: rom, format: gb-dmg, path: "build/blockcraft-89.gb", budget: {max_kb: 32}}
 controls:
   - button: "LEFT/RIGHT"
     action: "Walk left/right and scroll the 2D tile world"

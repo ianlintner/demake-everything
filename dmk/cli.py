@@ -7,11 +7,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+import yaml
+
 from dmk.adapters.emu_qa import run_emu_qa
 from dmk.cutsheet import render_cutsheet
+from dmk.rules.artifacts import first_rom
 from dmk.validator import (TARGETS_DIR, load_target_platform, load_yaml,
-                           validate_demake, verify_gb_rom,
-                           verify_snes_rom)
+                           validate_demake)
+from dmk.verifiers import get_verifier
 from dmk.web import build_web_showcase
 
 
@@ -70,36 +73,40 @@ def cmd_build(args: argparse.Namespace) -> int:
     plan = load_yaml(showcase / "demake-plan.yaml")
     plat_path, platform = load_target_platform(plan["target_id"])
     build_script = plat_path.parent / platform["toolchain"]["build_script"]
-    rom_path = showcase / plan["artifact"]["rom_path"]
-    rom_path.parent.mkdir(parents=True, exist_ok=True)
+    platform_artifacts = {
+        (a["kind"], a["format"]): a for a in platform["artifacts"]
+    }
 
-    cmd = ["bash", str(build_script), str(showcase / "src"), str(rom_path)]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
-    if proc.stdout:
-        print(proc.stdout.rstrip())
-    if proc.returncode != 0:
-        if proc.stderr:
-            print(proc.stderr.rstrip(), file=sys.stderr)
-        return proc.returncode
+    for artifact in plan["artifacts"]:
+        plat_artifact = platform_artifacts.get((artifact["kind"], artifact["format"]))
+        if plat_artifact is None:
+            print(f"ERROR: no platform artifact for {artifact['kind']}/{artifact['format']}", file=sys.stderr)
+            return 1
+        out_path = showcase / artifact["path"]
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        budget = dict(plat_artifact.get("limits", {}))
+        budget.update(artifact.get("budget", {}))
 
-    if plan["target_id"] == "gameboy":
-        rom_errs = verify_gb_rom(rom_path, plan["artifact"]["max_rom_kb"])
-        if rom_errs:
-            for err in rom_errs:
-                print(f"ROM CHECK ERROR: {err}", file=sys.stderr)
+        cmd = ["bash", str(build_script), str(showcase / "src"), str(out_path)]
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.stdout:
+            print(proc.stdout.rstrip())
+        if proc.returncode != 0:
+            if proc.stderr:
+                print(proc.stderr.rstrip(), file=sys.stderr)
+            return proc.returncode
+
+        verifier = get_verifier(plat_artifact["verifier"])
+        result = verifier.verify(out_path, budget, platform)
+        if result.errors:
+            for err in result.errors:
+                print(f"ARTIFACT CHECK ERROR: {err}", file=sys.stderr)
             return 1
-        size_kb = rom_path.stat().st_size / 1024.0
-        print(f"BUILD OK: {rom_path} ({size_kb:.1f} KB, DMG header & checksums verified)")
-    elif plan["target_id"] == "snes":
-        rom_errs = verify_snes_rom(rom_path, plan["artifact"]["max_rom_kb"])
-        if rom_errs:
-            for err in rom_errs:
-                print(f"ROM CHECK ERROR: {err}", file=sys.stderr)
-            return 1
-        size_kb = rom_path.stat().st_size / 1024.0
-        print(f"BUILD OK: {rom_path} ({size_kb:.1f} KB, LoROM header & checksum verified)")
-    else:
-        print(f"BUILD OK: {rom_path}")
+        for warn in result.warnings:
+            print(f"WARN: {warn}")
+        size = result.facts.get("size_kb")
+        size_text = f"{size:.1f} KB" if size is not None else str(out_path.stat().st_size)
+        print(f"BUILD OK: {out_path} ({size_text}, {result.facts.get('summary', 'verified')})")
     return 0
 
 
@@ -112,7 +119,11 @@ def cmd_qa(args: argparse.Namespace) -> int:
         return 1
     plan = load_yaml(showcase / "demake-plan.yaml")
     _, platform = load_target_platform(plan["target_id"])
-    rom_path = showcase / plan["artifact"]["rom_path"]
+    rom_artifact = first_rom(plan["artifacts"])
+    if rom_artifact is None:
+        print("ERROR: plan has no ROM artifact the QA adapter can run", file=sys.stderr)
+        return 1
+    rom_path = showcase / rom_artifact["path"]
     if not rom_path.is_file():
         print(f"ERROR: Built artifact not found at {rom_path}. Run `dmk build` first.", file=sys.stderr)
         return 1
@@ -134,6 +145,28 @@ def cmd_qa(args: argparse.Namespace) -> int:
         print(f"Contact sheet: {report['local_contact_sheet']}")
     print(f"Report: {report['local_report']}")
     return 0 if report.get("ok") else 1
+
+
+def cmd_migrate(args: argparse.Namespace) -> int:
+    from dmk.migrate import upgrade
+
+    path = Path(args.file).resolve()
+    if not path.is_file():
+        print(f"ERROR: {path} not found", file=sys.stderr)
+        return 1
+    doc = load_yaml(path)
+    try:
+        result = upgrade(doc)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    text = yaml.safe_dump(result, sort_keys=False, allow_unicode=True)
+    if args.write:
+        path.write_text(text, encoding="utf-8")
+        print(f"Wrote {path} (schema 2.0)")
+    else:
+        print(text, end="")
+    return 0
 
 
 def cmd_web(args: argparse.Namespace) -> int:
@@ -169,6 +202,11 @@ def main(argv: list[str] | None = None) -> int:
     p_qa.add_argument("showcase", help="Path to showcase directory")
     p_qa.add_argument("--mp4", action="store_true", help="Also record MP4 video")
     p_qa.set_defaults(func=cmd_qa)
+
+    p_migrate = sub.add_parser("migrate", help="Upgrade a schema 1.0 IR file to 2.0")
+    p_migrate.add_argument("file", help="Path to a schema 1.0 YAML file")
+    p_migrate.add_argument("--write", action="store_true", help="Write the upgraded file in place")
+    p_migrate.set_defaults(func=cmd_migrate)
 
     p_web = sub.add_parser("web", help="Build playable static Game Boy web showcase bundle")
     p_web.add_argument("-o", "--output", default="site", help="Output directory (default: site)")

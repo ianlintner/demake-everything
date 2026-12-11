@@ -38,6 +38,9 @@ Every demake flows through a 3-file intermediate representation (IR) that cleanl
 # Validate IR schemas, era capabilities, and hardware budgets (deterministic, no LLM)
 python3 -m dmk check showcases/agent-chat-gb
 
+# Upgrade a schema 1.0 file to 2.0 (prints to stdout; --write edits in place)
+python3 -m dmk migrate tests/fixtures/v1/agent-chat-plan.yaml
+
 # Generate human-readable Cut Sheet from the validated plan
 python3 -m dmk cutsheet showcases/agent-chat-gb
 
