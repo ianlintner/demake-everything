@@ -64,13 +64,16 @@
   const btnDownload = document.getElementById("btn-download");
   const dmgShell = document.getElementById("drop-zone");
   const snesStage = document.getElementById("snes-stage");
-  const snesFrame = document.getElementById("snes-frame");
+  const snesCanvas = document.getElementById("snes-canvas");
+  const snesOverlay = document.getElementById("snes-overlay");
   const snesCartLabel = document.getElementById("snes-cart-label");
   const romUpload = document.getElementById("rom-upload");
   const dropZone = document.getElementById("drop-zone");
 
   let binjgbModule = null;
   let emulator = null;
+  let snesPlayer = null;
+  let loadToken = 0; // bumped on every cartridge switch so a slow load can't resurrect a stale player
   let manifest = null;
   let currentShowcase = null;
   let currentRomBuffer = null;
@@ -272,9 +275,48 @@
       emulator.destroy();
       emulator = null;
     }
+    if (snesPlayer) {
+      snesPlayer.destroy();
+      snesPlayer = null;
+    }
+  }
+
+  function setSnesOverlay(text) {
+    snesOverlay.textContent = text || "";
+    snesOverlay.classList.toggle("hidden", !text);
+  }
+
+  async function bootSnes(sc) {
+    const token = ++loadToken;
+    stopEmulator();
+    setSnesOverlay("Booting " + sc.title + "...");
+    try {
+      const resp = await fetch("./" + sc.rom_url);
+      if (!resp.ok) throw new Error("ROM HTTP " + resp.status);
+      const buf = await resp.arrayBuffer();
+      if (token !== loadToken) return;
+      const player = await DmkSnes.start({
+        canvas: snesCanvas,
+        slug: sc.slug,
+        getAudioContext: () => (audioEnabled ? audioCtx : null),
+      }, buf);
+      if (token !== loadToken) {
+        player.destroy();
+        return;
+      }
+      snesPlayer = player;
+      btnPause.textContent = "Pause";
+      setSnesOverlay("");
+    } catch (err) {
+      if (token === loadToken) {
+        console.error(err);
+        setSnesOverlay("Failed to start: " + err.message);
+      }
+    }
   }
 
   async function bootRomBuffer(romBuffer, label, downloadHref, downloadFilename) {
+    const token = ++loadToken;
     setOverlay("Booting " + label + "...");
     stopEmulator();
     currentRomBuffer = romBuffer;
@@ -294,6 +336,7 @@
         locateFile: (file) => "./vendor/" + file,
       });
     }
+    if (token !== loadToken) return;
     emulator = new DmkEmulator(binjgbModule, romBuffer);
     // Advance 1 frame immediately so the LCD shows pixels even before rAF settles
     emulator.runUntil(emulator.ticks + CPU_TICKS_PER_SECOND / 30);
@@ -428,29 +471,31 @@
     renderInspector(sc);
     const isSnes = sc.target_id === "snes";
     dmgShell.classList.toggle("hidden", isSnes);
+    document.querySelector(".workspace").classList.toggle("snes-active", isSnes);
     snesStage.classList.toggle("hidden", !isSnes);
     document.querySelectorAll(".gb-only").forEach((el) => el.classList.toggle("hidden", isSnes));
     if (isSnes) {
-      stopEmulator();
       setOverlay("");
       snesCartLabel.textContent = sc.title.replace(/\s*\([^)]*\)\s*$/, "").toUpperCase();
-      const src = "./snes-player.html?rom=" + encodeURIComponent(sc.rom_url) + "&name=" + encodeURIComponent(sc.slug);
-      if (snesFrame.getAttribute("src") !== src) snesFrame.setAttribute("src", src);
       btnDownload.href = "./" + sc.rom_url;
       btnDownload.download = sc.rom_filename;
       btnDownload.textContent = "Download .sfc";
       btnDownload.style.display = "inline-flex";
       if (window.location.hash !== "#" + sc.slug) history.replaceState(null, "", "#" + sc.slug);
+      await bootSnes(sc);
       return;
     }
-    snesFrame.removeAttribute("src");
+    setSnesOverlay("");
     btnDownload.textContent = "Download .gb";
+    const token = ++loadToken;
+    stopEmulator();
     const resp = await fetch("./" + sc.rom_url);
     if (!resp.ok) {
       setOverlay("Failed to load ROM: " + sc.rom_url);
       return;
     }
     const buf = await resp.arrayBuffer();
+    if (token !== loadToken) return;
     await bootRomBuffer(buf, sc.title, "./" + sc.rom_url, sc.rom_filename);
     if (window.location.hash !== "#" + sc.slug) {
       history.replaceState(null, "", "#" + sc.slug);
@@ -485,11 +530,14 @@
   window.addEventListener("keydown", (ev) => {
     if (ev.target && ["INPUT", "TEXTAREA"].includes(ev.target.tagName)) return;
     if (ev.code === "KeyR" && !ev.metaKey && !ev.ctrlKey) {
-      if (currentRomBuffer) {
+      if (snesPlayer) {
+        snesPlayer.reset();
+      } else if (currentRomBuffer) {
         bootRomBuffer(currentRomBuffer, currentRomName, btnDownload.getAttribute("href"), btnDownload.download);
       }
       return;
     }
+    if (snesPlayer) return; // the SNES player listens for its own keys
     const btnName = KEY_TO_BTN[ev.code];
     if (btnName) {
       ev.preventDefault();
@@ -537,6 +585,12 @@
   });
 
   btnPause.addEventListener("click", () => {
+    if (snesPlayer) {
+      const nextSnes = !snesPlayer.paused;
+      snesPlayer.setPaused(nextSnes);
+      btnPause.textContent = nextSnes ? "Resume" : "Pause";
+      return;
+    }
     if (!emulator) return;
     const next = !emulator.paused;
     emulator.setPaused(next);
@@ -544,7 +598,9 @@
   });
 
   btnReset.addEventListener("click", () => {
-    if (currentRomBuffer) {
+    if (snesPlayer) {
+      snesPlayer.reset();
+    } else if (currentRomBuffer) {
       bootRomBuffer(currentRomBuffer, currentRomName, btnDownload.getAttribute("href"), btnDownload.download);
     }
   });

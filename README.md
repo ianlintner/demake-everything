@@ -64,7 +64,7 @@ python3 -m http.server --directory site 8080
 - `dmk/` — Python CLI (`targets`, `check`, `cutsheet`, `build`, `qa`, `web`) and emulator adapters.
 - `targets/` — Pluggable Target Packs (`targets/gameboy/` via GBDK-2020, `targets/snes/` via PVSnesLib).
 - `showcases/` — End-to-end verified demakes (`showcases/agent-chat-gb/`, `showcases/blockcraft-gb/`, `showcases/blockcraft-snes/`).
-- `web/` — Playable web showcase shell: vendored MIT `binjgb` WASM core for Game Boy (`web/vendor/LICENSE.binjgb`); SNES cartridges run in an isolated iframe with [EmulatorJS](https://emulatorjs.org) (GPL-3.0, loaded from its CDN at runtime, not vendored).
+- `web/` — Playable web showcase shell: vendored MIT cores, `binjgb` for Game Boy (`web/vendor/LICENSE.binjgb`) and a reproducible LakeSnes WebAssembly build for SNES (`web/vendor/LICENSE.lakesnes`, `tools/lakesnes/`). Both play on a canvas in the page with no iframe and no third-party host; check with `node tools/verify_web_snes.mjs` (headless Chromium).
 
 ## Showcases
 

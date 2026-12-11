@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Demake Everything — Playable Game Boy DMG Showcase</title>
+  <title>Demake Everything — Playable Game Boy and SNES Showcase</title>
   <meta name="description" content="Play real 32 KB 1989 Game Boy ROMs demaked from modern software and 3D games, right in your browser alongside their deterministic Cut Sheets." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23f59e0b'/%3E%3Crect x='6' y='6' width='20' height='13' rx='2' fill='%230f380f'/%3E%3Ccircle cx='11' cy='25' r='2.5' fill='%23111'/%3E%3Ccircle cx='22' cy='24' r='2.5' fill='%238f1d4c'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./style.css" />
@@ -108,7 +108,8 @@
               <span class="snes-cart-label" id="snes-cart-label">SUPER CARTRIDGE</span>
             </div>
             <div class="snes-screen">
-              <iframe id="snes-frame" title="SNES emulator" allow="autoplay; gamepad; fullscreen" loading="lazy"></iframe>
+              <canvas id="snes-canvas" width="256" height="224" tabindex="0" aria-label="Super Nintendo screen"></canvas>
+              <div id="snes-overlay" class="emu-overlay hidden">Loading cartridge...</div>
             </div>
             <div class="snes-keys">
               <span><kbd>Arrows</kbd> D-pad</span>
@@ -118,17 +119,17 @@
               <span><kbd>A</kbd> X (craft)</span>
               <span><kbd>Q</kbd>/<kbd>E</kbd> L/R</span>
               <span><kbd>Enter</kbd> Start</span>
-              <span><kbd>V</kbd> Select</span>
+              <span><kbd>Shift</kbd> Select</span>
             </div>
-            <p class="snes-note">16-bit cartridges run in <a href="https://emulatorjs.org" target="_blank" rel="noopener">EmulatorJS</a> (snes9x core, loaded from its CDN). Keys are remappable from the player's gear menu; USB/Bluetooth pads work too.</p>
+            <p class="snes-note">16-bit cartridges run in the page on the vendored <a href="https://github.com/angelo-wf/LakeSnes" target="_blank" rel="noopener">LakeSnes</a> core (MIT). One USB/Bluetooth gamepad works too. Sound starts off: switch it on with the Sound button. Battery saves are kept in this browser.</p>
           </div>
         </div>
 
         <div class="emu-toolbar">
-          <button type="button" id="btn-audio" class="tool-btn gb-only" aria-pressed="false">Sound: Off</button>
+          <button type="button" id="btn-audio" class="tool-btn" aria-pressed="false">Sound: Off</button>
           <button type="button" id="btn-palette" class="tool-btn gb-only">Palette: DMG Classic</button>
-          <button type="button" id="btn-pause" class="tool-btn gb-only">Pause</button>
-          <button type="button" id="btn-reset" class="tool-btn gb-only">Reset</button>
+          <button type="button" id="btn-pause" class="tool-btn">Pause</button>
+          <button type="button" id="btn-reset" class="tool-btn">Reset</button>
           <a id="btn-download" class="tool-btn tool-link" href="#" download>Download .gb</a>
         </div>
 
@@ -169,11 +170,13 @@
 
     <footer class="footer">
       <span>Powered by <strong>Demake Everything (dmk)</strong> &middot; 3-file IR + GBDK-2020 + Mesen2 QA</span>
-      <span>Browser emulation via <a href="https://github.com/binji/binjgb" target="_blank" rel="noopener noreferrer">binjgb</a> (MIT) &middot; MIT Licensed</span>
+      <span>Browser emulation via <a href="https://github.com/binji/binjgb" target="_blank" rel="noopener noreferrer">binjgb</a> and <a href="https://github.com/angelo-wf/LakeSnes" target="_blank" rel="noopener noreferrer">LakeSnes</a> (MIT) &middot; MIT Licensed</span>
     </footer>
   </div>
 
   <script src="./vendor/binjgb.js"></script>
+  <script src="./vendor/lakesnes.js"></script>
+  <script src="./snes.js"></script>
   <script src="./showcase.js"></script>
 </body>
 </html>
