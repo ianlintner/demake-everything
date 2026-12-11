@@ -1,0 +1,826 @@
+- id: binjgb
+  kind: web_core
+  used_by:
+  - gameboy
+  - gbc
+  upstream: https://github.com/binji/binjgb
+  licence: MIT
+  ref: 666cb0c8cd52b9a34fcea8f4b3ff00f26dcba447
+  evidence: https://github.com/binji/binjgb/blob/666cb0c8cd52b9a34fcea8f4b3ff00f26dcba447/LICENSE
+  read_on: '2026-12-11'
+  contains: CGB bootstrap-derived palette data; no executable boot ROM found.
+  verdict: blocked
+  notes: Ben Smith's code grant requires retaining the notice. No separate grant verified for the palette
+    collection; rebuild with original palettes and audit again before bundling.
+  vendor_files:
+  - binjgb.js
+  - binjgb.wasm
+  - LICENSE.binjgb
+  vendor_notice: LICENSE.binjgb
+- id: lakesnes
+  kind: web_core
+  used_by:
+  - snes
+  upstream: https://github.com/angelo-wf/LakeSnes
+  licence: MIT
+  ref: 9db90b86e46a377609305e298dd92d71cd1d4c8a
+  evidence: https://github.com/angelo-wf/LakeSnes/blob/9db90b86e46a377609305e298dd92d71cd1d4c8a/LICENSE.txt
+  read_on: '2026-12-11'
+  contains: Upstream SPC700 boot ROM removed; native handshake instead. DSP coefficient and timing tables,
+    no sample bank found.
+  verdict: bundle
+  notes: Only the manifest build with strip_symbol.py and both local patches. Preserve LICENSE.lakesnes.
+  vendor_files:
+  - lakesnes.js
+  - lakesnes.wasm
+  - lakesnes.build.json
+  - LICENSE.lakesnes
+  vendor_notice: LICENSE.lakesnes
+- id: jsnes
+  kind: web_core
+  used_by:
+  - nes
+  upstream: https://github.com/bfirsh/jsnes
+  licence: Apache-2.0
+  ref: 76366868000770add5354dc419c9b9bdab19c30f
+  evidence: https://github.com/bfirsh/jsnes/blob/76366868000770add5354dc419c9b9bdab19c30f/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: Link to project only; no reviewed browser build or demo content.
+- id: nesjs
+  kind: web_core
+  used_by:
+  - nes
+  upstream: https://github.com/takahirox/nes-js
+  licence: MIT
+  ref: 4b94d927f30a965dca55e60db5dd823a95b13700
+  evidence: https://github.com/takahirox/nes-js/blob/4b94d927f30a965dca55e60db5dd823a95b13700/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: Link to project only; no reviewed browser build or demo content.
+- id: jssms
+  kind: web_core
+  used_by:
+  - sms
+  - gamegear
+  upstream: https://github.com/gmarty/jsSMS
+  licence: GPL-3.0-only
+  ref: 5a85c08296ae404ef472158d43a5be5a421b95c0
+  evidence: https://github.com/gmarty/jsSMS/blob/5a85c08296ae404ef472158d43a5be5a421b95c0/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: Link to project only; no reviewed browser build or demo content.
+- id: gearsystem
+  kind: web_core
+  used_by:
+  - sms
+  - gamegear
+  upstream: https://github.com/drhelius/Gearsystem
+  licence: GPL-3.0-only
+  ref: 21141fc4090efe932a2dcd51c53f473c0bcb6e64
+  evidence: https://github.com/drhelius/Gearsystem/blob/21141fc4090efe932a2dcd51c53f473c0bcb6e64/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: Link to project only; no reviewed browser build or demo content.
+- id: jgenesis
+  kind: web_core
+  used_by:
+  - genesis
+  upstream: https://github.com/jsgroth/jgenesis
+  licence: GPL-3.0-only
+  ref: f4558c40f1852fe497c90472011acc60acf64fc5
+  evidence: https://github.com/jsgroth/jgenesis/blob/f4558c40f1852fe497c90472011acc60acf64fc5/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: Link to project only; no reviewed browser build or demo content.
+- id: jspce
+  kind: web_core
+  used_by:
+  - pcengine
+  upstream: https://github.com/yhzmr442/jspce
+  licence: MIT
+  ref: d4339bae5fb2253b8b3d110e256405d928a3afc4
+  evidence: https://github.com/yhzmr442/jspce/blob/d4339bae5fb2253b8b3d110e256405d928a3afc4/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: Link to project only; no reviewed browser build or demo content.
+- id: 6502.ts
+  kind: web_core
+  used_by:
+  - atari2600
+  upstream: https://github.com/6502ts/6502.ts
+  licence: MIT
+  ref: 9c59f7d01e316a290480dd432a41cbab4e0238a9
+  evidence: https://github.com/6502ts/6502.ts/blob/9c59f7d01e316a290480dd432a41cbab4e0238a9/LICENSE.md
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: Link to project only; no reviewed browser build or demo content.
+- id: chips
+  kind: web_core
+  used_by:
+  - c64
+  - zxspectrum
+  - vic20
+  - cpc
+  upstream: https://github.com/floooh/chips
+  licence: Zlib
+  ref: 7ef8776f637a6424ac615da64de6b968b06de791
+  evidence: https://github.com/floooh/chips/blob/7ef8776f637a6424ac615da64de6b968b06de791/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: Link to project only; no reviewed browser build or demo content.
+- id: jsbeeb
+  kind: web_core
+  used_by:
+  - bbc
+  upstream: https://github.com/mattgodbolt/jsbeeb
+  licence: GPL-3.0-only
+  ref: ea0961346dfbdff78a914ac461002e6815a90891
+  evidence: https://github.com/mattgodbolt/jsbeeb/blob/ea0961346dfbdff78a914ac461002e6815a90891/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: Link to project only; no reviewed browser build or demo content.
+- id: trs80
+  kind: web_core
+  used_by:
+  - trs80
+  upstream: https://github.com/lkesteloot/trs80
+  licence: MIT
+  ref: ebfbde39ca27b821507d4243a726891b9d7fdd5a
+  evidence: https://github.com/lkesteloot/trs80/blob/ebfbde39ca27b821507d4243a726891b9d7fdd5a/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: Link to project only; no reviewed browser build or demo content.
+- id: runcpm
+  kind: web_core
+  used_by:
+  - cpm
+  upstream: https://github.com/MockbaTheBorg/RunCPM
+  licence: MIT
+  ref: 12fc57a1784b8fc97dae30eb5dffedccf098bbd5
+  evidence: https://github.com/MockbaTheBorg/RunCPM/blob/12fc57a1784b8fc97dae30eb5dffedccf098bbd5/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: Link to project only; no reviewed browser build or demo content.
+- id: mgba
+  kind: web_core
+  used_by:
+  - gba
+  upstream: https://github.com/mgba-emu/mgba
+  licence: MPL-2.0
+  ref: 6a2c66e6afc999c069edd1a4dd2f22f29ff39d7b
+  evidence: https://github.com/mgba-emu/mgba/blob/6a2c66e6afc999c069edd1a4dd2f22f29ff39d7b/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: Outside allowlist. D1 remains open; source availability for covered files required if distributing
+    executables.
+- id: pcjs
+  kind: web_core
+  used_by:
+  - dos
+  upstream: https://github.com/jeffpar/pcjs
+  licence: MIT
+  ref: a1ee125ebff9f57c1cb71832df2fb2e2a198991d
+  evidence: https://github.com/jeffpar/pcjs/blob/a1ee125ebff9f57c1cb71832df2fb2e2a198991d/LICENSE.txt
+  read_on: '2026-12-11'
+  contains: Archive and demonstration materials excluded.
+  verdict: link_out
+  notes: Grant expressly excludes third-party programs, images and documents. Link to code only.
+- id: v86
+  kind: web_core
+  used_by:
+  - dos
+  upstream: https://github.com/copy/v86
+  licence: BSD-2-Clause
+  ref: 3d290f2fcdde31e41a70374fc87fc6ba19bc6849
+  evidence: https://github.com/copy/v86/blob/3d290f2fcdde31e41a70374fc87fc6ba19bc6849/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: Retain notices; also see LICENSE.MIT for QEMU floppy code. No BIOS or VGA ROM cleared.
+- id: apple2js
+  kind: web_core
+  used_by:
+  - apple2
+  upstream: https://github.com/whscullin/apple2js
+  licence: MIT
+  ref: ee0aed25f73c69d0245e86a2a5fccb3324c3056c
+  evidence: https://github.com/whscullin/apple2js/blob/ee0aed25f73c69d0245e86a2a5fccb3324c3056c/LICENSE
+  read_on: '2026-12-11'
+  contains: js/roms/system and character data excluded from this clearance.
+  verdict: link_out
+  notes: Link to project only, not a ROM. No open replacement ROM cleared.
+- id: webmsx
+  kind: web_core
+  used_by:
+  - msx
+  upstream: https://github.com/ppeccin/WebMSX
+  licence: none
+  ref: 4f4009e86d3e0bb9be7dcd7f0a582b0cd411d660
+  evidence: https://github.com/ppeccin/WebMSX/tree/4f4009e86d3e0bb9be7dcd7f0a582b0cd411d660
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: blocked
+  notes: Searched LICENSE, license.txt and COPYING recursively, README.md, doc/README.md, package.json
+    and Machine.js header. Header refers to missing license.txt; no grant found.
+- id: simh
+  kind: web_core
+  used_by:
+  - unix-v6
+  - unix-v7
+  - bsd-211
+  - bsd-43
+  - vms
+  - cpm
+  - pdp8
+  - altair
+  upstream: https://github.com/simh/simh
+  licence: none
+  ref: 698dc8a1b2135ab03f1da0be9ee44b5f1beeadc6
+  evidence: https://github.com/simh/simh/blob/698dc8a1b2135ab03f1da0be9ee44b5f1beeadc6/LICENSE.txt
+  read_on: '2026-12-11'
+  contains: Machine-specific ROMs and peripherals not cleared.
+  verdict: qa_only
+  notes: Custom, not plain MIT. Only unmodified master for private QA; see disk restrictions below. No
+    guest grants.
+- id: pvsneslib
+  kind: toolchain
+  used_by:
+  - snes
+  upstream: https://github.com/alekmaul/pvsneslib
+  licence: MIT
+  ref: 55a2ca825de361cbbc2c949c38329da7053fcba9
+  evidence: https://github.com/alekmaul/pvsneslib/blob/55a2ca825de361cbbc2c949c38329da7053fcba9/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: 4.8.0 source; keep notice for substantial linked portions.
+- id: cc65
+  kind: toolchain
+  used_by:
+  - nes
+  - pcengine
+  - atari2600
+  - atari7800
+  - c64
+  - apple2
+  - vic20
+  - pet
+  - atari8
+  - bbc
+  upstream: https://github.com/cc65/cc65
+  licence: Zlib
+  ref: 02647328e9d19ca765c3b209f619b0320335f2f0
+  evidence: https://github.com/cc65/cc65/blob/02647328e9d19ca765c3b209f619b0320335f2f0/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Private tools only. Check startup, runtime and library terms separately before shipping output.
+- id: sgdk
+  kind: toolchain
+  used_by:
+  - genesis
+  upstream: https://github.com/Stephane-D/SGDK
+  licence: MIT
+  ref: d63c5bd24088bf4ef0cdb8ff371e0399ad6023fb
+  evidence: https://github.com/Stephane-D/SGDK/blob/d63c5bd24088bf4ef0cdb8ff371e0399ad6023fb/license.txt
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Library only; tool binaries and runtime exceptions separate.
+- id: dasm
+  kind: toolchain
+  used_by:
+  - atari2600
+  upstream: https://github.com/dasm-assembler/dasm
+  licence: GPL-2.0-only
+  ref: e629d260b92dd8d2b5c2ff11cbbc6265ebb46946
+  evidence: https://github.com/dasm-assembler/dasm/blob/e629d260b92dd8d2b5c2ff11cbbc6265ebb46946/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Private tools only. Check startup, runtime and library terms separately before shipping output.
+- id: butano
+  kind: toolchain
+  used_by:
+  - gba
+  upstream: https://github.com/GValiente/butano
+  licence: Zlib
+  ref: d09cd3552e54145194d6af3f4f6ef7293be5d0ce
+  evidence: https://github.com/GValiente/butano/blob/d09cd3552e54145194d6af3f4f6ef7293be5d0ce/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Private tools only. Check startup, runtime and library terms separately before shipping output.
+- id: llvm-mos
+  kind: toolchain
+  used_by:
+  - c64
+  upstream: https://github.com/llvm-mos/llvm-mos
+  licence: Apache-2.0
+  ref: 0152fc1a84cba2d4abd862b5a373f4ce252d23d6
+  evidence: https://github.com/llvm-mos/llvm-mos/blob/0152fc1a84cba2d4abd862b5a373f4ce252d23d6/LICENSE.TXT
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: With LLVM exceptions; review NOTICE for inherited work.
+- id: z88dk
+  kind: toolchain
+  used_by:
+  - zxspectrum
+  - zx81
+  - cpc
+  - msx
+  - trs80
+  upstream: https://github.com/z88dk/z88dk
+  licence: ClArtistic
+  ref: ea23e36d71b5b35eacff794c0add9525135f5e2b
+  evidence: https://github.com/z88dk/z88dk/blob/ea23e36d71b5b35eacff794c0add9525135f5e2b/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: File-specific grants override the default.
+- id: sdcc
+  kind: toolchain
+  used_by:
+  - cpc
+  upstream: https://github.com/svn2github/sdcc
+  licence: GPL-2.0-only
+  ref: a59248f6c00b0cd21117ecdeb7deb7ee4dbeac0c
+  evidence: https://github.com/svn2github/sdcc/blob/a59248f6c00b0cd21117ecdeb7deb7ee4dbeac0c/sdcc/COPYING
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Mirror snapshot only; not a release pin for GBDK.
+- id: beebasm
+  kind: toolchain
+  used_by:
+  - bbc
+  upstream: https://github.com/stardot/beebasm
+  licence: GPL-3.0-only
+  ref: 121f588b8e7c1c9789b6e5fc2feb73c79aef36fd
+  evidence: https://github.com/stardot/beebasm/blob/121f588b8e7c1c9789b6e5fc2feb73c79aef36fd/COPYING.txt
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Private tools only. Check startup, runtime and library terms separately before shipping output.
+- id: bebbo-gcc
+  kind: toolchain
+  used_by:
+  - amiga
+  upstream: https://github.com/AmigaPorts/m68k-amigaos-gcc
+  licence: GPL-2.0-only
+  ref: 884c422fc30f852d2d57fe1238ca2cd4f5683c34
+  evidence: https://github.com/AmigaPorts/m68k-amigaos-gcc/blob/884c422fc30f852d2d57fe1238ca2cd4f5683c34/COPYING
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: AmigaPorts build tree only; COPYING-THIRD-PARTY.md lists distinct tool and library terms.
+- id: mint-gcc
+  kind: toolchain
+  used_by:
+  - atarist
+  upstream: https://github.com/freemint/m68k-atari-mint-gcc
+  licence: GPL-2.0-only
+  ref: 5e5494e8fe4fc131c3ccc4e71cb3b8a1aefc926e
+  evidence: https://github.com/freemint/m68k-atari-mint-gcc/blob/5e5494e8fe4fc131c3ccc4e71cb3b8a1aefc926e/COPYING
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Compiler tree only, not runtime libraries.
+- id: openwatcom
+  kind: toolchain
+  used_by:
+  - dos
+  upstream: https://github.com/open-watcom/open-watcom-v2
+  licence: Watcom-1.0
+  ref: 8aa2fe306234448827fe73421f2f82823269e2c3
+  evidence: https://github.com/open-watcom/open-watcom-v2/blob/8aa2fe306234448827fe73421f2f82823269e2c3/license.txt
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Unmodified private use under Sybase terms only; no public deployment of compiler.
+- id: djgpp
+  kind: toolchain
+  used_by:
+  - dos
+  upstream: https://github.com/andrewwutw/build-djgpp
+  licence: GPL-3.0-only
+  ref: 0dc28365825f853c3cc6ad0d8f10f8570bed5828
+  evidence: https://github.com/andrewwutw/build-djgpp/blob/0dc28365825f853c3cc6ad0d8f10f8570bed5828/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: blocked
+  notes: Build scripts only. No aggregate grant established for DJGPP binaries.
+- id: gbdk-2020
+  kind: toolchain
+  used_by:
+  - gameboy
+  - gbc
+  - sms
+  - gamegear
+  - msx
+  upstream: https://github.com/gbdk-2020/gbdk-2020
+  licence: none
+  ref: 2d0b0ccb0b3ced887abfab9030a36ac6df7d8ab4
+  evidence: https://github.com/gbdk-2020/gbdk-2020/blob/2d0b0ccb0b3ced887abfab9030a36ac6df7d8ab4/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Mixed grants. Upstream explicitly distinguishes game ROMs from redistribution of tools; check
+    zx0 credit exception and bundled SDCC separately.
+- id: huc
+  kind: toolchain
+  used_by:
+  - pcengine
+  upstream: https://github.com/uli/huc
+  licence: none
+  ref: 52a556a0556abb67a12889ca7047366a8cb2f59e
+  evidence: https://github.com/uli/huc/blob/52a556a0556abb67a12889ca7047366a8cb2f59e/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: blocked
+  notes: Upstream explicitly cannot establish terms for much of the compiler and assembler. Prefer cc65.
+- id: devkitarm
+  kind: toolchain
+  used_by:
+  - gba
+  upstream: https://github.com/devkitPro/buildscripts
+  licence: none
+  ref: 5740da9beb433ff9f5b724fafc1127f3a5ddc944
+  evidence: https://github.com/devkitPro/buildscripts/tree/5740da9beb433ff9f5b724fafc1127f3a5ddc944
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: blocked
+  notes: Searched root LICENSE, COPYING, README and package metadata names, README.TXT and build tree;
+    no umbrella toolchain grant.
+- id: libtonc
+  kind: toolchain
+  used_by:
+  - gba
+  upstream: https://github.com/devkitPro/libtonc
+  licence: none
+  ref: ccc03fa321e56f51aed5e2ee1d6e3df3d1cbc803
+  evidence: https://github.com/devkitPro/libtonc/tree/ccc03fa321e56f51aed5e2ee1d6e3df3d1cbc803
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: blocked
+  notes: Searched root LICENSE, COPYING, README and package metadata names, base.c, base.h and include/tonc.h
+    headers; no library and font grant established.
+- id: vbcc
+  kind: toolchain
+  used_by:
+  - amiga
+  - atarist
+  upstream: https://github.com/Leffmann/vbcc
+  licence: none
+  ref: dbc4a369692e2ef3739ab8da29fb1c264731b7e6
+  evidence: https://github.com/Leffmann/vbcc/tree/dbc4a369692e2ef3739ab8da29fb1c264731b7e6
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: blocked
+  notes: Searched root LICENSE, COPYING, README and package metadata names, alias.c, av.c and bug.c headers;
+    no compiler-wide permission established.
+- id: mesen2
+  kind: qa_emulator
+  used_by:
+  - snes
+  - nes
+  - sms
+  - pcengine
+  - gameboy
+  - gbc
+  - gamegear
+  - gba
+  upstream: https://github.com/SourMesen/Mesen2
+  licence: GPL-3.0-only
+  ref: b9fa69ddc6d0a331fb103fdb5eef6904305703c2
+  evidence: https://github.com/SourMesen/Mesen2/blob/b9fa69ddc6d0a331fb103fdb5eef6904305703c2/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Private emulator only. Exclude all guest media and firmware.
+- id: blastem
+  kind: qa_emulator
+  used_by:
+  - genesis
+  upstream: https://github.com/libretro/blastem
+  licence: GPL-3.0-only
+  ref: b910633a2564a167939891c1c66b8b8de0c6f22f
+  evidence: https://github.com/libretro/blastem/blob/b910633a2564a167939891c1c66b8b8de0c6f22f/COPYING
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Private emulator only. Exclude all guest media and firmware.
+- id: mame
+  kind: qa_emulator
+  used_by:
+  - genesis
+  - atari2600
+  - atari7800
+  - zxspectrum
+  - apple2
+  - atari8
+  - zx81
+  - cpc
+  - bbc
+  - trs80
+  upstream: https://github.com/mamedev/mame
+  licence: GPL-2.0-only
+  ref: ee67114f48fff8123a9657ace58e8f9dadff76cf
+  evidence: https://github.com/mamedev/mame/blob/ee67114f48fff8123a9657ace58e8f9dadff76cf/COPYING
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Private emulator only. Exclude all guest media and firmware.
+- id: stella
+  kind: qa_emulator
+  used_by:
+  - atari2600
+  upstream: https://github.com/stella-emu/stella
+  licence: GPL-2.0-only
+  ref: f8fa2f1f10d4495a2fee99ca7a2eb2bf92c247af
+  evidence: https://github.com/stella-emu/stella/blob/f8fa2f1f10d4495a2fee99ca7a2eb2bf92c247af/License.txt
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Private emulator only. Exclude all guest media and firmware.
+- id: vice
+  kind: qa_emulator
+  used_by:
+  - c64
+  - vic20
+  - pet
+  upstream: https://github.com/VICE-Team/svn-mirror
+  licence: GPL-2.0-only
+  ref: 24875d3bab6a6d610ccc38d82214e2718cd29ede
+  evidence: https://github.com/VICE-Team/svn-mirror/blob/24875d3bab6a6d610ccc38d82214e2718cd29ede/vice/COPYING
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Private emulator only. Exclude all guest media and firmware.
+- id: fuse
+  kind: qa_emulator
+  used_by:
+  - zxspectrum
+  upstream: https://github.com/fuse-emulator/fuse
+  licence: GPL-2.0-only
+  ref: fcbf788c1fa805a015fa0212fe4db28748542f54
+  evidence: https://github.com/fuse-emulator/fuse/blob/fcbf788c1fa805a015fa0212fe4db28748542f54/COPYING
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Private emulator only. Exclude all guest media and firmware.
+- id: atari800
+  kind: qa_emulator
+  used_by:
+  - atari8
+  upstream: https://github.com/atari800/atari800
+  licence: GPL-2.0-only
+  ref: 98cc2dc749867c9c7317a0271ba062a6c797f886
+  evidence: https://github.com/atari800/atari800/blob/98cc2dc749867c9c7317a0271ba062a6c797f886/COPYING
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Private emulator only. Exclude all guest media and firmware.
+- id: openmsx
+  kind: qa_emulator
+  used_by:
+  - msx
+  upstream: https://github.com/openMSX/openMSX
+  licence: GPL-2.0-only
+  ref: ff35ad014a5b3b97840f44e4e5ac762ec8d9259b
+  evidence: https://github.com/openMSX/openMSX/blob/ff35ad014a5b3b97840f44e4e5ac762ec8d9259b/doc/GPL.txt
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Private emulator only. Exclude all guest media and firmware.
+- id: fs-uae
+  kind: qa_emulator
+  used_by:
+  - amiga
+  upstream: https://github.com/FrodeSolheim/fs-uae
+  licence: GPL-2.0-only
+  ref: 14bd6c5b4dea49964c8a5ccb5983232c8c4995d0
+  evidence: https://github.com/FrodeSolheim/fs-uae/blob/14bd6c5b4dea49964c8a5ccb5983232c8c4995d0/COPYING
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Private emulator only. Exclude all guest media and firmware.
+- id: hatari
+  kind: qa_emulator
+  used_by:
+  - atarist
+  upstream: https://github.com/hatari/hatari
+  licence: GPL-2.0-or-later
+  ref: e36c8390fa54a8dd79df5c468ed7932f9c4f90e3
+  evidence: https://github.com/hatari/hatari/blob/e36c8390fa54a8dd79df5c468ed7932f9c4f90e3/readme.txt
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Private emulator only. Exclude all guest media and firmware.
+- id: dosbox-x
+  kind: qa_emulator
+  used_by:
+  - dos
+  upstream: https://github.com/joncampbell123/dosbox-x
+  licence: GPL-2.0-only
+  ref: 05b0cfa68f9a95aacc0d462e96e3911cd597c98d
+  evidence: https://github.com/joncampbell123/dosbox-x/blob/05b0cfa68f9a95aacc0d462e96e3911cd597c98d/COPYING
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: qa_only
+  notes: Private emulator only. Exclude all guest media and firmware.
+- id: open-roms
+  kind: firmware
+  used_by:
+  - c64
+  upstream: https://github.com/MEGA65/open-roms
+  licence: LGPL-3.0-or-later
+  ref: ad178dbe4d48cd6a317737a8e0e7e662f7e33d32
+  evidence: https://github.com/MEGA65/open-roms/blob/ad178dbe4d48cd6a317737a8e0e7e662f7e33d32/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: Gardner-Stephen and Standzikowski grant this package under LGPLv3+ by default; BASIC and file
+    exceptions need separate review. No original KERNAL.
+- id: open82
+  kind: firmware
+  used_by:
+  - zxspectrum
+  upstream: https://github.com/gasman/openzxrom
+  licence: GPL-2.0-only
+  ref: ae7a59d12af82c62138c33be549327a952ddfe58
+  evidence: https://github.com/gasman/openzxrom/blob/ae7a59d12af82c62138c33be549327a952ddfe58/openzxrom/COPYING
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: Matthew Westcott and Open82 contributors, replacement 16/48K firmware at this pin only. No original
+    ROM permission inferred.
+- id: apple2-rom
+  kind: firmware
+  used_by:
+  - apple2
+  upstream: https://github.com/whscullin/apple2js
+  licence: none
+  ref: ee0aed25f73c69d0245e86a2a5fccb3324c3056c
+  evidence: https://github.com/whscullin/apple2js/tree/ee0aed25f73c69d0245e86a2a5fccb3324c3056c
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: blocked
+  notes: Searched LICENSE, README, js/roms/system and character paths for a separately granted replacement;
+    emulator licence insufficient.
+- id: cbios
+  kind: firmware
+  used_by:
+  - msx
+  upstream: https://github.com/cbios/cbios
+  licence: BSD-2-Clause
+  ref: 980fd2c8b5c057d8d0a669d8d046e58aae6c65d6
+  evidence: https://github.com/cbios/cbios/blob/980fd2c8b5c057d8d0a669d8d046e58aae6c65d6/src/main.asm
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: BouKiCHi and coauthors named in the header grant source and binary redistribution with notices
+    and disclaimer for main ROM code. No separate font or logo approval.
+- id: aros
+  kind: firmware
+  used_by:
+  - amiga
+  upstream: https://github.com/AROS-development-team/AROS
+  licence: none
+  ref: 46131605b7f7486c4e1c0d9811fd2b01402404b6
+  evidence: https://github.com/AROS-development-team/AROS/blob/46131605b7f7486c4e1c0d9811fd2b01402404b6/LICENSE
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: blocked
+  notes: AROS contributors grant covered files under APL 1.1; LEGAL lists exceptions. No complete replacement
+    ROM composition or grant verified.
+- id: emutos
+  kind: firmware
+  used_by:
+  - atarist
+  upstream: https://github.com/emutos/emutos
+  licence: GPL-2.0-or-later
+  ref: 05285e510226c5ca4258376b8aed120cd02278a4
+  evidence: https://github.com/emutos/emutos/blob/05285e510226c5ca4258376b8aed120cd02278a4/doc/license.txt
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: EmuTOS development team, 1.4 tree; see aes/aesstub.h grant. Link only; no original TOS or extras.
+- id: freedos
+  kind: os_image
+  used_by:
+  - dos
+  upstream: https://github.com/FDOS/kernel
+  licence: GPL-2.0-or-later
+  ref: a122ed69f27f12c5340da00d1a42c174498b2507
+  evidence: https://github.com/FDOS/kernel/blob/a122ed69f27f12c5340da00d1a42c174498b2507/kernel/main.c
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: Pasquale Villani, DOS-C kernel source at this pin only. Not a grant for a FreeDOS distribution,
+    shell or boot disk. Link to kernel only.
+- id: unix-v6
+  kind: os_image
+  used_by:
+  - unix-v6
+  upstream: https://github.com/dspinellis/unix-history-repo
+  licence: BSD-4-Clause
+  ref: 5beb5e90fa2d79c2b5608af7ab5829c182a564b6
+  evidence: https://github.com/dspinellis/unix-history-repo/blob/5beb5e90fa2d79c2b5608af7ab5829c182a564b6/Caldera-license.pdf
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: 'Caldera International, 23 January 2002: PDP-11 editions 1–7 and 32V, source and derived binaries.
+    Preserve notices, advertising acknowledgement and non-endorsement. No third-party disk extras.'
+- id: unix-v7
+  kind: os_image
+  used_by:
+  - unix-v7
+  upstream: https://github.com/dspinellis/unix-history-repo
+  licence: BSD-4-Clause
+  ref: 5beb5e90fa2d79c2b5608af7ab5829c182a564b6
+  evidence: https://github.com/dspinellis/unix-history-repo/blob/5beb5e90fa2d79c2b5608af7ab5829c182a564b6/Caldera-license.pdf
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: 'Caldera International, 23 January 2002: PDP-11 editions 1–7 and 32V, source and derived binaries.
+    Preserve notices, advertising acknowledgement and non-endorsement. No third-party disk extras.'
+- id: bsd-211
+  kind: os_image
+  used_by:
+  - bsd-211
+  upstream: https://github.com/RetroBSD/2.11BSD
+  licence: none
+  ref: 41cb29e6f8e3939a9a30122b9f635aa905e7b450
+  evidence: https://github.com/RetroBSD/2.11BSD/tree/41cb29e6f8e3939a9a30122b9f635aa905e7b450
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: blocked
+  notes: Searched root LICENSE, COPYING, README and archive listing. No release-wide grant covering root.dump
+    and usr contents.
+- id: bsd-43
+  kind: os_image
+  used_by:
+  - bsd-43
+  upstream: https://github.com/dspinellis/unix-history-repo
+  licence: none
+  ref: 515282d08337a5f1c65b9121691b41a7850ba8b2
+  evidence: https://github.com/dspinellis/unix-history-repo/tree/515282d08337a5f1c65b9121691b41a7850ba8b2
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: blocked
+  notes: Searched LICENSE and Caldera scope for 4.3BSD. Separate Regents, Caldera and contributor terms;
+    no whole-image grant established.
+- id: cpm22
+  kind: os_image
+  used_by:
+  - cpm
+  upstream: https://github.com/brouhaha/cpm22
+  licence: proprietary
+  ref: 01018abbccce0bdf4874b0b2ed1a048c5fcc2987
+  evidence: https://github.com/brouhaha/cpm22/blob/01018abbccce0bdf4874b0b2ed1a048c5fcc2987/LICENSE.txt
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: link_out
+  notes: 'Bryan Sparks for DRDOS Inc., 7 July 2022: nonexclusive use, modification and distribution of
+    CP/M and derivatives, including 2.2 CCP and BDOS. No third-party BIOS, utilities or disk cleared.'
+- id: os8
+  kind: os_image
+  used_by:
+  - pdp8
+  upstream: https://github.com/drovak/os8diskserver
+  licence: none
+  ref: 1970e23d0995e66b432c13becbcaf1f9914b73c6
+  evidence: https://github.com/drovak/os8diskserver/tree/1970e23d0995e66b432c13becbcaf1f9914b73c6
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: blocked
+  notes: Searched OS/8 disk server tree for LICENSE, COPYING and README terms. Utilities permission is
+    not a DEC OS/8 or FOCAL grant; repository includes diag-pack .dsk/.rk05 disk images.
+- id: tinybasic
+  kind: os_image
+  used_by:
+  - altair
+  upstream: https://github.com/ericscharff/tinybasic
+  licence: none
+  ref: 24990ff05a4199c45e1ca393410e371e23bc069a
+  evidence: https://github.com/ericscharff/tinybasic/tree/24990ff05a4199c45e1ca393410e371e23bc069a
+  read_on: '2026-12-11'
+  contains: Not cleared beyond source; no distribution review of binaries.
+  verdict: blocked
+  notes: Searched LICENSE, COPYING, README.md and listing origins. Publication of 8080 Tiny BASIC Extended
+    is not a redistribution grant. Use original switch-loaded code.
