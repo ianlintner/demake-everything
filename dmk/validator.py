@@ -13,7 +13,7 @@ from dmk.migrate import upgrade
 from dmk.rules.artifacts import first_rom, validate_artifacts
 from dmk.rules.input import validate_controls
 from dmk.rules.profiles import (effective_platform, load_profiles,
-                                selected_profiles)
+                                selected_profiles, validate_build_env)
 from dmk.rules.timing import validate_timing
 from dmk.verifiers import get_verifier
 
@@ -242,6 +242,7 @@ def validate_demake(showcase_dir: Path, targets_dir: Path | None = None,
             load_yaml(platform_path), "platform-spec", label, version="1.0"
         ))
     errors.extend(validate_schema(base_platform, "platform-spec", label))
+    errors.extend(validate_build_env(base_platform.get("build_env", {}), label))
 
     profile_ids = list(base_platform.get("profiles", []))
     if profile_ids:
@@ -283,6 +284,9 @@ def validate_demake(showcase_dir: Path, targets_dir: Path | None = None,
                         if profile_ids else base_platform)
         except (FileNotFoundError, ValueError) as exc:
             errors.append(f"[{pid}] {exc}" if profile_ids else str(exc))
+            continue
+        if profile_ids and not platform.get("display"):
+            errors.append(f"[{pid}] display: every selected profile must supply a complete display")
             continue
         if profile_ids:
             errors.extend(validate_schema(platform, "platform-spec", label))

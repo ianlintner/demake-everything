@@ -111,15 +111,16 @@ def cmd_build(args: argparse.Namespace) -> int:
         }
         env = os.environ.copy()
         if profile_id is not None:
-            env["DMK_PROFILE"] = profile_id
             for key, value in platform.get("build_env", {}).items():
                 # Only DMK_* variables may reach the build subprocess: profile
                 # content is pack data, not a mechanism to set BASH_ENV/PATH.
-                if not key.startswith("DMK_"):
-                    print(f"ERROR: build_env key '{key}' is not allowed (use a DMK_ prefix)",
+                if not key.startswith("DMK_") or key == "DMK_PROFILE":
+                    print(f"ERROR: build_env key '{key}' is not allowed (use a DMK_ prefix other than DMK_PROFILE)",
                           file=sys.stderr)
                     return 1
                 env[key] = str(value)
+            # The selected profile is authoritative; build_env must not forge it.
+            env["DMK_PROFILE"] = profile_id
 
         for i, artifact in enumerate(plan["artifacts"]):
             raw_path = artifact["path"]

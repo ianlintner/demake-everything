@@ -107,14 +107,17 @@ class TestPr9Review(unittest.TestCase):
                 p.update(profiles=["fixture-colour"],
                          timing_budget={"max_session_seconds": 99}),
             ))
+            # An explicit artifact-level field still has to be measurable.
             errors = validate_artifacts(
                 [{"kind": "executable", "format": "dos-com",
                   "budget": {"max_kb": 1, "max_session_seconds": 99}}],
                 [{"kind": "executable", "format": "dos-com", "verifier": "size_only",
                   "limits": {"max_kb": 64}}], {}, plan={})
             self.assertTrue(any("max_session_seconds" in e for e in errors), errors)
-            budget = merged_budget({"limits": {"max_kb": 64}}, {"budget": {"max_kb": 1}},
-                                   {"timing_budget": {"max_session_seconds": 5}})
+            # A plan-level limit is passed to verifiers that can measure it.
+            budget = merged_budget(
+                {"verifier": "transcript_text", "limits": {"max_seconds": 60}},
+                {"budget": {}}, {"timing_budget": {"max_session_seconds": 5}})
             self.assertEqual(budget["max_session_seconds"], 5)
 
     def test_build_env_is_allowlisted(self) -> None:
@@ -137,7 +140,7 @@ class TestPr9Review(unittest.TestCase):
                 code = cli.main(["build", "--targets-dir", str(root / "targets"),
                                  "--profile", "fixture-colour", str(showcase)])
             self.assertEqual(code, 1)
-            self.assertIn("build_env key 'BASH_ENV' is not allowed", err.getvalue())
+            self.assertIn("build_env.BASH_ENV", err.getvalue())
             self.assertNotIn("env=/tmp/evil", out.getvalue())
             self.assertNotIn("ld=evil.so", out.getvalue())
 

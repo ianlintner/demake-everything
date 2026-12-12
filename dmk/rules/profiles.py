@@ -151,10 +151,23 @@ CAPABILITY_ORDER: dict[str, tuple[str, ...]] = {
 }
 
 
+def validate_build_env(build_env: Mapping[str, Any], label: str) -> list[str]:
+    """build_env may not forge the selected profile (review finding, PR #9)."""
+    errors = []
+    for key in build_env:
+        if key == "DMK_PROFILE" or not key.startswith("DMK_"):
+            errors.append(
+                f"{label}.build_env.{key}: only DMK_* keys are allowed and DMK_PROFILE is reserved"
+            )
+    return errors
+
+
 def validate_profile(profile: Mapping[str, Any], platform: Mapping[str, Any],
                      base_caps: Mapping[str, Any]) -> list[str]:
     """Static checks on a profile document, before merging it into the pack."""
     errors: list[str] = []
+    errors.extend(validate_build_env(profile.get("build_env", {}),
+                                     f"profiles[{profile.get('id', '?')}]"))
     for key in profile:
         if key not in METADATA_KEYS and key not in MERGE_KEYS:
             errors.append(f"profiles[{profile.get('id', '?')}].{key}: not allowed in a profile")
@@ -241,7 +254,7 @@ def _png_pixels(path: Path) -> tuple[list[tuple[int, int, int]], int, int]:
         body = data[pos + 8:pos + 8 + length]
         pos += 12 + length
         if tag == b"IHDR":
-            if length != 13:
+            if length != 13 or len(body) != 13:
                 raise ValueError(f"{path}: malformed IHDR chunk")
             width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", body)
         elif tag == b"IDAT":
@@ -263,6 +276,8 @@ def _png_pixels(path: Path) -> tuple[list[tuple[int, int, int]], int, int]:
     raw = decomp.decompress(idat, expected + 1)
     if len(raw) > expected:
         raise ValueError(f"{path}: PNG image data exceeds declared dimensions")
+    if not decomp.eof:
+        raise ValueError(f"{path}: truncated or missing zlib stream in PNG image data")
     pixels: list[tuple[int, int, int]] = []
     prev = bytearray(stride)
     offset = 0

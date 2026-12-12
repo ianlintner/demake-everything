@@ -20,13 +20,21 @@ KIND_KEYS: dict[str, frozenset[str]] = {
 def merged_budget(platform_artifact: Mapping[str, Any],
                   plan_artifact: Mapping[str, Any],
                   plan: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """The exact budget check and build verify against (SPEC-V2 sections 3, 4)."""
+    """The exact budget check and build verify against (SPEC-V2 sections 3, 4).
+
+    ``max_session_seconds`` is a plan-level timing constraint, not an artifact
+    measure: only verifiers that can measure printing time consume it at build
+    time, and check must not require every verifier to list it (review, PR #9).
+    """
     budget = dict(platform_artifact.get("limits", {}))
     budget.update(plan_artifact.get("budget", {}))
     if plan is not None:
         max_session = plan.get("timing_budget", {}).get("max_session_seconds")
         if max_session is not None:
-            budget["max_session_seconds"] = max_session
+            verifier_id = platform_artifact.get("verifier")
+            measures = get_verifier(verifier_id).measures if verifier_id else frozenset()
+            if "max_session_seconds" in measures or "max_seconds" in measures:
+                budget["max_session_seconds"] = max_session
     return budget
 
 
@@ -43,7 +51,10 @@ def validate_artifacts(plan_artifacts: list[Mapping[str, Any]],
         if plat is None:
             errors.append(f"{loc}: no platform artifact of kind '{key[0]}' and format '{key[1]}'")
             continue
-        budget = merged_budget(plat, artifact, plan)
+        # Plan timing constraints (max_session_seconds) are verified by the
+        # verifier at build time when it can measure them; they are not fields
+        # an artifact declares, so check must not demand a `measures` entry.
+        check_budget = merged_budget(plat, artifact)
         budget_loc = f"{loc}.budget"
         kind = artifact["kind"]
         for field, value in artifact.get("budget", {}).items():
@@ -56,7 +67,7 @@ def validate_artifacts(plan_artifacts: list[Mapping[str, Any]],
                 errors.append(
                     f"{budget_loc}.{field}: {value} exceeds platform limit ({limit}{unit})"
                 )
-        for field, value in budget.items():
+        for field, value in check_budget.items():
             if field == "media" and "media" in plat.get("limits", {}) \
                     and value != plat["limits"]["media"]:
                 errors.append(f"{budget_loc}.media: '{value}' does not match platform media")
@@ -69,7 +80,7 @@ def validate_artifacts(plan_artifacts: list[Mapping[str, Any]],
             continue
         if kind not in verifier.kinds:
             errors.append(f"{loc}: verifier {verifier.id} does not accept kind '{kind}'")
-        for field in budget:
+        for field in check_budget:
             if field.startswith("max_") and field not in verifier.measures:
                 errors.append(f"{budget_loc}.{field}: verifier {verifier.id} cannot measure it")
     return errors

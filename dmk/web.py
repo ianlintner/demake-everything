@@ -22,17 +22,23 @@ IGNORED_NAMES = shutil.ignore_patterns(".scratch", ".worktrees", "__pycache__", 
 SHOWCASES_DIR = REPO_ROOT / "showcases"
 
 
-def _collect_showcase_entry(showcase_dir: Path, out_dir: Path) -> dict[str, Any] | None:
-    res = validate_demake(showcase_dir)
+def _collect_showcase_entry(showcase_dir: Path, out_dir: Path,
+                            targets_dir: Path | None = None) -> dict[str, Any] | None:
+    res = validate_demake(showcase_dir, targets_dir=targets_dir)
     if not res.ok:
         raise ValueError(f"Showcase {showcase_dir.name} failed validation: {'; '.join(res.errors)}")
 
-    source, plan, platform = load_showcase_ir(showcase_dir)
+    source, plan, platform = load_showcase_ir(showcase_dir, targets_dir=targets_dir)
 
     rom_artifact = first_rom(plan["artifacts"])
     if rom_artifact is None:
         return None
-    rom_src = showcase_dir / rom_artifact["path"]
+    # load_showcase_ir merges the plan's effective profile, so expand the
+    # templated artifact path the same way build does (review, PR #9).
+    profile_id = platform.get("profile")
+    raw_path = rom_artifact["path"]
+    rom_src = showcase_dir / (raw_path.replace("{profile}", profile_id)
+                              if profile_id else raw_path)
     if not rom_src.is_file():
         return None
 
@@ -110,6 +116,7 @@ def build_web_showcase(
     out_dir: Path,
     showcases_dir: Path | None = None,
     web_src_dir: Path | None = None,
+    targets_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Assemble a self-contained static web showcase bundle in `out_dir`."""
     src_web = web_src_dir or WEB_SRC_DIR
@@ -139,7 +146,7 @@ def build_web_showcase(
             continue
         if not (candidate / "demake-plan.yaml").is_file():
             continue
-        entry = _collect_showcase_entry(candidate, out_dir)
+        entry = _collect_showcase_entry(candidate, out_dir, targets_dir=targets_dir)
         if entry is not None:
             entries.append(entry)
 
