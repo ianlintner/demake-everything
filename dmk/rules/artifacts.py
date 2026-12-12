@@ -17,6 +17,19 @@ KIND_KEYS: dict[str, frozenset[str]] = {
 }
 
 
+def merged_budget(platform_artifact: Mapping[str, Any],
+                  plan_artifact: Mapping[str, Any],
+                  plan: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The exact budget check and build verify against (SPEC-V2 sections 3, 4)."""
+    budget = dict(platform_artifact.get("limits", {}))
+    budget.update(plan_artifact.get("budget", {}))
+    if plan is not None:
+        max_session = plan.get("timing_budget", {}).get("max_session_seconds")
+        if max_session is not None:
+            budget["max_session_seconds"] = max_session
+    return budget
+
+
 def validate_artifacts(plan_artifacts: list[Mapping[str, Any]],
                        platform_artifacts: list[Mapping[str, Any]],
                        display: Mapping[str, Any]) -> list[str]:
@@ -29,8 +42,7 @@ def validate_artifacts(plan_artifacts: list[Mapping[str, Any]],
         if plat is None:
             errors.append(f"{loc}: no platform artifact of kind '{key[0]}' and format '{key[1]}'")
             continue
-        budget = dict(plat.get("limits", {}))
-        budget.update(artifact.get("budget", {}))
+        budget = merged_budget(plat, artifact)
         budget_loc = f"{loc}.budget"
         kind = artifact["kind"]
         for field, value in artifact.get("budget", {}).items():
