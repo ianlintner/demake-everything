@@ -12,9 +12,11 @@ Review the actual bytes we distribute. A core's licence does not clear its boot 
 
 | Component | Verdict | Why |
 |---|---|---|
-| binjgb (`gameboy`, `gbc`) | blocked for redistribution of the current build | The MIT grant covers the emulator code. It is not evidence of permission for the CGB bootstrap-derived palette table in the shipped WASM. |
+| binjgb (`gameboy`, `gbc`) | `bundle` for the patched build only; the stock upstream build stays blocked | The MIT grant covers the emulator code, not the CGB bootstrap-derived palette table in upstream's prebuilt WASM. We build from the pin without that table (`tools/binjgb/`). |
 
-The three vendored files match upstream `docs/binjgb.js`, `docs/binjgb.wasm` and `LICENSE` byte for byte. [Reset code](https://github.com/binji/binjgb/blob/666cb0c8cd52b9a34fcea8f4b3ff00f26dcba447/src/emulator.c#L4831-L4850) starts at cartridge address `0x0100`; [header validation](https://github.com/binji/binjgb/blob/666cb0c8cd52b9a34fcea8f4b3ff00f26dcba447/src/emulator.c#L1133-L1146) computes a checksum instead of storing the logo. No whole Game Boy boot ROM was found. That is a different question from whether the build contains *data from* a boot ROM: [the palette source](https://github.com/binji/binjgb/blob/666cb0c8cd52b9a34fcea8f4b3ff00f26dcba447/src/builtin-palettes.def#L1-L7) identifies the CGB bootstrap ROM as its source. The 12 little-endian 32-bit values of palette 1 occur together at byte offset 83475 of the vendored WASM. Selecting grayscale at runtime would leave them in the download. Recommend rebuilding without the derived table and inspecting the replacement binary; do not infer a legal conclusion about individual colour values.
+The files previously vendored matched upstream `docs/binjgb.js`, `docs/binjgb.wasm` and `LICENSE` byte for byte. [Reset code](https://github.com/binji/binjgb/blob/666cb0c8cd52b9a34fcea8f4b3ff00f26dcba447/src/emulator.c#L4831-L4850) starts at cartridge address `0x0100`; [header validation](https://github.com/binji/binjgb/blob/666cb0c8cd52b9a34fcea8f4b3ff00f26dcba447/src/emulator.c#L1133-L1146) computes a checksum instead of storing the logo. No whole Game Boy boot ROM was found. That is a different question from whether the build contains *data from* a boot ROM: [the palette source](https://github.com/binji/binjgb/blob/666cb0c8cd52b9a34fcea8f4b3ff00f26dcba447/src/builtin-palettes.def#L1-L7) identifies the CGB bootstrap ROM as its source, and the 84-entry table (4032 bytes) sat contiguously in the old WASM.
+
+**binjgb, patched build.** [`tools/binjgb/build.sh`](../tools/binjgb/build.sh) clones the pin, deletes `src/builtin-palettes.def`, applies an original six-palette table (patch 0001, which only adds lines) and compiles the six sources upstream's CMake links for Emscripten, in `emscripten/emsdk:3.1.74`, twice, requiring identical bytes. The [manifest](../web/vendor/binjgb.build.json) records the pin, flags and output hashes. The [window tests](../tests/test_binjgb.py) store only the length and SHA-256 of the old table, of each old non-greyscale entry (48 bytes) and of each old non-greyscale four-colour group (16 bytes), and fail if any window of the new WASM or of any file under `tools/binjgb/` matches; the detector is also run against the previous build from git history. Other embedded data in the compiled sources, inspected: no boot ROM, no logo bitmap (checksum only), no font (the tom-thumb font is in `src/binjgb.c`, the SDL front end, which is not compiled); what remains is numeric emulation data (timer masks, noise divisors, and colour-correction curves that cite SameBoy and gambatte in comments). Keep `LICENSE.binjgb` with its modification note. Upstream's own prebuilt files remain blocked. Game Boy Color support is not wired up in the hub; this verdict covers the patched DMG build as shipped.
 
 ## Owner decisions (open)
 
@@ -23,7 +25,7 @@ The three vendored files match upstream `docs/binjgb.js`, `docs/binjgb.wasm` and
 
 ## Release boundaries
 
-Only reviewed permissive artifacts (MIT, BSD-2/3-Clause, Apache-2.0, Zlib or ISC) may enter Pages. Nothing GPL in `web/` or `site/`, including private QA tools copied by mistake. Do not publish a generated site just because it builds: **the current binjgb payload needs remediation before redistribution**. This audit changes neither the site generator nor vendor files. Never host proprietary guest media. VMS is a design reference only; D2 uses our own shell, not a third-party guest. Stretch rows are not cleared.
+Only reviewed permissive artifacts (MIT, BSD-2/3-Clause, Apache-2.0, Zlib or ISC) may enter Pages. Nothing GPL in `web/` or `site/`, including private QA tools copied by mistake. Do not publish a generated site just because it builds: the binjgb payload is cleared only as the patched build from `tools/binjgb/`; upstream's prebuilt files are not. Never host proprietary guest media. VMS is a design reference only; D2 uses our own shell, not a third-party guest. Stretch rows are not cleared.
 
 **LakeSnes.** The [manifest](../web/vendor/lakesnes.build.json) identifies the source subset and output hashes. Inspection of `snes/` source and headers found the 64-byte `bootRom` and its read path in `apu.c`. `strip_symbol.py` deletes the definition, patch 0001 removes the window and 0002 implements the upload protocol in native code. The [window test](../tests/test_lakesnes.py) rejects SHA-1 `97e352553e94242ae823547cd853eecda55c20f0` anywhere in the WASM. DMA offsets, video priorities and the 512 DSP Gaussian coefficients are numeric emulation parameters, not audio samples or executable firmware. No further BIOS, font, character ROM or sample bank identified in the reviewed core. Keep the MIT notice and modification note. No clearance for stock builds.
 
@@ -43,7 +45,7 @@ Only reviewed permissive artifacts (MIT, BSD-2/3-Clause, Apache-2.0, Zlib or ISC
 
 | Component / evidence | Kind | Licence | Verdict |
 |---|---|---|---|
-| [binjgb](https://github.com/binji/binjgb/blob/666cb0c8cd52b9a34fcea8f4b3ff00f26dcba447/LICENSE) | web_core | MIT | blocked |
+| [binjgb](https://github.com/binji/binjgb/blob/666cb0c8cd52b9a34fcea8f4b3ff00f26dcba447/LICENSE) | web_core | MIT | bundle |
 | [lakesnes](https://github.com/angelo-wf/LakeSnes/blob/9db90b86e46a377609305e298dd92d71cd1d4c8a/LICENSE.txt) | web_core | MIT | bundle |
 | [jsnes](https://github.com/bfirsh/jsnes/blob/76366868000770add5354dc419c9b9bdab19c30f/LICENSE) | web_core | Apache-2.0 | link_out |
 | [nesjs](https://github.com/takahirox/nes-js/blob/4b94d927f30a965dca55e60db5dd823a95b13700/LICENSE) | web_core | MIT | link_out |
@@ -122,8 +124,8 @@ Only reviewed permissive artifacts (MIT, BSD-2/3-Clause, Apache-2.0, Zlib or ISC
 | ps1 player | none | Not audited (stretch) |
 | n64 player | none | Not audited (stretch) |
 | saturn player | none | Not audited (stretch) |
-| gameboy player | binjgb (MIT, checked) | binjgb blocked: bootstrap palette data |
-| gbc player | binjgb (already vendored) | binjgb blocked: bootstrap palette data |
+| gameboy player | binjgb (MIT, checked) | binjgb patched build (original palettes): bundle |
+| gbc player | binjgb (already vendored) | binjgb patched build: bundle; GBC not wired up |
 | gamegear player | none permissive found; shares the `sms` core later (C14) | No bundle; shares future SMS core (C14) |
 | gba player | mGBA (MPL-2.0, checked; owner call D1) | mGBA (MPL-2.0): link out only; D1 open |
 | lynx player | none known | Not audited (stretch) |

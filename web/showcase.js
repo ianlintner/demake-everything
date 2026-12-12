@@ -13,23 +13,16 @@
   const EVENT_UNTIL_TICKS = 4;
   const CGB_COLOR_CURVE = 2;
 
+  // Mirrors the built-in palette table compiled into web/vendor/binjgb.wasm
+  // (tools/binjgb/gen_palettes.py): `id` is the index passed to _emulator_set_builtin_palette,
+  // `shades` the four colours (lightest to darkest) the core draws with that palette.
   const PALETTES = [
-    {
-      name: "DMG Classic",
-      shades: [[155, 188, 15], [139, 172, 15], [48, 98, 48], [15, 56, 15]],
-    },
-    {
-      name: "Pocket Silver",
-      shades: [[224, 232, 224], [160, 176, 160], [80, 96, 80], [24, 32, 24]],
-    },
-    {
-      name: "Amber CRT",
-      shades: [[255, 207, 102], [217, 130, 24], [115, 56, 9], [31, 13, 3]],
-    },
-    {
-      name: "Graphite",
-      shades: [[232, 237, 242], [147, 161, 178], [58, 70, 86], [11, 13, 15]],
-    },
+    { id: 0, name: "DMG Green", shades: [[155, 188, 15], [139, 172, 15], [48, 98, 48], [15, 56, 15]] },
+    { id: 1, name: "Pocket Silver", shades: [[224, 232, 224], [160, 176, 160], [80, 96, 80], [24, 32, 24]] },
+    { id: 2, name: "Amber CRT", shades: [[255, 207, 102], [217, 130, 24], [115, 56, 9], [31, 13, 3]] },
+    { id: 3, name: "Graphite", shades: [[232, 237, 242], [147, 161, 178], [58, 70, 86], [11, 13, 15]] },
+    { id: 4, name: "Neutral Grey", shades: [[240, 240, 240], [168, 168, 168], [88, 88, 88], [16, 16, 16]] },
+    { id: 5, name: "Ocean Blue", shades: [[224, 240, 255], [128, 176, 224], [48, 88, 136], [8, 16, 32]] },
   ];
 
   const KEY_TO_BTN = {
@@ -152,6 +145,23 @@
       this.mod._emulator_set_builtin_palette(this.e, builtinId);
     }
 
+    // The core only applies a palette to pixels drawn after the change, so remap the frame that is
+    // already in the buffer (matters while paused). Pixels matching no old shade are left alone.
+    recolour(from, to) {
+      const fb = makeWasmBuffer(this.mod, this.fbPtr, this.fbSize);
+      for (let i = 0; i < fb.length; i += 4) {
+        for (let k = 0; k < 4; k++) {
+          const f = from[k];
+          if (fb[i] === f[0] && fb[i + 1] === f[1] && fb[i + 2] === f[2]) {
+            fb[i] = to[k][0];
+            fb[i + 1] = to[k][1];
+            fb[i + 2] = to[k][2];
+            break;
+          }
+        }
+      }
+    }
+
     setButton(name, pressed) {
       const v = pressed ? 1 : 0;
       switch (name) {
@@ -198,14 +208,10 @@
     blitFrame() {
       const fb = makeWasmBuffer(this.mod, this.fbPtr, this.fbSize);
       const dst = imageData.data;
-      const shades = PALETTES[paletteIndex].shades;
       for (let i = 0; i < fb.length; i += 4) {
-        const lum = (fb[i] * 30 + fb[i + 1] * 59 + fb[i + 2] * 11) / 100;
-        const idx = lum >= 210 ? 0 : lum >= 128 ? 1 : lum >= 45 ? 2 : 3;
-        const rgb = shades[idx];
-        dst[i] = rgb[0];
-        dst[i + 1] = rgb[1];
-        dst[i + 2] = rgb[2];
+        dst[i] = fb[i];
+        dst[i + 1] = fb[i + 1];
+        dst[i + 2] = fb[i + 2];
         dst[i + 3] = 255;
       }
       ctx.putImageData(imageData, 0, 0);
@@ -295,6 +301,7 @@
       });
     }
     emulator = new DmkEmulator(binjgbModule, romBuffer);
+    emulator.setPalette(PALETTES[paletteIndex].id);
     // Advance 1 frame immediately so the LCD shows pixels even before rAF settles
     emulator.runUntil(emulator.ticks + CPU_TICKS_PER_SECOND / 30);
     emulator.start();
@@ -530,10 +537,15 @@
   });
 
   btnPalette.addEventListener("click", () => {
+    const prev = PALETTES[paletteIndex];
     paletteIndex = (paletteIndex + 1) % PALETTES.length;
     const pal = PALETTES[paletteIndex];
     btnPalette.textContent = "Palette: " + pal.name;
-    if (emulator) emulator.blitFrame();
+    if (emulator) {
+      emulator.setPalette(pal.id);
+      emulator.recolour(prev.shades, pal.shades);
+      emulator.blitFrame();
+    }
   });
 
   btnPause.addEventListener("click", () => {

@@ -25,3 +25,6 @@ site/
 # LakeSnes build scratch (tools/lakesnes/build.sh)
 tools/lakesnes/.scratch/
 .worktrees/
+
+# binjgb build scratch (tools/binjgb/build.sh)
+tools/binjgb/.scratch/
