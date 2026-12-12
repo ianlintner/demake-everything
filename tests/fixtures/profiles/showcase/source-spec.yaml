@@ -1,0 +1,24 @@
+schema_version: "2.0"
+id: profile-fixture-source
+name: "Profile fixture source"
+kind: app
+source: {type: concept, ref: "tests/fixtures/profiles", notes: "Synthetic source, tests only."}
+essence:
+  pitch: "A tiny fixture used to test display profiles."
+  core_loop: ["Move a cursor with the pointer.", "Press ENTER."]
+  visual_identity: "Original fixture art."
+  audio_identity: "Silent."
+  screens: ["Main"]
+features:
+  - id: pointer_move
+    name: "Pointer movement"
+    description: "Move a cursor with a mouse."
+    priority: core
+    requires: [pointer]
+    evidence: "Synthetic"
+  - id: text_entry
+    name: "Text entry"
+    description: "Type on a keyboard."
+    priority: core
+    requires: [keyboard_full]
+    evidence: "Synthetic"

@@ -1,0 +1,857 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Demake Display Profile (v2)",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "id",
+    "pack",
+    "name",
+    "year"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "2.0"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$"
+    },
+    "pack": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "year": {
+      "type": "integer",
+      "minimum": 1900
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "emulator": {
+      "type": "object"
+    },
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "frame_rate_hz": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "cpu_hz": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "baud": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "bits_per_char": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 12
+        },
+        "chars_per_second": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "line_feed_ms": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "carriage_return_ms": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "seek_ms": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "tape_bytes_per_second": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "boot_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "build_env": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "display": {
+      "type": "object",
+      "required": [
+        "ui_paradigm"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tile_cols": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tile_rows": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_colors": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "columns": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "charset": {
+          "enum": [
+            "ascii-upper",
+            "ascii",
+            "cp437",
+            "petscii",
+            "atascii",
+            "zx81",
+            "teletext"
+          ]
+        },
+        "persistence": {
+          "enum": [
+            "refresh",
+            "storage"
+          ]
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "ui_paradigm": {
+          "enum": [
+            "tilemap",
+            "bitmap",
+            "window_gui",
+            "text_grid",
+            "block_form",
+            "line_printer",
+            "vector",
+            "segment_lcd"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "ui_paradigm": {
+                "enum": [
+                  "tilemap",
+                  "bitmap",
+                  "window_gui"
+                ]
+              }
+            },
+            "required": [
+              "ui_paradigm"
+            ]
+          },
+          "then": {
+            "required": [
+              "width",
+              "height",
+              "max_colors"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ui_paradigm": {
+                "enum": [
+                  "text_grid",
+                  "block_form"
+                ]
+              }
+            },
+            "required": [
+              "ui_paradigm"
+            ]
+          },
+          "then": {
+            "required": [
+              "columns",
+              "rows",
+              "charset"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ui_paradigm": {
+                "const": "line_printer"
+              }
+            },
+            "required": [
+              "ui_paradigm"
+            ]
+          },
+          "then": {
+            "required": [
+              "columns",
+              "charset"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "rows"
+                  ]
+                },
+                {
+                  "required": [
+                    "height"
+                  ]
+                },
+                {
+                  "required": [
+                    "max_colors"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ui_paradigm": {
+                "const": "vector"
+              }
+            },
+            "required": [
+              "ui_paradigm"
+            ]
+          },
+          "then": {
+            "required": [
+              "width",
+              "height",
+              "persistence"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "ui_paradigm": {
+                "const": "segment_lcd"
+              }
+            },
+            "required": [
+              "ui_paradigm"
+            ]
+          },
+          "then": {
+            "required": [
+              "segments"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "width"
+                  ]
+                },
+                {
+                  "required": [
+                    "height"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "buttons": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z0-9][A-Z0-9_]*$"
+          }
+        },
+        "keyboard": {
+          "type": "object",
+          "required": [
+            "layout",
+            "keys"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "layout": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$"
+            },
+            "keys": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Z0-9][A-Z0-9_]*(\\.\\.[A-Z0-9][A-Z0-9_]*)?$"
+              }
+            },
+            "aliases": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^[A-Z0-9][A-Z0-9_]*$"
+              }
+            },
+            "case": {
+              "enum": [
+                "upper_only",
+                "mixed"
+              ]
+            },
+            "transmit_key": {
+              "type": "string",
+              "pattern": "^[A-Z0-9][A-Z0-9_]*$"
+            }
+          }
+        },
+        "pointer": {
+          "type": "object",
+          "required": [
+            "device",
+            "buttons"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "device": {
+              "enum": [
+                "mouse",
+                "lightpen",
+                "touch"
+              ]
+            },
+            "buttons": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Z0-9][A-Z0-9_]*$"
+              },
+              "not": {
+                "contains": {
+                  "const": "MOVE"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "palette": {
+      "type": "object",
+      "required": [
+        "source",
+        "max_on_screen"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "colors"
+          ]
+        },
+        {
+          "required": [
+            "generate"
+          ]
+        }
+      ],
+      "properties": {
+        "source": {
+          "enum": [
+            "nominal",
+            "measured"
+          ]
+        },
+        "colors": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "string",
+            "pattern": "^#[0-9A-F]{6}$"
+          }
+        },
+        "generate": {
+          "type": "object",
+          "required": [
+            "levels"
+          ],
+          "properties": {
+            "levels": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9A-F]{2}$"
+              }
+            }
+          }
+        },
+        "max_on_screen": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "sets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "colors"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "colors": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^#[0-9A-F]{6}$"
+                }
+              }
+            }
+          }
+        },
+        "free": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tolerance": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "active_area": {
+          "type": "object",
+          "required": [
+            "x",
+            "y",
+            "w",
+            "h"
+          ],
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "text_attributes": {
+      "type": "object",
+      "required": [
+        "allowed"
+      ],
+      "properties": {
+        "allowed": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "normal",
+              "bright",
+              "underline",
+              "reverse",
+              "blink",
+              "fg16",
+              "bg8",
+              "bg16"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "rgb": {
+      "type": "string",
+      "pattern": "^#[0-9A-F]{6}$"
+    },
+    "palette": {
+      "type": "object",
+      "required": [
+        "source",
+        "max_on_screen"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "colors"
+          ]
+        },
+        {
+          "required": [
+            "generate"
+          ]
+        }
+      ],
+      "properties": {
+        "source": {
+          "enum": [
+            "nominal",
+            "measured"
+          ]
+        },
+        "colors": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "string",
+            "pattern": "^#[0-9A-F]{6}$"
+          }
+        },
+        "generate": {
+          "type": "object",
+          "required": [
+            "levels"
+          ],
+          "properties": {
+            "levels": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9A-F]{2}$"
+              }
+            }
+          }
+        },
+        "max_on_screen": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "sets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "colors"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "colors": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^#[0-9A-F]{6}$"
+                }
+              }
+            }
+          }
+        },
+        "free": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tolerance": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "active_area": {
+          "type": "object",
+          "required": [
+            "x",
+            "y",
+            "w",
+            "h"
+          ],
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "text_attributes": {
+      "type": "object",
+      "required": [
+        "allowed"
+      ],
+      "properties": {
+        "allowed": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "normal",
+              "bright",
+              "underline",
+              "reverse",
+              "blink",
+              "fg16",
+              "bg8",
+              "bg16"
+            ]
+          }
+        }
+      }
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9_]*$"
+    },
+    "ui_paradigm": {
+      "enum": [
+        "tilemap",
+        "bitmap",
+        "window_gui",
+        "text_grid",
+        "block_form",
+        "line_printer",
+        "vector",
+        "segment_lcd"
+      ]
+    },
+    "charset": {
+      "enum": [
+        "ascii-upper",
+        "ascii",
+        "cp437",
+        "petscii",
+        "atascii",
+        "zx81",
+        "teletext"
+      ]
+    },
+    "pos": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "frame_rate_hz": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "cpu_hz": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "baud": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "bits_per_char": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 12
+        },
+        "chars_per_second": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "line_feed_ms": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "carriage_return_ms": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "seek_ms": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "tape_bytes_per_second": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "boot_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_kb": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "max_ram_kb": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "max_files": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "media": {
+          "type": "string"
+        },
+        "max_load_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "max_cards": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_lines": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_columns": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "charset": {
+          "type": "string"
+        }
+      }
+    },
+    "kind": {
+      "enum": [
+        "rom",
+        "disk_image",
+        "tape_image",
+        "executable",
+        "source_deck",
+        "paper_tape",
+        "transcript"
+      ]
+    },
+    "platform_artifact": {
+      "type": "object",
+      "required": [
+        "kind",
+        "format",
+        "ext",
+        "verifier"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "rom",
+            "disk_image",
+            "tape_image",
+            "executable",
+            "source_deck",
+            "paper_tape",
+            "transcript"
+          ]
+        },
+        "format": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "ext": {
+          "type": "string",
+          "pattern": "^\\.[a-z0-9]+$"
+        },
+        "verifier": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_kb": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "max_ram_kb": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "max_files": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "media": {
+              "type": "string"
+            },
+            "max_load_seconds": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "max_cards": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_lines": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_columns": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_seconds": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "charset": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}
