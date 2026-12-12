@@ -1,0 +1,162 @@
+#!/usr/bin/env node
+// Opt-in browser regressions for same-page cartridge switches (run with DMK_BROWSER_TESTS=1 via unittest,
+// or: node tests/browser/hub_regressions.mjs --site site). Drives the page with real DOM events, file
+// inputs and key events; page state is read through the hub's read-only `__dmkShowcase.state`.
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { extname, join, resolve, normalize, sep } from 'node:path';
+
+const args = process.argv.slice(2);
+const arg = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
+const site = resolve(arg('--site', 'site'));
+const chromiumPath = arg('--chromium') ?? ['chromium', 'chromium-browser', 'google-chrome']
+  .map((n) => ['/usr/bin', '/usr/sbin', '/usr/local/bin'].map((d) => join(d, n)).find(existsSync)).find(Boolean);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+if (!chromiumPath || !existsSync(join(site, 'index.html'))) { console.log('need chromium and a built site'); process.exit(2); }
+const manifest = JSON.parse(readFileSync(join(site, 'manifest.json'), 'utf8'));
+const gb = manifest.showcases.find((s) => s.target_id !== 'snes');
+const snes = manifest.showcases.find((s) => s.target_id === 'snes');
+
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
+const server = createServer((req, res) => {
+  const file = join(site, normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/\/$/, '/index.html'));
+  if (!file.startsWith(site + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
+  res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
+  res.end(readFileSync(file));
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const origin = `127.0.0.1:${server.address().port}`;
+const tmp = mkdtempSync(join(tmpdir(), 'dmk-hubreg-'));
+const chrome = spawn(chromiumPath, ['--headless=new', '--no-sandbox', '--disable-gpu', '--no-first-run', '--mute-audio',
+  '--remote-debugging-port=0', `--user-data-dir=${join(tmp, 'profile')}`, 'about:blank'], { stdio: 'ignore' });
+const cleanup = () => { try { chrome.kill('SIGKILL'); } catch {} try { server.close(); } catch {} try { rmSync(tmp, { recursive: true, force: true }); } catch {} };
+process.on('exit', cleanup);
+let port = 0;
+for (let i = 0; i < 100 && !port; i++) { const f = join(tmp, 'profile', 'DevToolsActivePort'); if (existsSync(f)) port = Number(readFileSync(f, 'utf8').split('\n')[0]); else await sleep(100); }
+
+class Page {
+  constructor() { this.id = 0; this.pending = new Map(); this.events = []; this.errors = []; this.paused = []; }
+  async open() {
+    const t = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
+    this.ws = new WebSocket(t.webSocketDebuggerUrl);
+    await new Promise((res, rej) => { this.ws.onopen = res; this.ws.onerror = rej; });
+    this.ws.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.id && this.pending.has(m.id)) { const { res, rej } = this.pending.get(m.id); this.pending.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); }
+      else if (m.method === 'Fetch.requestPaused') this.paused.push(m.params.requestId);
+      else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') this.errors.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+      else if (m.method === 'Runtime.exceptionThrown') this.errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+    };
+    for (const d of ['Runtime', 'Page', 'DOM']) await this.send(d + '.enable');
+    await this.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  }
+  send(method, params = {}) { const id = ++this.id; this.ws.send(JSON.stringify({ id, method, params })); return new Promise((res, rej) => this.pending.set(id, { res, rej })); }
+  async eval(expr) {
+    const r = await this.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+    return r.result.value;
+  }
+  state() { return this.eval('JSON.parse(JSON.stringify(__dmkShowcase.state))'); }
+  async until(label, fn, ms = 10000) {
+    const t0 = Date.now();
+    for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('timed out waiting for ' + label); await sleep(100); }
+  }
+  async key(code, key) {
+    const base = { key, code, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) };
+    await this.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
+    await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+  }
+  async upload(path) {
+    const { root } = await this.send('DOM.getDocument');
+    const { nodeId } = await this.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#rom-upload' });
+    await this.send('DOM.setFileInputFiles', { files: [path], nodeId });
+  }
+  async layout() {
+    return this.eval(`(() => {
+      const vis = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      return { gbVisible: vis('gb-canvas'), snesVisible: vis('snes-canvas'),
+        activeTabs: document.querySelectorAll('.cart-btn.active').length,
+        downloadShown: getComputedStyle(document.getElementById('btn-download')).display !== 'none' };
+    })()`);
+  }
+  async advances(ms = 600) { const a = (await this.state()).frames; await sleep(ms); return (await this.state()).frames > a; }
+  async load(slug) { await this.send('Page.navigate', { url: `http://${origin}/#${slug}` }); await sleep(500); }
+}
+
+const results = [];
+async function scenario(name, fn) {
+  const page = new Page();
+  try { await page.open(); await fn(page); if (page.errors.length) throw new Error('console errors: ' + page.errors.join(' | ')); results.push([name, null]); }
+  catch (e) { results.push([name, e.message]); }
+}
+const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+
+const gbRom = join(site, gb.rom_url);
+const slowRom = join(tmp, 'slow.gb');
+copyFileSync(gbRom, slowRom);
+const userRom = join(tmp, 'mine.gb');
+copyFileSync(gbRom, userRom);
+
+for (const how of ['reset button', 'R key']) {
+  await scenario(`upload a .gb over a SNES showcase, then ${how}`, async (p) => {
+    await p.load(snes.slug);
+    await p.until('SNES running', async () => { const s = await p.state(); return s.backend === 'snes' && s.ready && s.frames > 0; });
+    ok(await p.advances(), 'SNES frame count (QA state) does not advance while SNES runs');
+    await p.upload(userRom);
+    await p.until('GB backend', async () => (await p.state()).backend === 'gb');
+    const check = async (when) => {
+      const l = await p.layout();
+      ok(l.gbVisible, `${when}: Game Boy canvas is not visible`);
+      ok(!l.snesVisible, `${when}: SNES stage still visible`);
+      ok(l.activeTabs === 0, `${when}: stale cartridge tab still selected`);
+      ok(!l.downloadShown, `${when}: stale download link still shown`);
+      ok(await p.advances(), `${when}: Game Boy canvas is not running`);
+    };
+    await check('after upload');
+    if (how === 'reset button') await p.eval("document.getElementById('btn-reset').click()"); else await p.key('KeyR', 'r');
+    await sleep(500);
+    await check('after ' + how);
+  });
+}
+
+await scenario('GB to SNES with a delayed .sfc: Reset and R do not resurrect the Game Boy', async (p) => {
+  await p.load(gb.slug);
+  await p.until('GB running', async () => (await p.state()).backend === 'gb');
+  await p.send('Fetch.enable', { patterns: [{ urlPattern: '*' + snes.rom_url.split('/').pop() }] });
+  await p.eval(`document.querySelector('.cart-btn[data-slug="${snes.slug}"]').click()`);
+  await p.until('.sfc request held', async () => p.paused.length > 0);
+  await p.eval("document.getElementById('btn-reset').click()");
+  await p.key('KeyR', 'r');
+  await sleep(400);
+  await p.send('Fetch.continueRequest', { requestId: p.paused[0] });
+  await p.until('SNES running', async () => { const s = await p.state(); return s.backend === 'snes' && s.ready && s.frames > 0; });
+  await sleep(600);
+  const s = await p.state();
+  ok(s.backend === 'snes', 'Game Boy was resurrected over the loading SNES cartridge: backend=' + s.backend);
+  const l = await p.layout();
+  ok(l.snesVisible && !l.gbVisible, 'SNES stage is not the visible one');
+  ok(await p.advances(), 'QA frame count does not track the SNES');
+});
+
+await scenario('slow .gb file read does not land after a switch to SNES', async (p) => {
+  await p.load(gb.slug);
+  await p.until('GB running', async () => (await p.state()).backend === 'gb');
+  await p.eval(`(() => { const orig = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () { return this.name === 'slow.gb' ? new Promise((r) => { window.__release = () => r(orig.call(this)); }) : orig.call(this); }; })()`);
+  await p.upload(slowRom);
+  await p.until('read pending', async () => p.eval('typeof window.__release === "function"'));
+  await p.eval(`document.querySelector('.cart-btn[data-slug="${snes.slug}"]').click()`);
+  await p.until('SNES running', async () => { const s = await p.state(); return s.backend === 'snes' && s.ready; });
+  await p.eval('window.__release()');
+  await sleep(800);
+  const s = await p.state();
+  ok(s.backend === 'snes', 'stale file read booted the Game Boy over the SNES: backend=' + s.backend);
+  ok((await p.layout()).snesVisible, 'SNES stage hidden by stale upload');
+});
+
+let failed = false;
+for (const [name, err] of results) { console.log(`${err ? 'FAIL' : 'ok  '} ${name}${err ? '\n     ' + err : ''}`); if (err) failed = true; }
+cleanup();
+process.exit(failed ? 1 : 0);

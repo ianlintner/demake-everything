@@ -37,7 +37,7 @@ in-browser player, wave.
 
 | id | Machine | Year | Defining limits | Toolchain | QA | Web player | Wave |
 |---|---|---|---|---|---|---|---|
-| `snes` | Super Nintendo | 1990 | 256x224, 256 colours, 4 layers, 12 buttons, SRAM | PVSnesLib 4.8.0 | Mesen2 | LakeSnes MIT: bundle patched manifest build only; SPC boot ROM removed | **Shipped** |
+| `snes` | Super Nintendo | 1990 | 256x224, 256 colours, 4 layers, 12 buttons, SRAM | PVSnesLib 4.8.0 | Mesen2 | LakeSnes MIT: bundle patched manifest build only; SPC boot ROM removed; web player: shipped | **Shipped** |
 | `nes` | Nintendo Entertainment System | 1983 | 256x240, 25 colours on screen, 8 sprites per line, 2 KB RAM | cc65 | Mesen2 | jsnes (Apache-2.0) or NesJs (MIT): link out only | 1 |
 | `sms` | Sega Master System | 1985 | 256x192, 32 of 64 colours, 2 buttons | GBDK-2020 `sms` port | Mesen2 | jsSMS and Gearsystem (GPLv3): link out only; own core later (C14) | 1 |
 | `pcengine` | PC Engine / TurboGrafx-16 | 1987 | 8-bit CPU with 16-bit video, 482 colours, 2 buttons | HuC or cc65 `pce` | Mesen2 | jspce (MIT): link out only; quality not assessed | 2 |
