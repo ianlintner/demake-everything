@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -112,6 +113,12 @@ def cmd_build(args: argparse.Namespace) -> int:
         if profile_id is not None:
             env["DMK_PROFILE"] = profile_id
             for key, value in platform.get("build_env", {}).items():
+                # Only DMK_* variables may reach the build subprocess: profile
+                # content is pack data, not a mechanism to set BASH_ENV/PATH.
+                if not key.startswith("DMK_"):
+                    print(f"ERROR: build_env key '{key}' is not allowed (use a DMK_ prefix)",
+                          file=sys.stderr)
+                    return 1
                 env[key] = str(value)
 
         for i, artifact in enumerate(plan["artifacts"]):
@@ -152,6 +159,24 @@ def cmd_build(args: argparse.Namespace) -> int:
     return 0
 
 
+def effective_profile_id(plan: dict[str, Any], platform: dict[str, Any],
+                         requested: str | None) -> str | None:
+    """Resolve the profile a single-artifact command should use.
+
+    With no ``--profile`` flag, use the plan's selection (its default profile
+    when the plan omits the list), matching ``load_showcase_ir`` so that
+    check/build/qa agree (review finding, PR #9).
+    """
+    if not platform.get("profiles"):
+        return None
+    if requested is not None:
+        return requested
+    from dmk.rules.profiles import selected_profiles
+    chosen = selected_profiles(plan, platform)
+    default = platform.get("default_profile")
+    return default if default in chosen else chosen[0]
+
+
 def cmd_qa(args: argparse.Namespace) -> int:
     showcase = Path(args.showcase).resolve()
     targets = targets_root(args)
@@ -160,12 +185,14 @@ def cmd_qa(args: argparse.Namespace) -> int:
         for err in res.errors:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
-    _, plan, platform = load_showcase_ir(showcase, targets_dir=targets)
-    profile_id = getattr(args, "profile", None)
-    if profile_id is not None and platform.get("profile") != profile_id:
-        platform_path, base = load_target_platform(plan["target_id"], targets_dir=targets)
+    _, plan, _ = load_showcase_ir(showcase, targets_dir=targets)
+    platform_path, base = load_target_platform(plan["target_id"], targets_dir=targets)
+    profile_id = effective_profile_id(plan, base, getattr(args, "profile", None))
+    if profile_id is not None:
         from dmk.rules.profiles import effective_platform
         platform = effective_platform(base, profile_id, platform_path=platform_path)
+    else:
+        platform = base
     qa_script = plan.get("qa_script_by_profile", {}).get(profile_id, plan["qa_script"]) \
         if profile_id else plan["qa_script"]
     rom_artifact = first_rom(plan["artifacts"])

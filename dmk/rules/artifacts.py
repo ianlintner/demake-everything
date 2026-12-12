@@ -32,7 +32,8 @@ def merged_budget(platform_artifact: Mapping[str, Any],
 
 def validate_artifacts(plan_artifacts: list[Mapping[str, Any]],
                        platform_artifacts: list[Mapping[str, Any]],
-                       display: Mapping[str, Any]) -> list[str]:
+                       display: Mapping[str, Any],
+                       plan: Mapping[str, Any] | None = None) -> list[str]:
     errors: list[str] = []
     available = {(a["kind"], a["format"]): a for a in platform_artifacts}
     for index, artifact in enumerate(plan_artifacts):
@@ -42,7 +43,7 @@ def validate_artifacts(plan_artifacts: list[Mapping[str, Any]],
         if plat is None:
             errors.append(f"{loc}: no platform artifact of kind '{key[0]}' and format '{key[1]}'")
             continue
-        budget = merged_budget(plat, artifact)
+        budget = merged_budget(plat, artifact, plan)
         budget_loc = f"{loc}.budget"
         kind = artifact["kind"]
         for field, value in artifact.get("budget", {}).items():

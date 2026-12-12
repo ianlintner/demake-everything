@@ -241,6 +241,8 @@ def _png_pixels(path: Path) -> tuple[list[tuple[int, int, int]], int, int]:
         body = data[pos + 8:pos + 8 + length]
         pos += 12 + length
         if tag == b"IHDR":
+            if length != 13:
+                raise ValueError(f"{path}: malformed IHDR chunk")
             width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", body)
         elif tag == b"IDAT":
             idat += body
@@ -249,8 +251,18 @@ def _png_pixels(path: Path) -> tuple[list[tuple[int, int, int]], int, int]:
     if depth != 8 or interlace or colour not in (0, 2, 6):
         raise ValueError(f"{path}: unsupported PNG (depth {depth}, colour {colour}, interlace {interlace})")
     channels = {0: 1, 2: 3, 6: 4}[colour]
-    raw = zlib.decompress(idat)
     stride = width * channels
+    # Captured frames are small; bound decompression so a hostile PNG cannot
+    # exhaust memory before the row checks below (review finding, PR #9).
+    if width == 0 or height == 0 or stride > 4096 or height > 4096:
+        raise ValueError(f"{path}: frame too large ({width}x{height})")
+    expected = height * (stride + 1)
+    # Captured frames are tiny; bound decompression with a decompressor so a
+    # highly compressed hostile PNG cannot exhaust memory.
+    decomp = zlib.decompressobj()
+    raw = decomp.decompress(idat, expected + 1)
+    if len(raw) > expected:
+        raise ValueError(f"{path}: PNG image data exceeds declared dimensions")
     pixels: list[tuple[int, int, int]] = []
     prev = bytearray(stride)
     offset = 0

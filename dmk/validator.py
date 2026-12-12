@@ -134,7 +134,8 @@ def _validate_single(source: dict[str, Any], plan: dict[str, Any],
         )
 
     errors.extend(prefix + e for e in validate_artifacts(
-        plan.get("artifacts", []), platform.get("artifacts", []), platform.get("display", {})
+        plan.get("artifacts", []), platform.get("artifacts", []), platform.get("display", {}),
+        plan=plan,
     ))
     errors.extend(prefix + e for e in validate_controls(plan.get("controls", []), platform))
     errors.extend(prefix + e for e in validate_timing(platform, plan))
@@ -256,18 +257,24 @@ def validate_demake(showcase_dir: Path, targets_dir: Path | None = None,
         except ValueError as exc:
             errors.append(f"profiles: {exc}")
             return ValidationResult(ok=False, errors=errors, warnings=warnings)
-    if profile_id is not None:
-        if profile_id not in selected:
-            errors.append(f"profiles: plan does not select profile '{profile_id}'")
-            return ValidationResult(ok=False, errors=errors, warnings=warnings)
-        selected = [profile_id]
-
-    if len(selected) > 1:
+    # The path requirement applies to the plan, not to a particular check run:
+    # `check --profile X` must not bypass it (review finding, PR #9).
+    if len(selected_profiles(plan, base_platform) if profile_ids else [None]) > 1:
         for i, artifact in enumerate(plan.get("artifacts", [])):
             if "{profile}" not in artifact.get("path", ""):
                 errors.append(
                     f"artifacts[{i}].path: must contain '{{profile}}' when a plan selects multiple profiles"
                 )
+    for pid in plan.get("qa_script_by_profile", {}):
+        if pid not in profile_ids:
+            errors.append(f"qa_script_by_profile.{pid}: unknown profile for pack '{target_id}'")
+    if errors:
+        return ValidationResult(ok=False, errors=errors, warnings=warnings)
+    if profile_id is not None:
+        if profile_id not in selected:
+            errors.append(f"profiles: plan does not select profile '{profile_id}'")
+            return ValidationResult(ok=False, errors=errors, warnings=warnings)
+        selected = [profile_id]
 
     summary: dict[str, Any] = {}
     for pid in selected:
