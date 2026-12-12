@@ -1,0 +1,55 @@
+schema_version: "1.0"
+id: gameboy
+name: "Nintendo Game Boy (DMG-01)"
+era: "1989 Handheld 8-bit"
+hardware:
+  cpu: "Sharp LR35902 @ 4.19 MHz"
+  ram_kb: 8
+  vram_kb: 8
+  max_rom_kb: 32
+  audio_channels: 4
+display:
+  width: 160
+  height: 144
+  tile_cols: 20
+  tile_rows: 18
+  max_colors: 4
+  ui_paradigm: tilemap
+input:
+  buttons:
+    - UP
+    - DOWN
+    - LEFT
+    - RIGHT
+    - A
+    - B
+    - START
+    - SELECT
+  pointer: false
+  keyboard: false
+capabilities:
+  network: none
+  auth: none
+  pointer: none
+  keyboard_full: none
+  filesystem: sram
+  database: none
+  realtime_clock: none
+  gpu_3d: none
+  high_res_text: none
+  audio_voice: none
+  multitasking: none
+  browser_dom: none
+toolchain:
+  name: "GBDK-2020 (lcc / SDCC)"
+  build_script: "build.sh"
+  artifact_ext: ".gb"
+emulator:
+  adapter: "emu_qa"
+  core: "Mesen2 (Game Boy DMG)"
+guidelines:
+  - "Keep every screen within 20x18 8x8 tiles (160x144 pixels) and 4 DMG shades."
+  - "Never rely on live network, cloud APIs, or external databases; substitute deterministic on-cartridge logic or drop cleanly."
+  - "Replace freeform typing with D-Pad + A/B menus or compact pickers."
+  - "Use DMG APU Channel 1/2/4 for crisp feedback chimes."
+  - "Keep default cartridge builds at 32 KB (ROM-only, no mapper) unless a larger bank-switched target is explicitly justified."

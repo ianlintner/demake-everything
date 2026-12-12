@@ -1,0 +1,13 @@
+Replace the built-in palette table with an original one (new file; build.sh removes
+the upstream file of the same name before applying this).
+
+--- /dev/null
++++ b/src/builtin-palettes.def
+@@ -0,0 +1,7 @@
++/* Original palettes for Demake Everything (see tools/binjgb). Index = position. */
++PAL3(0xFF0FBC9B, 0xFF0FAC8B, 0xFF306230, 0xFF0F380F) /* 0: DMG Green */
++PAL3(0xFFE0E8E0, 0xFFA0B0A0, 0xFF506050, 0xFF182018) /* 1: Pocket Silver */
++PAL3(0xFF66CFFF, 0xFF1882D9, 0xFF093873, 0xFF030D1F) /* 2: Amber CRT */
++PAL3(0xFFF2EDE8, 0xFFB2A193, 0xFF56463A, 0xFF0F0D0B) /* 3: Graphite */
++PAL3(0xFFF0F0F0, 0xFFA8A8A8, 0xFF585858, 0xFF101010) /* 4: Neutral Grey */
++PAL3(0xFFFFF0E0, 0xFFE0B080, 0xFF885830, 0xFF201008) /* 5: Ocean Blue */

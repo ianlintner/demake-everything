@@ -1,34 +1,55 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Demake Plan",
+  "title": "Demake Plan (v2)",
   "type": "object",
-  "required": ["schema_version", "id", "title", "source_id", "target_id", "artifact", "controls", "screens", "dispositions", "qa_script"],
+  "required": ["schema_version", "id", "title", "source_id", "target_id", "artifacts", "controls", "screens", "dispositions", "qa_script"],
   "additionalProperties": false,
   "properties": {
-    "schema_version": { "type": "string", "const": "1.0" },
+    "schema_version": { "type": "string", "const": "2.0" },
     "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
     "title": { "type": "string", "minLength": 1 },
     "source_id": { "type": "string", "minLength": 1 },
     "target_id": { "type": "string", "minLength": 1 },
-    "artifact": {
-      "type": "object",
-      "required": ["rom_path", "max_rom_kb"],
-      "additionalProperties": false,
-      "properties": {
-        "rom_path": { "type": "string", "minLength": 1 },
-        "max_rom_kb": { "type": "number", "exclusiveMinimum": 0 }
+    "artifacts": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "required": ["kind", "format", "path"],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {"enum": ["rom", "disk_image", "tape_image", "executable", "source_deck", "paper_tape", "transcript"]},
+          "format": {"type": "string", "minLength": 1},
+          "path": {"type": "string", "minLength": 1},
+          "budget": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "max_kb": {"type": "number", "exclusiveMinimum": 0},
+              "max_ram_kb": {"type": "number", "exclusiveMinimum": 0},
+              "max_files": {"type": "integer", "minimum": 1},
+              "media": {"type": "string"},
+              "max_load_seconds": {"type": "number", "exclusiveMinimum": 0},
+              "max_cards": {"type": "integer", "minimum": 1},
+              "max_lines": {"type": "integer", "minimum": 1},
+              "max_columns": {"type": "integer", "minimum": 1},
+              "max_bytes": {"type": "integer", "minimum": 1},
+              "max_seconds": {"type": "number", "exclusiveMinimum": 0},
+              "charset": {"type": "string"}
+            }
+          }
+        }
       }
     },
     "controls": {
       "type": "array",
       "minItems": 1,
       "items": {
-        "type": "object",
-        "required": ["button", "action"],
-        "additionalProperties": false,
+        "type": "object", "required": ["action"], "additionalProperties": false,
+        "oneOf": [{"required": ["button"]}, {"required": ["key"]}, {"required": ["pointer"]}, {"required": ["text"]}],
         "properties": {
-          "button": { "type": "string", "minLength": 1 },
-          "action": { "type": "string", "minLength": 1 }
+          "button": {"type": "string", "minLength": 1},
+          "key": {"type": "string", "minLength": 1},
+          "pointer": {"type": "string", "minLength": 1},
+          "text": {"enum": ["char", "line"]},
+          "action": {"type": "string", "minLength": 1}
         }
       }
     },
@@ -44,6 +65,13 @@
           "title": { "type": "string", "minLength": 1 },
           "purpose": { "type": "string", "minLength": 1 }
         }
+      }
+    },
+    "timing_budget": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "max_boot_seconds": {"type": "number", "exclusiveMinimum": 0},
+        "max_session_seconds": {"type": "number", "exclusiveMinimum": 0}
       }
     },
     "dispositions": {
@@ -64,10 +92,7 @@
     "qa_script": {
       "type": "array",
       "minItems": 1,
-      "items": {
-        "type": "object",
-        "additionalProperties": true
-      }
+      "items": { "type": "object", "additionalProperties": true }
     }
   }
 }

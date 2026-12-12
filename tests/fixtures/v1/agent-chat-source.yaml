@@ -1,0 +1,103 @@
+schema_version: "1.0"
+id: agent-chat-2026
+name: "Agent Chat (Example-React-AI-Chat-App)"
+kind: app
+source:
+  type: repo
+  ref: "https://github.com/ianlintner/Example-React-AI-Chat-App"
+  notes: "2026 agentic chat stack (TanStack Start + Hono + Switchyard + Postgres/pgvector + Redis + Inngest + OTel)."
+essence:
+  pitch: "A tool-using AI chat agent with typed tier routing, visible plan/step progress, human-in-the-loop tool approvals, claim citations, and an Instrument Panel UI."
+  core_loop:
+    - "User submits a prompt in the Instrument Panel."
+    - "Router selects skill and tier (fast/deep/research) and surfaces confidence."
+    - "Agent executes a multi-step plan and streams progress updates."
+    - "Consequential tools pause at a human-in-the-loop approval gate showing the exact payload."
+    - "Final answer arrives with claim-level citations and run telemetry."
+  visual_identity: "Instrument Panel aesthetic — graphite dark surface (#0B0D0F) with amber signal accents, tabular numerals, and light-theme parity."
+  audio_identity: "Silent modern web app (retro demake adds tactile DMG APU chimes)."
+  screens:
+    - "Empty / Prompt Composer"
+    - "Active Route & Plan Progress"
+    - "Tool Approval Gate"
+    - "Research Report & Citations"
+    - "Telemetry / Observability"
+features:
+  - id: typed_routing
+    name: "Typed Skill & Tier Router"
+    description: "Selects fast, deep, or research tier and emits a route-decision badge with confidence and margin."
+    priority: core
+    requires: []
+    evidence: "ARCHITECTURE.md §1, §5 (data-route-decision); packages/agent-core/src/router/"
+  - id: goal_plan_steps
+    name: "Goal Plan & Step Progress"
+    description: "Tracks multi-step plan execution with per-step status and completion predicates."
+    priority: core
+    requires: []
+    evidence: "ARCHITECTURE.md §5 (data-plan, data-step); packages/agent-core/src/goals/"
+  - id: approval_gate
+    name: "Human-in-the-Loop Tool Approval Gate"
+    description: "Pauses consequential tool execution, displays the exact payload, and requires explicit approve or deny."
+    priority: core
+    requires: []
+    evidence: "ARCHITECTURE.md §4, §5 (data-approval-request); packages/agent-core/src/security/"
+  - id: claim_citations
+    name: "Claim-Level Research Citations"
+    description: "Attaches numbered citations with source excerpts to research answers."
+    priority: core
+    requires: []
+    evidence: "ARCHITECTURE.md §5 (data-citation); packages/agent-core/src/research/"
+  - id: theme_parity
+    name: "Instrument Panel Dark/Light Theme Parity"
+    description: "Switches cleanly between high-contrast dark graphite and light theme."
+    priority: enhance
+    requires: []
+    evidence: "ARCHITECTURE.md §7; packages/ui/src/tokens.ts"
+  - id: prompt_composer
+    name: "Freeform Prompt Composer"
+    description: "Multi-line text input for arbitrary user prompts."
+    priority: core
+    requires: [keyboard_full, high_res_text]
+    evidence: "apps/web/src/components/"
+  - id: sse_streaming
+    name: "SSE UI Message Streaming"
+    description: "Streams assistant text and structured data parts over HTTP SSE from Hono."
+    priority: core
+    requires: [network]
+    evidence: "ARCHITECTURE.md §1, §5; apps/agent/src/routes/"
+  - id: llm_gateway
+    name: "Switchyard LLM Gateway"
+    description: "Calls live OpenAI-compatible models via ROUTE_FAST / ROUTE_DEEP / ROUTE_RESEARCH."
+    priority: core
+    requires: [network]
+    evidence: "README.md Quick start; packages/agent-core/src/llm.ts"
+  - id: telemetry_obs
+    name: "Prometheus, Grafana & OTel Telemetry"
+    description: "Exports latency, token usage, and trace metrics to Prometheus/Grafana/OTel."
+    priority: enhance
+    requires: [network, multitasking]
+    evidence: "README.md Quick start; packages/agent-core/src/obs/"
+  - id: postgres_pgvector
+    name: "Postgres + pgvector Persistence"
+    description: "Stores threads, runs, and vector facts in Postgres."
+    priority: enhance
+    requires: [database, network]
+    evidence: "ARCHITECTURE.md §1, §3; compose.dev.yml"
+  - id: redis_cache
+    name: "Redis Rate-Limit & Cache Store"
+    description: "Coordinates rate limits and short-lived cache state in Redis."
+    priority: flavor
+    requires: [database, network]
+    evidence: "ARCHITECTURE.md §1; packages/agent-core/src/rateLimit.ts"
+  - id: inngest_durable_runs
+    name: "Inngest Durable Background Workflows"
+    description: "Executes long-running goal and research jobs asynchronously via Inngest."
+    priority: enhance
+    requires: [network, multitasking]
+    evidence: "ARCHITECTURE.md §1, §3; apps/agent/src/runs/"
+  - id: shadow_dom_embed
+    name: "<agent-chat> Shadow DOM Web Component"
+    description: "Embeddable custom HTML element for third-party web pages."
+    priority: flavor
+    requires: [browser_dom]
+    evidence: "README.md Layout; apps/embed/"

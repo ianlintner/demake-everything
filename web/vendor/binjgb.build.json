@@ -1,0 +1,82 @@
+{
+  "name": "binjgb",
+  "upstream": {
+    "repo": "https://github.com/binji/binjgb.git",
+    "sha": "666cb0c8cd52b9a34fcea8f4b3ff00f26dcba447",
+    "license": "MIT"
+  },
+  "emsdk": {
+    "image": "docker.io/emscripten/emsdk",
+    "version": "3.1.74",
+    "emcc": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 3.1.74 (1092ec30a3fb1d46b1782ff1b4db5094d3d06ae5)"
+  },
+  "sources": [
+    "src/memory.c",
+    "src/common.c",
+    "src/emulator.c",
+    "src/joypad.c",
+    "src/rewind.c",
+    "src/emscripten/wrapper.c"
+  ],
+  "compiler_flags": [
+    "-O3",
+    "-DNDEBUG",
+    "-Wall",
+    "-Wextra",
+    "-Wpointer-arith",
+    "-Wno-unused-parameter",
+    "-Wno-unused-function",
+    "-Wno-unused-variable",
+    "-Wno-implicit-fallthrough",
+    "-Isrc"
+  ],
+  "link_flags": [
+    "-sEXPORTED_RUNTIME_METHODS=HEAP8,HEAPU8,HEAP16,HEAPU16,HEAP32,HEAPU32,HEAPF32,HEAPF64",
+    "-sMALLOC=emmalloc",
+    "-sASSERTIONS=0",
+    "-sENVIRONMENT=web,node",
+    "-sFILESYSTEM=0",
+    "-sEXIT_RUNTIME=0",
+    "-sMODULARIZE=1",
+    "-sEXPORT_NAME=Binjgb",
+    "-sWASM=1",
+    "-sEXPORTED_FUNCTIONS=@src/emscripten/exported.json"
+  ],
+  "exported_functions": {
+    "file": "src/emscripten/exported.json (upstream, at the pin)",
+    "sha256": "bc7bdfac85f74658e0b1de9eb4af0473dc97eb229b55efc5fcee1c77b700bbaf"
+  },
+  "command": "emcc -O3 -DNDEBUG -Wall -Wextra -Wpointer-arith -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -Wno-implicit-fallthrough -Isrc -sEXPORTED_RUNTIME_METHODS=HEAP8,HEAPU8,HEAP16,HEAPU16,HEAP32,HEAPU32,HEAPF32,HEAPF64 -sMALLOC=emmalloc -sASSERTIONS=0 -sENVIRONMENT=web,node -sFILESYSTEM=0 -sEXIT_RUNTIME=0 -sMODULARIZE=1 -sEXPORT_NAME=Binjgb -sWASM=1 -sEXPORTED_FUNCTIONS=@src/emscripten/exported.json src/memory.c src/common.c src/emulator.c src/joypad.c src/rewind.c src/emscripten/wrapper.c -o binjgb.js",
+  "palette_table": {
+    "entries": 6,
+    "origin": "original, tools/binjgb/gen_palettes.py",
+    "upstream_file_removed": "src/builtin-palettes.def (deleted before the patch is applied)"
+  },
+  "patches": [
+    {
+      "path": "tools/binjgb/patches/0001-original-palettes.patch",
+      "sha256": "0b85f99591063d2e86e57f47e69e93770dc6bda98b0b4f128bdb850997fc49b4",
+      "license": "MIT"
+    }
+  ],
+  "outputs": {
+    "binjgb.js": {
+      "sha256": "ac8f27cbe20e41c6489108ab172c76d0f5e9fe7ea581c3ec72c2594b4039673b",
+      "bytes": 19377
+    },
+    "binjgb.wasm": {
+      "sha256": "90125179e79b26105fd5df7bd88c5fda9500bd35c3f1d92f58ade90546542674",
+      "bytes": 87243
+    }
+  },
+  "builds": [
+    {
+      "binjgb.js": "ac8f27cbe20e41c6489108ab172c76d0f5e9fe7ea581c3ec72c2594b4039673b",
+      "binjgb.wasm": "90125179e79b26105fd5df7bd88c5fda9500bd35c3f1d92f58ade90546542674"
+    },
+    {
+      "binjgb.js": "ac8f27cbe20e41c6489108ab172c76d0f5e9fe7ea581c3ec72c2594b4039673b",
+      "binjgb.wasm": "90125179e79b26105fd5df7bd88c5fda9500bd35c3f1d92f58ade90546542674"
+    }
+  ]
+}

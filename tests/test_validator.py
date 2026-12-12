@@ -16,7 +16,43 @@ from dmk.web import build_web_showcase
 SHOWCASE = REPO_ROOT / "showcases" / "agent-chat-gb"
 
 
+FIXTURES = REPO_ROOT / "tests" / "fixtures" / "v1"
+
+
 class TestDemakeValidator(unittest.TestCase):
+    def test_schema10_showcase_works_through_all_readers(self) -> None:
+        # SPEC-V2 section 7: 1.0 files stay valid; the loader upgrades in memory.
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "agent-chat-gb"
+            shutil.copytree(SHOWCASE, work, ignore=shutil.ignore_patterns("build", "qa"))
+            shutil.copy(FIXTURES / "agent-chat-plan.yaml", work / "demake-plan.yaml")
+            shutil.copy(FIXTURES / "agent-chat-source.yaml", work / "source-spec.yaml")
+            for asset in (SHOWCASE / "build").glob("*.gb"):
+                (work / "build").mkdir(exist_ok=True)
+                shutil.copy(asset, work / "build" / asset.name)
+            res = validate_demake(work)
+            self.assertTrue(res.ok, res.errors)
+            self.assertTrue(any("1.0" in w for w in res.warnings))
+            md = render_cutsheet(work)
+            self.assertIn("# Demake Cut Sheet", md)
+            manifest = build_web_showcase(Path(tmp) / "site", showcases_dir=Path(tmp))
+            self.assertIn("agent-chat-gb", [s["slug"] for s in manifest["showcases"]])
+
+    def test_unknown_target_id_is_a_validation_error(self) -> None:
+        for fixture, label in (("demake-plan.yaml", "v2"), ("agent-chat-plan.yaml", "v1")):
+            with self.subTest(kind=label), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp) / "bad-target"
+                shutil.copytree(SHOWCASE, work, ignore=shutil.ignore_patterns("build", "qa"))
+                plan_path = work / "demake-plan.yaml"
+                if fixture != "demake-plan.yaml":
+                    shutil.copy(FIXTURES / fixture, plan_path)
+                plan = yaml.safe_load(plan_path.read_text(encoding="utf-8"))
+                plan["target_id"] = "not-a-pack"
+                plan_path.write_text(yaml.safe_dump(plan), encoding="utf-8")
+                res = validate_demake(work)
+                self.assertFalse(res.ok)
+                self.assertTrue(any("not-a-pack" in err for err in res.errors))
+
     def test_agent_chat_gb_plan_passes(self) -> None:
         res = validate_demake(SHOWCASE)
         self.assertTrue(res.ok, f"Expected valid plan, got errors: {res.errors}")
