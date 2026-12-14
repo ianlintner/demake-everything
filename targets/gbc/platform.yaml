@@ -1,0 +1,66 @@
+schema_version: "2.0"
+id: gbc
+name: "Nintendo Game Boy Color (CGB-001)"
+era: "1998 Handheld 8-bit"
+hardware:
+  cpu: "Sharp SM83-class CPU @ 4.19 MHz, 8.39 MHz in double-speed mode"
+  ram_kb: 32
+  vram_kb: 16
+  audio_channels: 4
+display:
+  width: 160
+  height: 144
+  tile_cols: 20
+  tile_rows: 18
+  max_colors: 56
+  ui_paradigm: tilemap
+input:
+  buttons:
+    - UP
+    - DOWN
+    - LEFT
+    - RIGHT
+    - A
+    - B
+    - START
+    - SELECT
+capabilities:
+  network: none
+  auth: none
+  pointer: none
+  keyboard_full: none
+  filesystem: sram
+  database: none
+  realtime_clock: none
+  gpu_3d: none
+  high_res_text: none
+  audio_voice: none
+  multitasking: none
+  browser_dom: none
+timing:
+  frame_rate_hz: 59.73
+artifacts:
+  - {kind: rom, format: gb-cgb, ext: .gbc, verifier: gb_cgb, limits: {max_kb: 32}}
+toolchain:
+  name: "GBDK-2020 (lcc / SDCC)"
+  build_script: "build.sh"
+  version: "4.6.0"
+  home_env: GBDK_HOME
+  probe:
+    command: ["cat", "ChangeLog"]
+    file: "ChangeLog"
+    requires: ["bin/lcc"]
+    version_regex: "gbdk-([0-9]+\\.[0-9]+\\.[0-9]+)"
+  source:
+    url: "https://github.com/gbdk-2020/gbdk-2020/releases/download/4.6.0/gbdk-linux64.tar.gz"
+    sha256: "c033dac026b99c080f07c2a659eb25976f65ca114cb15d1570bbb23c99c27e35"
+    licence_spdx: "GPL-2.0-or-later AND MIT AND Zlib"
+emulator:
+  adapter: "emu_qa"
+  core: "Mesen2 (Game Boy Color)"
+guidelines:
+  - "Keep every screen within 20x18 8x8 tiles (160x144 pixels). Use at most 8 background palettes and 8 sprite palettes of 4 RGB555 colours (sprite colour 0 is transparent): 56 colours on screen."
+  - "Never rely on live network, cloud APIs, or external databases; substitute deterministic on-cartridge logic or drop cleanly."
+  - "Replace freeform typing with D-Pad + A/B menus or compact pickers."
+  - "Use APU channels 1, 2 and 4 for crisp feedback chimes; the CGB keeps the four DMG channels."
+  - "Keep default cartridge builds at 32 KB (ROM-only, no mapper) unless a larger bank-switched target is explicitly justified. Build Color-only (header byte 0x0143 = 0xC0); a monochrome fallback is not part of this pack."

@@ -94,6 +94,26 @@ class GbDmgVerifier:
 
 
 @register
+class GbCgbVerifier(GbDmgVerifier):
+    """Everything gb_dmg checks, plus the CGB flag at 0x0143 (Color-only 0xC0 or Color-compatible 0x80)."""
+
+    id = "gb_cgb"
+
+    def verify(self, path: Path, budget: Mapping[str, Any], platform: Mapping[str, Any]) -> VerifyResult:
+        res = super().verify(path, budget, platform)
+        if res.errors and not path.is_file():
+            return res
+        data = path.read_bytes()
+        if len(data) < 32768:
+            return res
+        flag = data[0x0143]
+        if flag not in (0x80, 0xC0):
+            res.errors.append(f"CGB flag at 0x0143 is 0x{flag:02X}; Game Boy Color ROMs need 0x80 or 0xC0")
+        res.facts["summary"] = "CGB header, flag & checksums verified"
+        return res
+
+
+@register
 class SnesLoromVerifier:
     id = "snes_lorom"
     kinds = frozenset({"rom"})

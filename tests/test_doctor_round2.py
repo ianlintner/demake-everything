@@ -79,7 +79,7 @@ class TestCompilerRequiredUnderHome(unittest.TestCase):
                 rc, out, err = run_cli("doctor", "--targets-dir", str(target_root), "--json")
             self.assertEqual(rc, 2, err)
             data = json.loads(out)
-            self.assertEqual([p["status"] for p in data["packs"]], ["missing", "missing"])
+            self.assertEqual([p["status"] for p in data["packs"]], ["missing", "missing", "missing"])  # gameboy, gbc, snes
 
 
 class TestBuildGateHomeResolution(unittest.TestCase):
