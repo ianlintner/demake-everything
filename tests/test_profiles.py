@@ -212,7 +212,7 @@ class TestProfileRules(unittest.TestCase):
             validator.TARGETS_DIR = cli.TARGETS_DIR = PACK.parent
             out = io.StringIO()
             with redirect_stdout(out):
-                code = cli.main(["targets"])
+                code = cli.main(["targets", "--all"])
             self.assertEqual(code, 0)
             text = out.getvalue()
             lines = text.splitlines()

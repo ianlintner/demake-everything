@@ -420,3 +420,35 @@ class TestRunConformance(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("input", out)
             self.assertIn("fail", out)
+
+
+class TestCommittedPacks(unittest.TestCase):
+    """Static listing rule over the repository's own packs: needs no QA server."""
+
+    def test_shipped_packs_are_listed(self) -> None:
+        for pack_id in ("gameboy", "snes"):
+            with self.subTest(pack=pack_id):
+                listed, reason = pack_status(REPO_ROOT / "targets" / pack_id)
+                self.assertTrue(listed, reason)
+
+    def test_shipped_conformance_plans_check(self) -> None:
+        for pack_id in ("gameboy", "snes"):
+            with self.subTest(pack=pack_id):
+                res = validate_demake(REPO_ROOT / "targets" / pack_id / "conformance")
+                self.assertTrue(res.ok, res.errors)
+
+    def test_targets_command_lists_shipped_packs(self) -> None:
+        rc, out, _ = run_cli("targets")
+        self.assertEqual(rc, 0)
+        self.assertIn("gameboy", out)
+        self.assertIn("snes", out)
+
+    def test_every_result_hash_matches_its_artifact(self) -> None:
+        for res_file in sorted((REPO_ROOT / "targets").glob("*/conformance/results/*.json")):
+            pack = res_file.parents[2]
+            with self.subTest(result=str(res_file.relative_to(REPO_ROOT))):
+                result = json.loads(res_file.read_text())
+                plan = load_yaml(pack / "conformance" / "demake-plan.yaml")
+                from dmk.conformance import artifact_path
+                art = artifact_path(pack, plan, result.get("profile"))
+                self.assertEqual(result["artifact_sha256"], hashlib.sha256(art.read_bytes()).hexdigest())
