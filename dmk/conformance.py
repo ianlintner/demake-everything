@@ -4,12 +4,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
 from dmk.adapters.emu_qa import run_emu_qa
-from dmk.rules.conformance import STEP_PROBES
+from dmk.rules.conformance import PROBES, STEP_PROBES, _na_condition
 from dmk.validator import load_yaml, validate_demake
 
 PASSING = {"pass", "weak", "n/a"}
@@ -33,27 +34,95 @@ def result_path(pack_dir: Path, profile: str | None) -> Path:
     return pack_dir / "conformance" / "results" / f"{profile or 'default'}.json"
 
 
+SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+PLACEHOLDER_RUN_IDS = {"to-fill", "todo", "tbd", "none", "null", "fake", "placeholder"}
+STATUSES = {"pass", "weak", "fail", "n/a"}
+
+
+def _result_problem(result: Any, platform: dict[str, Any], plan: dict[str, Any],
+                    profile: str | None, artifact: Path) -> str | None:
+    """Why a result file cannot back a listing, or None when it can."""
+    if not isinstance(result, dict):
+        return "malformed result (not a JSON object)"
+    if result.get("schema_version") != "2.0":
+        return f"schema_version must be '2.0', got {result.get('schema_version')!r}"
+    if result.get("target") != platform["id"]:
+        return f"target {result.get('target')!r} does not match pack '{platform['id']}'"
+    if result.get("profile") != profile:
+        return f"profile {result.get('profile')!r} does not match expected {profile!r}"
+    if result.get("ok") is not True:
+        return "ok is not true"
+    run_id = result.get("qa_run_id")
+    if (not isinstance(run_id, str) or not RUN_ID_RE.match(run_id)
+            or run_id.lower() in PLACEHOLDER_RUN_IDS):
+        return f"qa_run_id {run_id!r} is not a real QA run id"
+    sha = result.get("artifact_sha256")
+    if not isinstance(sha, str) or not SHA_RE.match(sha):
+        return "artifact_sha256 is not a sha256 hex digest"
+    probes = result.get("probes")
+    if not isinstance(probes, dict):
+        return "probes is missing or not an object"
+    declared_na = plan.get("not_applicable", {})
+    declared_na = declared_na if isinstance(declared_na, dict) else {}
+    for probe in PROBES:
+        status = probes.get(probe)
+        if status is None:
+            return f"probe {probe} has no status"
+        if status not in STATUSES:
+            return f"probe {probe} has unknown status {status!r}"
+        if status == "n/a" and (probe == "builds" or probe not in declared_na
+                                or not _na_condition(probe, platform)[0]):
+            return f"probe {probe} is n/a but the pack may not claim that"
+        if probe in declared_na and status != "n/a":
+            return f"probe {probe} is declared not applicable but the result says {status}"
+        if status == "weak" and probe != "sound":
+            return f"probe {probe} cannot be weak"
+        if status not in PASSING:
+            return f"failed probes {probe}"
+    extra = sorted(set(probes) - set(PROBES))
+    if extra:
+        return f"unknown probes {', '.join(map(str, extra))}"
+    if sha != sha256_file(artifact):
+        return f"artifact_sha256 does not match {artifact.name} (stale result)"
+    return None
+
+
 def pack_status(pack_dir: Path) -> tuple[bool, str]:
-    """Apply the listing rule to one pack: (listed, reason)."""
+    """Apply the listing rule to one pack: (listed, reason). Fails closed on any bad input."""
+    try:
+        return _pack_status(pack_dir)
+    except Exception as exc:  # malformed YAML/JSON, bad shapes: never list on an error
+        return False, f"unreadable conformance data: {type(exc).__name__}: {exc}"
+
+
+def _pack_status(pack_dir: Path) -> tuple[bool, str]:
     platform = load_yaml(pack_dir / "platform.yaml")
     plan_path = pack_dir / "conformance" / "demake-plan.yaml"
     if not plan_path.is_file():
         return False, "no conformance/demake-plan.yaml"
-    plan = load_yaml(plan_path)
+    try:
+        plan = load_yaml(plan_path)
+        if not isinstance(plan, dict):
+            raise ValueError("not a mapping")
+        artifact_path(pack_dir, plan, None)
+    except Exception as exc:
+        return False, f"malformed plan demake-plan.yaml: {exc}"
     for profile in pack_profiles(platform):
         name = profile or "default"
         res_path = result_path(pack_dir, profile)
         if not res_path.is_file():
             return False, f"no result for {name} (run dmk conformance {platform['id']})"
-        result = json.loads(res_path.read_text(encoding="utf-8"))
-        failed = sorted(p for p, v in result.get("probes", {}).items() if v not in PASSING)
-        if not result.get("ok") or failed:
-            return False, f"{name}: failed probes {', '.join(failed) or '(ok is false)'}"
+        try:
+            result = json.loads(res_path.read_text(encoding="utf-8"))
+        except (ValueError, OSError) as exc:
+            return False, f"{name}: malformed result JSON: {exc}"
         artifact = artifact_path(pack_dir, plan, profile)
         if not artifact.is_file():
             return False, f"{name}: committed artifact {artifact.name} is missing"
-        if result.get("artifact_sha256") != sha256_file(artifact):
-            return False, f"{name}: artifact_sha256 does not match {artifact.name} (stale result)"
+        problem = _result_problem(result, platform, plan, profile, artifact)
+        if problem:
+            return False, f"{name}: {problem}"
     return True, "conformant"
 
 
