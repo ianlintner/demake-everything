@@ -22,6 +22,13 @@ if [[ ${#C_FILES[@]} -eq 0 ]]; then
   exit 1
 fi
 
+# Optional extra lcc flags from <src_dir>/lcc.flags (for example cartridge type
+# and RAM banks for a SRAM save). Showcases without the file build as before.
+EXTRA_FLAGS=()
+if [[ -f "$SRC_DIR/lcc.flags" ]]; then
+  read -r -a EXTRA_FLAGS < "$SRC_DIR/lcc.flags"
+fi
+
 # Compile with GBDK-2020 for DMG-01 (-Wm-yn sets cartridge header title, -Wl-yp fixes header/global checksums)
-"$LCC" -Wa-l -Wl-m -Wl-j -Wm-yS -o "$OUT_ROM" "${C_FILES[@]}"
+"$LCC" -Wa-l -Wl-m -Wl-j -Wm-yS "${EXTRA_FLAGS[@]}" -o "$OUT_ROM" "${C_FILES[@]}"
 ls -lh "$OUT_ROM"

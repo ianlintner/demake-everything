@@ -1,0 +1,28 @@
+schema_version: "2.0"
+id: conformance-{{id}}
+title: "{{id}} conformance skeleton"
+source_id: conformance-probe
+target_id: "{{id}}"
+artifacts:
+  - {kind: {{artifact_kind}}, format: {{artifact_format}}, path: "build/conformance.bin"}
+controls:
+  - {{control}}
+screens:
+  - {id: probe, title: "Probe", purpose: "Show the probe state."}
+not_applicable: {}
+dispositions:
+  - {feature_id: boots, action: keep, rationale: "Every pack must boot."}
+  - {feature_id: input, action: keep, rationale: "Every pack must take input."}
+  - {feature_id: draws, action: keep, rationale: "Every pack must draw."}
+  - {feature_id: sound, action: keep, rationale: "Every pack with a sound source must use it."}
+  - {feature_id: save, action: keep, rationale: "Every pack with storage must save."}
+qa_script:
+  - {wait: 30, assert_ram: {addr: booted, op: "==", value: 1}, probe: boots}
+  - {wait: 1, capture: "01_drawn", probe: draws}
+  - {wait: 2, assert_ram: {addr: presses, op: "==", value: 0}, probe: input}
+  - {hold: ["{{probe_input}}"], frames: 4}
+  - {wait: 2, assert_ram: {addr: presses, op: "==", value: 1}, probe: input}
+  - {wait: 2, assert_ram: {addr: sound_writes, op: ">=", value: 1}, probe: sound}
+  - {hold: ["{{probe_input}}"], frames: 4}
+  - {reset: true}
+  - {wait: 30, assert_ram: {addr: saved_value, op: "==", value: 42}, probe: save}

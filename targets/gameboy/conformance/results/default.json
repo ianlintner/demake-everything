@@ -1,0 +1,17 @@
+{
+  "schema_version": "2.0",
+  "target": "gameboy",
+  "profile": null,
+  "ok": true,
+  "artifact_sha256": "c998a79df5c4a0e896de2ddb4a7c2bec288c67731cc9cbc9c6f6c1b03b586faf",
+  "qa_run_id": "run_20261214_025101_e28d5a",
+  "adapter": "emu_qa",
+  "probes": {
+    "builds": "pass",
+    "boots": "pass",
+    "input": "pass",
+    "draws": "pass",
+    "sound": "weak",
+    "save": "pass"
+  }
+}

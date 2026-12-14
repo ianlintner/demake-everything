@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -112,6 +113,18 @@ def _collect_showcase_entry(showcase_dir: Path, out_dir: Path,
     }
 
 
+def _target_listing(showcase_dir: Path, targets_dir: Path | None) -> tuple[bool, str]:
+    """Apply the conformance listing rule to the pack a showcase targets (SPEC-V2 section 5)."""
+    from dmk.conformance import pack_status
+    from dmk.validator import TARGETS_DIR, load_yaml
+
+    plan = load_yaml(showcase_dir / "demake-plan.yaml")
+    pack = (targets_dir or TARGETS_DIR) / str(plan.get("target_id"))
+    if not (pack / "platform.yaml").is_file():
+        return True, ""  # a missing pack is reported by validation, not hidden here
+    return pack_status(pack)
+
+
 def build_web_showcase(
     out_dir: Path,
     showcases_dir: Path | None = None,
@@ -145,6 +158,11 @@ def build_web_showcase(
         if not candidate.is_dir():
             continue
         if not (candidate / "demake-plan.yaml").is_file():
+            continue
+        listed, reason = _target_listing(candidate, targets_dir)
+        if not listed:
+            print(f"WARNING: skipping showcase {candidate.name}: its target pack is unlisted ({reason})",
+                  file=sys.stderr)
             continue
         entry = _collect_showcase_entry(candidate, out_dir, targets_dir=targets_dir)
         if entry is not None:

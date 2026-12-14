@@ -1,0 +1,29 @@
+schema_version: "2.0"
+id: conformance-snes
+title: "SNES conformance skeleton"
+source_id: conformance-probe
+target_id: snes
+artifacts:
+  - {kind: rom, format: snes-lorom, path: build/conformance.sfc}
+controls:
+  - {button: A, action: "probe input: count a press and write the sound registers"}
+  - {button: START, action: "probe save: write 42 to battery SRAM"}
+screens:
+  - {id: probe, title: "Probe", purpose: "Show the program name so the screen is not blank."}
+not_applicable: {}
+dispositions:
+  - {feature_id: boots, action: keep, rationale: "Every pack must boot."}
+  - {feature_id: input, action: keep, rationale: "Every pack must take input."}
+  - {feature_id: draws, action: keep, rationale: "Every pack must draw."}
+  - {feature_id: sound, action: keep, rationale: "The S-SMP and S-DSP are the SNES sound hardware."}
+  - {feature_id: save, action: keep, rationale: "Cartridge SRAM is the SNES save path."}
+qa_script:
+  - {wait: 30, assert_ram: {addr: booted, op: "==", value: 1}, probe: boots}
+  - {wait: 1, capture: "01_drawn", probe: draws}
+  - {wait: 2, assert_ram: {addr: presses, op: "==", value: 0}, probe: input}
+  - {hold: ["a"], frames: 4}
+  - {wait: 2, assert_ram: {addr: presses, op: "==", value: 1}, probe: input}
+  - {wait: 2, assert_ram: {addr: sound_writes, op: ">=", value: 1}, probe: sound}
+  - {hold: ["start"], frames: 4}
+  - {reset: true}
+  - {wait: 30, assert_ram: {addr: saved_value, op: "==", value: 42}, probe: save}

@@ -59,6 +59,19 @@ python3 -m dmk web -o site
 python3 -m http.server --directory site 8080
 ```
 
+## New target packs and conformance
+
+```bash
+python3 -m dmk new-target mybox --paradigm tilemap --artifact rom:mybox-rom   # refuses to overwrite
+EMU_QA_URL=http://localhost:8095 python3 -m dmk conformance gameboy           # build, QA, write results/
+python3 -m dmk targets          # conformant packs only
+python3 -m dmk targets --all    # every pack, with status and reason
+```
+
+A pack is listed when every profile it declares has a committed `conformance/results/<profile or default>.json`
+with `ok: true` whose `artifact_sha256` matches the committed skeleton in `conformance/build/` (SPEC-V2 section 5).
+Results come from a real `dmk conformance` run; never write one by hand.
+
 ## Layout
 
 - `SKILL.md` — Agent-agnostic workflow for Hermes, Claude Code, and Codex.

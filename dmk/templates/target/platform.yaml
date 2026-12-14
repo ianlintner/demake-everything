@@ -1,0 +1,20 @@
+schema_version: "2.0"
+id: "{{id}}"
+name: "TODO name of the {{id}} platform"
+era: "TODO era, for example 1989 Handheld 8-bit"
+hardware:
+  cpu: "TODO cpu and clock"
+  ram_kb: 1
+  audio_channels: 1
+display: {{display}}
+input: {{input}}
+capabilities: {network: none, auth: none, pointer: none, keyboard_full: {{keyboard_full}}, filesystem: sram, database: none,
+               realtime_clock: none, gpu_3d: none, high_res_text: none, audio_voice: none, multitasking: none,
+               browser_dom: none}
+timing: {boot_seconds: 5}
+artifacts:
+  - {kind: {{artifact_kind}}, format: {{artifact_format}}, ext: .bin, verifier: size_only, limits: {max_kb: 32}}
+toolchain: {name: "TODO toolchain", build_script: "build.sh"}
+emulator: {adapter: "emu_qa", core: "TODO emulator core"}
+guidelines:
+  - "TODO state each hard limit of {{id}} as a rule a plan author can follow."

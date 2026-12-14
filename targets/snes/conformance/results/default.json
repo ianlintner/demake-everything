@@ -1,0 +1,17 @@
+{
+  "schema_version": "2.0",
+  "target": "snes",
+  "profile": null,
+  "ok": true,
+  "artifact_sha256": "3d06bbd383609af7fc384fb092c2edaec7b81c48212e8524820cb568b216e9f1",
+  "qa_run_id": "run_20261214_025137_ae79b4",
+  "adapter": "emu_qa",
+  "probes": {
+    "builds": "pass",
+    "boots": "pass",
+    "input": "pass",
+    "draws": "pass",
+    "sound": "weak",
+    "save": "pass"
+  }
+}

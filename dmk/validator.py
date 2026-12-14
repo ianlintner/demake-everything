@@ -11,6 +11,7 @@ import yaml
 
 from dmk.migrate import upgrade
 from dmk.rules.artifacts import first_rom, validate_artifacts
+from dmk.rules.conformance import validate_conformance_plan
 from dmk.rules.input import validate_controls
 from dmk.rules.profiles import (effective_platform, load_profiles,
                                 selected_profiles, validate_build_env)
@@ -139,6 +140,11 @@ def _validate_single(source: dict[str, Any], plan: dict[str, Any],
     ))
     errors.extend(prefix + e for e in validate_controls(plan.get("controls", []), platform))
     errors.extend(prefix + e for e in validate_timing(platform, plan))
+    script = plan.get("qa_script", [])
+    if "profile" in platform:
+        script = plan.get("qa_script_by_profile", {}).get(platform["profile"], script)
+    if "not_applicable" in plan or any("probe" in s for s in script):
+        errors.extend(prefix + e for e in validate_conformance_plan({**plan, "qa_script": script}, platform))
 
     # Feature coverage & era capability rules
     features_by_id = {f["id"]: f for f in source["features"]}

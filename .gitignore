@@ -28,3 +28,6 @@ tools/lakesnes/.scratch/
 
 # binjgb build scratch (tools/binjgb/build.sh)
 tools/binjgb/.scratch/
+
+# Conformance skeleton builds keep their symbol tables: QA scripts read RAM by name
+!targets/*/conformance/build/*
