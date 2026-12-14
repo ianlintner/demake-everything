@@ -135,10 +135,15 @@ def label_steps(script: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for step in script:
         step = dict(step)
         probe = step.pop("probe", None)
+        if step.get("reset") is True:
+            step["reset"] = "soft"  # the QA server takes a mode; true means a soft reset
         if probe and "assert_ram" in step:
             spec = dict(step["assert_ram"])
             spec["label"] = f"probe:{probe}:{spec['addr']}"
             step["assert_ram"] = spec
+            if probe == "save":
+                # Ask the server for the value itself, as post-reset readback evidence.
+                step["read_ram"] = list(dict.fromkeys([*step.get("read_ram", []), spec["addr"]]))
         out.append(step)
     return out
 
@@ -151,9 +156,17 @@ def evaluate_probes(plan: dict[str, Any], report: dict[str, Any]) -> dict[str, s
     frames = {f.get("label"): f for f in report.get("frames", [])}
     resets = report.get("resets", [])
     verdicts: dict[str, str] = {}
+    # A failed assertion the probes cannot claim (untagged) or a report the server
+    # marks not ok fails every applicable probe: nothing may pass over a failure.
+    run_failed = report.get("ok") is False or any(
+        not a.get("passed") and not str(a.get("label", "")).startswith("probe:")
+        for a in assertions)
     for probe in STEP_PROBES:
         if probe in not_applicable:
             verdicts[probe] = "n/a"
+            continue
+        if run_failed:
+            verdicts[probe] = "fail"
             continue
         steps = [s for s in script if s.get("probe") == probe]
         expected = sum(1 for s in steps if "assert_ram" in s)
@@ -169,13 +182,31 @@ def evaluate_probes(plan: dict[str, Any], report: dict[str, Any]) -> dict[str, s
             # The readback must follow a real reset that kept SRAM (emu-qa resets[] evidence).
             ok = (ok and bool(resets)
                   and all(r.get("frame_counter_reset") and r.get("sram_preserved") for r in resets)
-                  and bool(got) and all(a.get("segment", 0) >= 1 for a in got))
+                  and bool(got) and all(a.get("segment", 0) >= 1 for a in got)
+                  and all(read_back(report.get("ram_reads", []), a) for a in got))
         if not ok:
             verdicts[probe] = "fail"
         else:
             # Until B7 (assert_audio) a sound-register write is the best evidence: weak.
             verdicts[probe] = "weak" if probe == "sound" else "pass"
     return verdicts
+
+
+def read_back(ram_reads: list[dict[str, Any]], assertion: dict[str, Any]) -> bool:
+    """Whether a post-reset ``ram_reads`` entry carries the value the assertion saw."""
+    def num(raw: Any) -> int | None:
+        try:
+            return int(raw, 0) if isinstance(raw, str) else int(raw)
+        except (TypeError, ValueError):
+            return None
+
+    want_addr = num(assertion.get("addr")) if "addr" in assertion else None
+    for read in ram_reads:
+        if read.get("segment", 0) < 1 or read.get("value") != assertion.get("actual"):
+            continue
+        if want_addr is None or num(read.get("addr")) == want_addr:
+            return True
+    return False
 
 
 def captures_ok(frames: dict[str, Any], label: str) -> bool:
@@ -215,6 +246,8 @@ def run_conformance(pack_dir: Path, qa: Callable[..., dict[str, Any]] | None = N
             "probes": {"builds": "fail"},
         }
         results.append(result)
+        out = result_path(pack_dir, profile)
+        out.unlink(missing_ok=True)  # a stale pass must not outlive a failed rebuild or QA run
         if build(conformance, pack_dir.parent, profile) != 0:
             continue
         artifact = artifact_path(pack_dir, plan, profile)
@@ -226,7 +259,6 @@ def run_conformance(pack_dir: Path, qa: Callable[..., dict[str, Any]] | None = N
         result["artifact_sha256"] = sha256_file(artifact)
         result["qa_run_id"] = rep.get("run_id")
         result["ok"] = all(v in PASSING for v in result["probes"].values())
-        out = result_path(pack_dir, profile)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return results

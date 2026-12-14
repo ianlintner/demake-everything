@@ -287,7 +287,8 @@ def report(passed=None, resets=None, ratio=0.5) -> dict:
                   for (p, seg), a in zip(labels.items(), ["booted", "presses", "sound_writes", "saved_value"])]
     return {"run_id": "run_x", "ok": True, "assertions": assertions,
             "frames": [{"label": "01_drawn", "non_blank_ratio": ratio}],
-            "resets": [{"frame_counter_reset": True, "sram_preserved": True}] if resets is None else resets}
+            "resets": [{"frame_counter_reset": True, "sram_preserved": True}] if resets is None else resets,
+            "ram_reads": [{"frame": 5, "segment": 1, "addr": "0xc003", "value": 1}]}
 
 
 class TestProbeEvaluation(unittest.TestCase):

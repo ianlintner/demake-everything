@@ -112,3 +112,90 @@ class TestPackStatusFailsClosed(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+from dmk.conformance import evaluate_probes, label_steps, run_conformance  # noqa: E402
+from tests.test_conformance import (GOOD_SCRIPT, FakeQA, plan_with, report,  # noqa: E402
+                                    scaffolded_ready_pack)
+
+
+def with_ram_reads(rep: dict, value: int = 1, segment: int = 1, addr: str = "0xc003") -> dict:
+    rep = dict(rep)
+    rep["ram_reads"] = [{"frame": 5, "segment": segment, "addr": addr, "value": value}]
+    return rep
+
+
+class TestStaleResults(unittest.TestCase):
+    def test_failed_rebuild_removes_a_stale_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pack = scaffolded_ready_pack(Path(tmp))
+            run_conformance(pack, qa=FakeQA(report()), build=lambda *a, **k: 0)
+            self.assertTrue(pack_status(pack)[0])
+            run_conformance(pack, qa=FakeQA(report()), build=lambda *a, **k: 1)
+            self.assertFalse(pack_status(pack)[0])
+            self.assertFalse((pack / "conformance" / "results" / "default.json").exists())
+
+    def test_unreachable_qa_removes_a_stale_pass(self) -> None:
+        def down(*a, **k):
+            raise ConnectionError("down")
+        with tempfile.TemporaryDirectory() as tmp:
+            pack = scaffolded_ready_pack(Path(tmp))
+            run_conformance(pack, qa=FakeQA(report()), build=lambda *a, **k: 0)
+            with self.assertRaises(ConnectionError):
+                run_conformance(pack, qa=down, build=lambda *a, **k: 0)
+            self.assertFalse(pack_status(pack)[0])
+
+
+class TestFailedAssertionsNeverPass(unittest.TestCase):
+    def test_untagged_failed_assertion_fails_the_run(self) -> None:
+        rep = report()
+        rep["assertions"].append({"label": "booted", "passed": False, "segment": 0,
+                                  "actual": 0, "expected": 1, "op": "=="})
+        verdicts = evaluate_probes(plan_with(), rep)
+        self.assertTrue(all(v == "fail" for v in verdicts.values()), verdicts)
+
+    def test_report_not_ok_fails_the_run(self) -> None:
+        rep = report()
+        rep["ok"] = False
+        verdicts = evaluate_probes(plan_with(), rep)
+        self.assertTrue(all(v == "fail" for v in verdicts.values()), verdicts)
+
+    def test_untagged_failure_makes_run_conformance_not_ok(self) -> None:
+        rep = report()
+        rep["assertions"].append({"label": "x", "passed": False, "segment": 0})
+        with tempfile.TemporaryDirectory() as tmp:
+            pack = scaffolded_ready_pack(Path(tmp))
+            results = run_conformance(pack, qa=FakeQA(rep), build=lambda *a, **k: 0)
+            self.assertFalse(results[0]["ok"])
+            self.assertFalse(pack_status(pack)[0])
+
+
+class TestSaveProbeEvidence(unittest.TestCase):
+    def test_reset_true_is_sent_as_soft(self) -> None:
+        steps = label_steps(GOOD_SCRIPT)
+        resets = [s for s in steps if "reset" in s]
+        self.assertEqual([s["reset"] for s in resets], ["soft"])
+        self.assertIs(GOOD_SCRIPT[5]["reset"], True)  # input untouched
+
+    def test_save_step_requests_a_post_reset_read(self) -> None:
+        steps = label_steps(GOOD_SCRIPT)
+        save = [s for s in steps if s.get("assert_ram", {}).get("label", "").startswith("probe:save")][0]
+        self.assertEqual(save["read_ram"], ["saved_value"])
+
+    def test_save_passes_with_post_reset_ram_read(self) -> None:
+        verdicts = evaluate_probes(plan_with(), with_ram_reads(report()))
+        self.assertEqual(verdicts["save"], "pass")
+
+    def test_save_fails_without_ram_reads(self) -> None:
+        rep = report()
+        rep["ram_reads"] = []
+        verdicts = evaluate_probes(plan_with(), rep)
+        self.assertEqual(verdicts["save"], "fail")
+
+    def test_save_fails_when_read_is_pre_reset_segment(self) -> None:
+        verdicts = evaluate_probes(plan_with(), with_ram_reads(report(), segment=0))
+        self.assertEqual(verdicts["save"], "fail")
+
+    def test_save_fails_when_read_value_disagrees_with_assertion(self) -> None:
+        verdicts = evaluate_probes(plan_with(), with_ram_reads(report(), value=7))
+        self.assertEqual(verdicts["save"], "fail")
