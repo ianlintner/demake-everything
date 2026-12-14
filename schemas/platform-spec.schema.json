@@ -120,7 +120,8 @@
           "type": "object", "required": ["command", "version_regex"],
           "properties": {
             "command": { "type": "array", "minItems": 1, "items": { "type": "string" } },
-            "version_regex": { "type": "string" }
+            "version_regex": { "type": "string" },
+            "file": { "type": "string", "description": "Optional version file under $home_env, required for utility probes such as cat" }
           }
         },
         "source": {

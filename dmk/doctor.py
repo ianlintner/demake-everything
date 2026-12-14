@@ -22,10 +22,15 @@ from dmk.validator import load_yaml
 
 PROBE_TIMEOUT_S = 10
 QA_TIMEOUT_S = 5
+MAX_RELEASE_BYTES = 512 * 1024 * 1024
 PLACEHOLDER_VERSIONS = {"to-pin", "todo", "tbd", "none", "fake", "placeholder"}
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 WRONG = {"mismatch", "checksum-mismatch"}
 NOT_INSTALLED = {"missing", "unpinned"}
+
+
+class FetchError(Exception):
+    """A pinned release could not be fetched or verified."""
 
 
 def pin_complete(toolchain: Mapping[str, Any]) -> bool:
@@ -50,29 +55,77 @@ def _cache_path(url: str) -> Path:
     return root / "dmk" / "toolchains" / name
 
 
-def fetch_release(url: str) -> Path:
-    """Download a pinned release into the user cache and return its path."""
-    dest = _cache_path(url)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if not dest.is_file():
-        with urllib.request.urlopen(url, timeout=PROBE_TIMEOUT_S) as response:
-            dest.write_bytes(response.read())
-    return dest
+def _under_home(home: Path, relative: str) -> Path | None:
+    """Resolve a pack-declared relative path, refusing absolute paths and escapes."""
+    rel = Path(relative)
+    if rel.is_absolute() or ".." in rel.parts:
+        return None
+    return home / rel
 
 
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def fetch_release(url: str, *, expected_sha256: str | None = None) -> Path:
+    """Download a pinned release into the user cache and return its path.
+
+    A cached file whose digest does not match the pin is discarded and
+    fetched again; the download is written atomically and size capped.
+    """
+    dest = _cache_path(url)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.is_file() and (expected_sha256 is None
+                           or sha256_file(dest) == expected_sha256):
+        return dest
+    try:
+        with urllib.request.urlopen(url, timeout=PROBE_TIMEOUT_S) as response:
+            chunks = []
+            size = 0
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_RELEASE_BYTES:
+                    raise FetchError(f"release exceeds size cap: {url}")
+                chunks.append(chunk)
+            payload = b"".join(chunks)
+    except FetchError:
+        raise
+    except Exception as exc:  # URLError, HTTPError, timeout, socket errors
+        raise FetchError(f"cannot fetch {url}: {exc}") from exc
+    if expected_sha256 is not None:
+        digest = hashlib.sha256(payload).hexdigest()
+        if digest != expected_sha256:
+            raise FetchError(f"checksum mismatch fetching {url}: {digest}")
+    temp = dest.with_name(dest.name + ".part")
+    temp.write_bytes(payload)
+    temp.replace(dest)
+    return dest
+
+
 def _probe(toolchain: Mapping[str, Any], home: Path) -> tuple[str | None, bool]:
     """Version text and whether the probe could run at all."""
-    command = toolchain.get("probe", {}).get("command", [])
-    if not command:
+    probe = toolchain.get("probe")
+    if not isinstance(probe, Mapping):
         return None, False
+    command = probe.get("command", [])
+    if not isinstance(command, Sequence) or isinstance(command, (str, bytes)) or not command:
+        return None, False
+    # Optional pinned artifact under home: a host utility such as `cat` is
+    # always installed, so the toolchain is only installed when its file is.
+    artifact = probe.get("file")
+    if artifact:
+        if not isinstance(artifact, str):
+            return None, False
+        path = _under_home(home, artifact)
+        if path is None or not path.is_file():
+            return None, False
     parts = [str(part) for part in command]
     if "/" in parts[0]:
-        executable = home / parts[0]
-        if not executable.is_file() or not os.access(executable, os.X_OK):
+        executable = _under_home(home, parts[0])
+        if executable is None or not executable.is_file() or not os.access(executable, os.X_OK):
             return None, False
         parts[0] = str(executable)
     else:
@@ -90,28 +143,38 @@ def _probe(toolchain: Mapping[str, Any], home: Path) -> tuple[str | None, bool]:
     return proc.stdout + proc.stderr, True
 
 
-def toolchain_status(toolchain: Mapping[str, Any], *, download: bool = False) -> str:
+def toolchain_status(toolchain: Mapping[str, Any], *, download: bool = False,
+                     _home_override: Path | None = None,
+                     errors: list[str] | None = None) -> str:
     """One of ok / unpinned / missing / mismatch / checksum-mismatch."""
     if not pin_complete(toolchain):
         return "unpinned"
     home_var = toolchain.get("home_env", "")
     home_value = os.environ.get(home_var, "") if home_var else ""
-    home = Path(home_value).expanduser() if home_value else None
+    home = _home_override or (Path(home_value).expanduser() if home_value else None)
     if home is None or not home.is_dir():
         return "missing"
     output, ran = _probe(toolchain, home)
     if not ran:
         return "missing"
-    pattern = toolchain.get("probe", {}).get("version_regex", "")
+    probe = toolchain.get("probe")
+    pattern = str(probe.get("version_regex", "")) if isinstance(probe, Mapping) else ""
     try:
-        found = re.search(str(pattern), output or "")
+        found = re.search(pattern, output or "")
     except re.error:
         return "mismatch"
-    if found is None or found.group(1) != toolchain["version"]:
+    if found is None or found.re.groups < 1 or found.group(1) != toolchain["version"]:
         return "mismatch"
     if download:
-        cached = fetch_release(toolchain["source"]["url"])
-        if sha256_file(cached) != toolchain["source"]["sha256"]:
+        source = toolchain["source"]
+        try:
+            cached = fetch_release(source["url"],
+                                   expected_sha256=source["sha256"])
+        except (FetchError, OSError) as exc:
+            if errors is not None:
+                errors.append(str(exc))
+            return "checksum-mismatch"
+        if sha256_file(cached) != source["sha256"]:
             return "checksum-mismatch"
     return "ok"
 
@@ -156,10 +219,13 @@ def qa_reachable() -> bool:
 
 
 def check_pack(platform_path: Path, *, download: bool = False,
-               containers: bool = False) -> dict[str, Any]:
+               containers: bool = False,
+               errors: list[str] | None = None) -> dict[str, Any]:
     platform = load_yaml(platform_path)
     toolchain = platform.get("toolchain", {}) or {}
-    status = toolchain_status(toolchain, download=download)
+    if not isinstance(toolchain, Mapping):
+        toolchain = {}
+    status = toolchain_status(toolchain, download=download, errors=errors)
     container = "not_applicable"
     if containers:
         pin = toolchain.get("container")
@@ -202,13 +268,16 @@ def doctor(targets_dir: Path, *, target: str | None = None, download: bool = Fal
         if not paths:
             eprint(f"ERROR: target pack not found: {target}")
             return 2
-    packs = [check_pack(p, download=download, containers=containers) for p in paths]
+    errors: list[str] = []
+    packs = [check_pack(p, download=download, containers=containers, errors=errors)
+             for p in paths]
     qa_status = "not_checked"
     if qa:
         qa_status = "reachable" if qa_reachable() else "unreachable"
     code = exit_code(packs)
     if as_json:
-        emit(json.dumps({"packs": packs, "qa": qa_status, "exit_code": code}, indent=2))
+        emit(json.dumps({"packs": packs, "qa": qa_status, "exit_code": code,
+                         "errors": errors}, indent=2))
     else:
         for pack in packs:
             line = (f"{pack['target']:12s}  {pack['status']}"
@@ -217,4 +286,6 @@ def doctor(targets_dir: Path, *, target: str | None = None, download: bool = Fal
         if qa:
             emit(f"QA endpoint: {qa_status}")
         emit(f"doctor exit code: {code}")
+    for message in errors:
+        eprint(f"ERROR: {message}")
     return code

@@ -16,7 +16,8 @@ the reference for all of them is the community Pan Docs (https://gbdev.io/pandoc
   asset `gbdk-linux64.tar.gz`, 7,856,169 bytes). The SHA-256 in `platform.yaml` was
   computed locally from that downloaded file and matches the digest published on the
   release page. `ChangeLog` in the archive begins with `gbdk-4.6.0`, which is what the
-  doctor probe reads.
+  doctor probe reads; it is pinned as `probe.file` so an empty `$GBDK_HOME` reports
+  `missing` rather than reading `/usr/bin/cat` from PATH.
 - `toolchain.source.licence_spdx`: the archive's `gbdk/licenses/` holds SDCC
   GPL-2.0-or-later, the LCC front end MIT-like notice, and zlib/public-domain tools;
   the toolchain is never bundled into `web/` or `site/`.

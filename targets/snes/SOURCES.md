@@ -18,6 +18,7 @@ specification; the reference for all of them is the SNESdev wiki (https://snes.n
   `platform.yaml` was computed locally from that downloaded file and matches the
   digest published on the release page. The archive's
   `pvsneslib/pvsneslib_version.txt` contains `4.8.0`, which is what the doctor probe
-  reads.
+  reads; it is pinned as `probe.file` so an empty `$PVSNESLIB_HOME` reports
+  `missing` rather than reading `/usr/bin/cat` from PATH.
 - `toolchain.source.licence_spdx`: the archive's `pvsneslib/pvsneslib_license.txt`
   is the zlib-style permissive PVSnesLib license.
