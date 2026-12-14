@@ -140,8 +140,11 @@ def _validate_single(source: dict[str, Any], plan: dict[str, Any],
     ))
     errors.extend(prefix + e for e in validate_controls(plan.get("controls", []), platform))
     errors.extend(prefix + e for e in validate_timing(platform, plan))
-    if "not_applicable" in plan or any("probe" in s for s in plan.get("qa_script", [])):
-        errors.extend(prefix + e for e in validate_conformance_plan(plan, platform))
+    script = plan.get("qa_script", [])
+    if "profile" in platform:
+        script = plan.get("qa_script_by_profile", {}).get(platform["profile"], script)
+    if "not_applicable" in plan or any("probe" in s for s in script):
+        errors.extend(prefix + e for e in validate_conformance_plan({**plan, "qa_script": script}, platform))
 
     # Feature coverage & era capability rules
     features_by_id = {f["id"]: f for f in source["features"]}

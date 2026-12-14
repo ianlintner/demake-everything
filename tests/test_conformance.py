@@ -86,6 +86,7 @@ GOOD_SCRIPT = [
     {"hold": ["a"], "frames": 4},
     {"wait": 2, "assert_ram": {"addr": "presses", "op": "==", "value": 1}, "probe": "input"},
     {"wait": 2, "assert_ram": {"addr": "sound_writes", "op": ">=", "value": 1}, "probe": "sound"},
+    {"hold": ["start"], "frames": 4},
     {"reset": True},
     {"wait": 30, "assert_ram": {"addr": "saved_value", "op": "==", "value": 42}, "probe": "save"},
 ]
@@ -282,7 +283,9 @@ def report(passed=None, resets=None, ratio=0.5) -> dict:
     """A fabricated emu-qa response for GOOD_SCRIPT."""
     passed = passed or {}
     labels = {"boots": 0, "input": 0, "sound": 0, "save": 1}
-    assertions = [{"label": f"probe:{p}:{a}", "passed": passed.get(p, True), "segment": seg,
+    assertions = [{"label": "probe:input:presses", "passed": passed.get("input", True), "segment": 0,
+                   "actual": 0, "expected": 0, "op": "=="}]
+    assertions += [{"label": f"probe:{p}:{a}", "passed": passed.get(p, True), "segment": seg,
                    "actual": 1, "expected": 1, "op": "=="}
                   for (p, seg), a in zip(labels.items(), ["booted", "presses", "sound_writes", "saved_value"])]
     return {"run_id": "run_x", "ok": True, "assertions": assertions,
@@ -332,7 +335,7 @@ class TestProbeEvaluation(unittest.TestCase):
 
     def test_missing_assertion_in_report_fails(self) -> None:
         rep = report()
-        rep["assertions"] = rep["assertions"][1:]
+        rep["assertions"] = [a for a in rep["assertions"] if ":boots:" not in a["label"]]
         self.assertEqual(self.evaluate(rep)["boots"], "fail")
 
     def test_not_applicable_probe_is_na(self) -> None:

@@ -178,6 +178,10 @@ def evaluate_probes(plan: dict[str, Any], report: dict[str, Any]) -> dict[str, s
                 captures_ok(frames, label) for label in captures)
         if not steps or (not expected and not captures):
             ok = False
+        if probe == "input" and any(a.get("kind") == "rom" for a in plan.get("artifacts", [])):
+            # A ROM must show the input changed memory: the value read after the stimulus
+            # differs from the value read before it.
+            ok = ok and len(got) >= 2 and got[0].get("actual") != got[-1].get("actual")
         if probe == "save":
             # The readback must follow a real reset that kept SRAM (emu-qa resets[] evidence).
             ok = (ok and bool(resets)

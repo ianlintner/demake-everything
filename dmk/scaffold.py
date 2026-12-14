@@ -5,6 +5,8 @@ import re
 import stat
 from pathlib import Path
 
+from dmk.rules.artifacts import KIND_KEYS
+
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates" / "target"
 ID_RE = re.compile(r"^[a-z0-9-]+$")
 
@@ -54,8 +56,10 @@ def new_target(target_id: str, root: Path, paradigm: str = "tilemap",
     if paradigm not in _PARADIGMS:
         raise ValueError(f"unknown paradigm '{paradigm}' (one of: {', '.join(sorted(_PARADIGMS))})")
     kind, sep, fmt = artifact.partition(":")
-    if not sep or not re.fullmatch(r"[a-z_]+", kind) or not re.fullmatch(r"[a-z0-9-]+", fmt):
+    if not sep or not re.fullmatch(r"[a-z0-9-]+", fmt):
         raise ValueError(f"invalid artifact '{artifact}': use KIND:FORMAT, for example rom:gb-dmg")
+    if kind not in KIND_KEYS:
+        raise ValueError(f"invalid artifact kind '{kind}' (one of: {', '.join(sorted(KIND_KEYS))})")
     profiles = profiles or []
     for pid in profiles:
         if not ID_RE.fullmatch(pid):
@@ -88,6 +92,13 @@ def new_target(target_id: str, root: Path, paradigm: str = "tilemap",
         text = platform.read_text(encoding="utf-8")
         # With profiles the display moves into each profile; the base keeps the rest.
         text = re.sub(r"^display: .*\n", "", text, flags=re.M)
-        text += f"profiles: [{', '.join(profiles)}]\ndefault_profile: {profiles[0]}\n"
+        quoted = ", ".join(f'"{pid}"' for pid in profiles)
+        text += f'profiles: [{quoted}]\ndefault_profile: "{profiles[0]}"\n'
         platform.write_text(text, encoding="utf-8")
+        # One skeleton per profile: the plan selects them all and each gets its own path.
+        plan_path = dest / "conformance" / "demake-plan.yaml"
+        plan_text = plan_path.read_text(encoding="utf-8")
+        plan_text = plan_text.replace("build/conformance.bin", "build/conformance-{profile}.bin")
+        plan_text = plan_text.replace("artifacts:\n", f"profiles: [{quoted}]\nartifacts:\n", 1)
+        plan_path.write_text(plan_text, encoding="utf-8")
     return dest

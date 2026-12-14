@@ -2,9 +2,9 @@ schema_version: "2.0"
 id: conformance-{{id}}
 title: "{{id}} conformance skeleton"
 source_id: conformance-probe
-target_id: {{id}}
+target_id: "{{id}}"
 artifacts:
-  - {kind: {{artifact_kind}}, format: {{artifact_format}}, path: build/conformance.bin}
+  - {kind: {{artifact_kind}}, format: {{artifact_format}}, path: "build/conformance.bin"}
 controls:
   - {{control}}
 screens:
@@ -19,6 +19,7 @@ dispositions:
 qa_script:
   - {wait: 30, assert_ram: {addr: booted, op: "==", value: 1}, probe: boots}
   - {wait: 1, capture: "01_drawn", probe: draws}
+  - {wait: 2, assert_ram: {addr: presses, op: "==", value: 0}, probe: input}
   - {hold: ["{{probe_input}}"], frames: 4}
   - {wait: 2, assert_ram: {addr: presses, op: "==", value: 1}, probe: input}
   - {wait: 2, assert_ram: {addr: sound_writes, op: ">=", value: 1}, probe: sound}

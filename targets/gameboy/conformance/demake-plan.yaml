@@ -20,6 +20,7 @@ dispositions:
 qa_script:
   - {wait: 30, assert_ram: {addr: booted, op: "==", value: 1}, probe: boots}
   - {wait: 1, capture: "01_drawn", probe: draws}
+  - {wait: 2, assert_ram: {addr: presses, op: "==", value: 0}, probe: input}
   - {hold: ["a"], frames: 4}
   - {wait: 2, assert_ram: {addr: presses, op: "==", value: 1}, probe: input}
   - {wait: 2, assert_ram: {addr: sound_writes, op: ">=", value: 1}, probe: sound}
