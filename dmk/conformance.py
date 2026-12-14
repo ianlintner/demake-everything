@@ -98,6 +98,12 @@ def pack_status(pack_dir: Path) -> tuple[bool, str]:
 
 def _pack_status(pack_dir: Path) -> tuple[bool, str]:
     platform = load_yaml(pack_dir / "platform.yaml")
+    # SPEC-V2 section 6: from ticket 4 the listing rule also requires a real
+    # toolchain pin. Doctor checks the installed toolchain; this static check
+    # only verifies the declared pin, so CI can apply it without a toolchain.
+    from dmk.doctor import pin_complete
+    if not pin_complete(platform.get("toolchain", {}) or {}):
+        return False, "toolchain is not pinned (version, source.url and source.sha256 required)"
     plan_path = pack_dir / "conformance" / "demake-plan.yaml"
     if not plan_path.is_file():
         return False, "no conformance/demake-plan.yaml"

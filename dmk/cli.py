@@ -13,6 +13,7 @@ import yaml
 
 from dmk.adapters.emu_qa import run_emu_qa
 from dmk.cutsheet import render_cutsheet
+from dmk.doctor import doctor
 from dmk.rules.artifacts import first_rom, merged_budget
 from dmk.validator import (load_showcase_ir, load_target_platform,
                            load_yaml, validate_demake)
@@ -92,7 +93,8 @@ def cmd_cutsheet(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_build(args: argparse.Namespace) -> int:
+def _build_artifacts(args: argparse.Namespace) -> int:
+    """Compile and verify every selected artifact (no toolchain gate)."""
     showcase = Path(args.showcase).resolve()
     targets = targets_root(args)
     res = validate_demake(showcase, targets_dir=targets, profile_id=args.profile)
@@ -165,6 +167,38 @@ def cmd_build(args: argparse.Namespace) -> int:
             label = f" [{profile_id}]" if profile_id else ""
             print(f"BUILD OK{label}: {out_path} ({size_text}, {result.facts.get('summary', 'verified')})")
     return 0
+
+
+def cmd_build(args: argparse.Namespace) -> int:
+    """Check the plan's pinned toolchain before compiling (SPEC-V2 section 6)."""
+    targets = targets_root(args)
+    showcase = Path(args.showcase).resolve()
+    try:
+        _, plan, _ = load_showcase_ir(showcase, targets_dir=targets)
+        _, platform = load_target_platform(plan["target_id"], targets_dir=targets)
+    except (ValueError, FileNotFoundError):
+        # Invalid plans are reported by _build_artifacts/validate_demake below.
+        return _build_artifacts(args)
+    from dmk.doctor import toolchain_status
+    toolchain = platform.get("toolchain", {}) or {}
+    if not isinstance(toolchain, dict):
+        toolchain = {}
+    status = toolchain_status(toolchain)
+    if status == "mismatch" and not getattr(args, "allow_toolchain_mismatch", False):
+        print("ERROR: pinned toolchain version mismatch; pass --allow-toolchain-mismatch to build anyway",
+              file=sys.stderr)
+        return 1
+    if status == "mismatch":
+        print("WARNING: building with --allow-toolchain-mismatch (pinned toolchain version mismatch)")
+    elif status in {"missing", "unpinned"}:
+        print(f"WARNING: pinned toolchain {status}; build.sh will report any install problem")
+    return _build_artifacts(args)
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    return doctor(targets_root(args), target=args.target, download=args.download,
+                  containers=args.containers, qa=args.qa, as_json=args.json,
+                  eprint=lambda text: print(text, file=sys.stderr))
 
 
 def effective_profile_id(plan: dict[str, Any], platform: dict[str, Any],
@@ -330,6 +364,8 @@ def main(argv: list[str] | None = None) -> int:
     p_build.add_argument("showcase", help="Path to showcase directory")
     p_build.add_argument("--profile", help="Build only this profile (must be selected by the plan)")
     p_build.add_argument("--targets-dir", help="Override the target packs directory")
+    p_build.add_argument("--allow-toolchain-mismatch", action="store_true",
+                         help="Build even when the pinned toolchain version differs")
     p_build.set_defaults(func=cmd_build)
 
     p_qa = sub.add_parser("qa", help="Run headless emulator QA and capture contact sheet")
@@ -352,6 +388,17 @@ def main(argv: list[str] | None = None) -> int:
     p_conf.add_argument("target", help="Target pack id")
     p_conf.add_argument("--targets-dir", help="Override the target packs directory")
     p_conf.set_defaults(func=cmd_conformance)
+
+    p_doc = sub.add_parser("doctor", help="Check pinned toolchains per target pack")
+    p_doc.add_argument("--target", help="Only check this target pack id")
+    p_doc.add_argument("--download", action="store_true",
+                       help="Also fetch release archives into the user cache and verify SHA-256")
+    p_doc.add_argument("--containers", action="store_true",
+                       help="Also check locally cached container images (never pulls)")
+    p_doc.add_argument("--qa", action="store_true", help="Probe EMU_QA_URL reachability")
+    p_doc.add_argument("--json", action="store_true", help="Emit a JSON report")
+    p_doc.add_argument("--targets-dir", help="Override the target packs directory")
+    p_doc.set_defaults(func=cmd_doctor)
 
     p_migrate = sub.add_parser("migrate", help="Upgrade a schema 1.0 IR file to 2.0")
     p_migrate.add_argument("file", help="Path to a schema 1.0 YAML file")
