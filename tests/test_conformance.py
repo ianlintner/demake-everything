@@ -7,6 +7,8 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
+import yaml
+
 import dmk.cli as cli
 from dmk.validator import load_yaml, validate_demake, validate_schema
 
@@ -166,6 +168,16 @@ def make_pack(root: Path, with_result: bool = True, ok: bool = True, sha: str | 
               probes: dict | None = None) -> Path:
     run_cli("new-target", "demo", "--into", str(root))
     pack = root / "demo"
+    # The section 6 listing rule requires a pin; conformance tests focus on
+    # results, so give the scaffold a pin before exercising pack_status.
+    platform_path = pack / "platform.yaml"
+    platform = yaml.safe_load(platform_path.read_text(encoding="utf-8"))
+    platform["toolchain"].update({
+        "version": "1.0.0", "home_env": "DMK_TEST_HOME",
+        "probe": {"command": ["bin/fake", "-v"], "version_regex": "v([0-9.]+)"},
+        "source": {"url": "https://example.org/fake-1.0.0.tar.gz", "sha256": "a" * 64},
+    })
+    platform_path.write_text(yaml.safe_dump(platform, sort_keys=False), encoding="utf-8")
     art = pack / "conformance" / "build" / "conformance.bin"
     art.write_bytes(b"skeleton")
     if with_result:
@@ -210,6 +222,14 @@ class TestListingRule(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run_cli("new-target", "demo", "--into", tmp, "--profiles", "a1,b2")
             pack = Path(tmp) / "demo"
+            platform_path = pack / "platform.yaml"
+            platform = yaml.safe_load(platform_path.read_text(encoding="utf-8"))
+            platform["toolchain"].update({
+                "version": "1.0.0", "home_env": "DMK_TEST_HOME",
+                "probe": {"command": ["bin/fake", "-v"], "version_regex": "v([0-9.]+)"},
+                "source": {"url": "https://example.org/fake-1.0.0.tar.gz", "sha256": "a" * 64},
+            })
+            platform_path.write_text(yaml.safe_dump(platform, sort_keys=False), encoding="utf-8")
             (pack / "conformance" / "build" / "conformance.bin").write_bytes(b"x")
             listed, reason = pack_status(pack)
             self.assertFalse(listed)
@@ -361,6 +381,14 @@ def scaffolded_ready_pack(root: Path, script=None) -> Path:
     """A scaffolded pack whose build step is faked: the artifact already exists."""
     run_cli("new-target", "demo", "--into", str(root))
     pack = root / "demo"
+    platform_path = pack / "platform.yaml"
+    platform = yaml.safe_load(platform_path.read_text(encoding="utf-8"))
+    platform["toolchain"].update({
+        "version": "1.0.0", "home_env": "DMK_TEST_HOME",
+        "probe": {"command": ["bin/fake", "-v"], "version_regex": "v([0-9.]+)"},
+        "source": {"url": "https://example.org/fake-1.0.0.tar.gz", "sha256": "a" * 64},
+    })
+    platform_path.write_text(yaml.safe_dump(platform, sort_keys=False), encoding="utf-8")
     (pack / "conformance" / "build" / "conformance.bin").write_bytes(b"skeleton")
     return pack
 

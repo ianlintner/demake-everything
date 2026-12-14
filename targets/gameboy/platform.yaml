@@ -44,6 +44,15 @@ artifacts:
 toolchain:
   name: "GBDK-2020 (lcc / SDCC)"
   build_script: "build.sh"
+  version: "4.6.0"
+  home_env: GBDK_HOME
+  probe:
+    command: ["cat", "ChangeLog"]
+    version_regex: "gbdk-([0-9]+\\.[0-9]+\\.[0-9]+)"
+  source:
+    url: "https://github.com/gbdk-2020/gbdk-2020/releases/download/4.6.0/gbdk-linux64.tar.gz"
+    sha256: "c033dac026b99c080f07c2a659eb25976f65ca114cb15d1570bbb23c99c27e35"
+    licence_spdx: "GPL-2.0-or-later AND MIT AND Zlib"
 emulator:
   adapter: "emu_qa"
   core: "Mesen2 (Game Boy DMG)"

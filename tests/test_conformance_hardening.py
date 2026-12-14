@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 from dmk.conformance import pack_status
 from tests.test_conformance import make_pack, run_cli
 
@@ -336,6 +338,14 @@ class TestProfileScriptsAreValidated(unittest.TestCase):
         plan["artifacts"][0]["path"] = "build/conformance-{profile}.bin"
         plan["qa_script_by_profile"] = {"b2": script}
         plan_path.write_text(yaml.safe_dump(plan, sort_keys=False))
+        platform_path = pack / "platform.yaml"
+        platform = load_yaml(platform_path)
+        platform["toolchain"].update({
+            "version": "1.0.0", "home_env": "DMK_TEST_HOME",
+            "probe": {"command": ["bin/fake", "-v"], "version_regex": "v([0-9.]+)"},
+            "source": {"url": "https://example.org/fake-1.0.0.tar.gz", "sha256": "a" * 64},
+        })
+        platform_path.write_text(yaml.safe_dump(platform, sort_keys=False))
         return pack
 
     def test_bad_profile_script_fails_check(self) -> None:
@@ -393,6 +403,14 @@ class TestScaffoldHardening(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.scaffold(tmp, "demo", "--profiles", "a1,b2")
             pack = Path(tmp) / "demo"
+            platform_path = pack / "platform.yaml"
+            platform = load_yaml(platform_path)
+            platform["toolchain"].update({
+                "version": "1.0.0", "home_env": "DMK_TEST_HOME",
+                "probe": {"command": ["bin/fake", "-v"], "version_regex": "v([0-9.]+)"},
+                "source": {"url": "https://example.org/fake-1.0.0.tar.gz", "sha256": "a" * 64},
+            })
+            platform_path.write_text(yaml.safe_dump(platform, sort_keys=False))
             plan = load_yaml(pack / "conformance" / "demake-plan.yaml")
             paths = {artifact_path(pack, plan, p) for p in ("a1", "b2")}
             self.assertEqual(len(paths), 2)
