@@ -19,6 +19,7 @@ specification; the reference for all of them is the SNESdev wiki (https://snes.n
   digest published on the release page. The archive's
   `pvsneslib/pvsneslib_version.txt` contains `4.8.0`, which is what the doctor probe
   reads; it is pinned as `probe.file` so an empty `$PVSNESLIB_HOME` reports
-  `missing` rather than reading `/usr/bin/cat` from PATH.
+  `missing` rather than reading `/usr/bin/cat` from PATH. `probe.requires` pins
+  `devkitsnes/bin/816-tcc`, so a version file without the compiler reports `missing`.
 - `toolchain.source.licence_spdx`: the archive's `pvsneslib/pvsneslib_license.txt`
   is the zlib-style permissive PVSnesLib license.

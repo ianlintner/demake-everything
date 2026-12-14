@@ -57,6 +57,7 @@ toolchain:
   probe:
     command: ["cat", "pvsneslib/pvsneslib_version.txt"]
     file: "pvsneslib/pvsneslib_version.txt"
+    requires: ["devkitsnes/bin/816-tcc"]
     version_regex: "([0-9]+\\.[0-9]+\\.[0-9]+)"
   source:
     url: "https://github.com/alekmaul/pvsneslib/releases/download/4.8.0/pvsneslib_480_64b_linux_release.zip"

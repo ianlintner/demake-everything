@@ -121,7 +121,8 @@
           "properties": {
             "command": { "type": "array", "minItems": 1, "items": { "type": "string" } },
             "version_regex": { "type": "string" },
-            "file": { "type": "string", "description": "Optional version file under $home_env, required for utility probes such as cat" }
+            "file": { "type": "string", "description": "Optional version file under $home_env, required for utility probes such as cat" },
+            "requires": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Executables under $home_env that must exist for the toolchain to count as installed" }
           }
         },
         "source": {

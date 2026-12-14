@@ -12,6 +12,7 @@ import os
 import re
 import socket
 import subprocess
+import tempfile
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -56,52 +57,75 @@ def _cache_path(url: str) -> Path:
 
 
 def _under_home(home: Path, relative: str) -> Path | None:
-    """Resolve a pack-declared relative path, refusing absolute paths and escapes."""
+    """Resolve a pack-declared relative path, confining it to home.
+
+    Both the lexical and the resolved paths are checked: a symlink inside
+    home must not escape to an arbitrary host directory.
+    """
     rel = Path(relative)
     if rel.is_absolute() or ".." in rel.parts:
         return None
-    return home / rel
+    try:
+        root = home.resolve()
+        path = (root / rel).resolve()
+        path.relative_to(root)
+    except (OSError, ValueError):
+        return None
+    return path
 
 
 def sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def fetch_release(url: str, *, expected_sha256: str | None = None) -> Path:
     """Download a pinned release into the user cache and return its path.
 
     A cached file whose digest does not match the pin is discarded and
-    fetched again; the download is written atomically and size capped.
+    fetched again; each writer streams into its own temporary file, so
+    concurrent callers cannot share a partially written destination.
     """
     dest = _cache_path(url)
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.is_file() and (expected_sha256 is None
                            or sha256_file(dest) == expected_sha256):
         return dest
+    digest = hashlib.sha256()
+    temp_name: str | None = None
     try:
         with urllib.request.urlopen(url, timeout=PROBE_TIMEOUT_S) as response:
-            chunks = []
-            size = 0
-            while True:
-                chunk = response.read(1024 * 1024)
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > MAX_RELEASE_BYTES:
-                    raise FetchError(f"release exceeds size cap: {url}")
-                chunks.append(chunk)
-            payload = b"".join(chunks)
+            with tempfile.NamedTemporaryFile(dir=dest.parent, prefix=dest.name + ".",
+                                             suffix=".part", delete=False) as temp:
+                temp_name = temp.name
+                size = 0
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > MAX_RELEASE_BYTES:
+                        raise FetchError(f"release exceeds size cap: {url}")
+                    digest.update(chunk)
+                    temp.write(chunk)
+        actual = digest.hexdigest()
+        if expected_sha256 is not None and actual != expected_sha256:
+            raise FetchError(f"checksum mismatch fetching {url}: {actual}")
+        os.replace(temp_name, dest)
+        temp_name = None
     except FetchError:
         raise
     except Exception as exc:  # URLError, HTTPError, timeout, socket errors
         raise FetchError(f"cannot fetch {url}: {exc}") from exc
-    if expected_sha256 is not None:
-        digest = hashlib.sha256(payload).hexdigest()
-        if digest != expected_sha256:
-            raise FetchError(f"checksum mismatch fetching {url}: {digest}")
-    temp = dest.with_name(dest.name + ".part")
-    temp.write_bytes(payload)
-    temp.replace(dest)
+    finally:
+        if temp_name is not None:
+            try:
+                os.unlink(temp_name)
+            except OSError:
+                pass
     return dest
 
 
@@ -121,6 +145,17 @@ def _probe(toolchain: Mapping[str, Any], home: Path) -> tuple[str | None, bool]:
             return None, False
         path = _under_home(home, artifact)
         if path is None or not path.is_file():
+            return None, False
+    # Utility-based probes must also prove the real compiler is installed:
+    # reading a version file with `cat` does not make a toolchain available.
+    requires = probe.get("requires", [])
+    if isinstance(requires, (str, bytes)) or not isinstance(requires, Sequence):
+        return None, False
+    for name in requires:
+        if not isinstance(name, str):
+            return None, False
+        binary = _under_home(home, name)
+        if binary is None or not binary.is_file() or not os.access(binary, os.X_OK):
             return None, False
     parts = [str(part) for part in command]
     if "/" in parts[0]:
@@ -143,15 +178,36 @@ def _probe(toolchain: Mapping[str, Any], home: Path) -> tuple[str | None, bool]:
     return proc.stdout + proc.stderr, True
 
 
+def resolve_home(toolchain: Mapping[str, Any]) -> Path | None:
+    """Home directory for a pack, matching each build.sh's implicit default.
+
+    Build scripts fall back to ``$HOME/.local/share/<family>`` when the pack's
+    home variable is unset; the doctor and the build gate must look at the
+    same directory, or an unset variable could bypass the gate entirely.
+    """
+    home_var = toolchain.get("home_env")
+    if not isinstance(home_var, str) or not re.fullmatch(r"[A-Z_][A-Z0-9_]*", home_var):
+        return None
+    value = os.environ.get(home_var, "")
+    if value:
+        return Path(value).expanduser()
+    family = {
+        "GBDK_HOME": "gbdk",
+        "PVSNESLIB_HOME": "pvsneslib",
+    }.get(home_var)
+    if not family:
+        return None
+    base = os.environ.get("HOME", "")
+    return (Path(base) / ".local" / "share" / family) if base else None
+
+
 def toolchain_status(toolchain: Mapping[str, Any], *, download: bool = False,
                      _home_override: Path | None = None,
                      errors: list[str] | None = None) -> str:
     """One of ok / unpinned / missing / mismatch / checksum-mismatch."""
     if not pin_complete(toolchain):
         return "unpinned"
-    home_var = toolchain.get("home_env", "")
-    home_value = os.environ.get(home_var, "") if home_var else ""
-    home = _home_override or (Path(home_value).expanduser() if home_value else None)
+    home = _home_override or resolve_home(toolchain)
     if home is None or not home.is_dir():
         return "missing"
     output, ran = _probe(toolchain, home)
@@ -210,7 +266,10 @@ def qa_reachable() -> bool:
     host = parsed.hostname
     if not host:
         return False
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return False
     try:
         with socket.create_connection((host, port), timeout=QA_TIMEOUT_S):
             return True

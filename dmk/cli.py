@@ -175,18 +175,23 @@ def cmd_build(args: argparse.Namespace) -> int:
     showcase = Path(args.showcase).resolve()
     try:
         _, plan, _ = load_showcase_ir(showcase, targets_dir=targets)
-        platform_path, _ = load_target_platform(plan["target_id"], targets_dir=targets)
+        _, platform = load_target_platform(plan["target_id"], targets_dir=targets)
     except (ValueError, FileNotFoundError):
         # Invalid plans are reported by _build_artifacts/validate_demake below.
         return _build_artifacts(args)
-    from dmk.doctor import check_pack
-    status = check_pack(platform_path)["status"]
+    from dmk.doctor import toolchain_status
+    toolchain = platform.get("toolchain", {}) or {}
+    if not isinstance(toolchain, dict):
+        toolchain = {}
+    status = toolchain_status(toolchain)
     if status == "mismatch" and not getattr(args, "allow_toolchain_mismatch", False):
         print("ERROR: pinned toolchain version mismatch; pass --allow-toolchain-mismatch to build anyway",
               file=sys.stderr)
         return 1
     if status == "mismatch":
         print("WARNING: building with --allow-toolchain-mismatch (pinned toolchain version mismatch)")
+    elif status in {"missing", "unpinned"}:
+        print(f"WARNING: pinned toolchain {status}; build.sh will report any install problem")
     return _build_artifacts(args)
 
 
