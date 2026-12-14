@@ -439,15 +439,25 @@
   - sms
   - gamegear
   - msx
+  - nes
   upstream: https://github.com/gbdk-2020/gbdk-2020
-  licence: none
-  ref: 2d0b0ccb0b3ced887abfab9030a36ac6df7d8ab4
-  evidence: https://github.com/gbdk-2020/gbdk-2020/blob/2d0b0ccb0b3ced887abfab9030a36ac6df7d8ab4/LICENSE
-  read_on: '2026-12-11'
-  contains: Not cleared beyond source; no distribution review of binaries.
+  licence: GPLv2 + linking exception (library); mixed per tool
+  ref: 52397bce7da977cb2f8fee308dc8503a5655057e
+  evidence: https://github.com/gbdk-2020/gbdk-2020/blob/52397bce7da977cb2f8fee308dc8503a5655057e/LICENSE
+  read_on: '2026-12-14'
+  contains: 'Tag 4.6.0 (commit above). Upstream LICENSE, licenses/LICENSE_GPLV2_LE and licenses/LICENSE_SDCC
+    were read at the tag. The installed GBDK has no root LICENSE file (LICENSE is upstream-only); only
+    licenses/LICENSE_GPLV2_LE and licenses/LICENSE_SDCC were byte-compared and match the installed copies.
+    The GBDK library, crt0 and SDCC run-time libraries (sm83 and mos6502 builds alike) are GPLv2 + linking
+    exception (upstream wording: GPLv2+LE): linking does not by itself put the ROM under the GPL. Upstream states
+    no licence or credit is required to distribute a compiled ROM. Tool binaries (lcc, sdcc, sdas, sdld,
+    makebin, png2asset) are GPL or mixed and are never redistributed here. Optional zx0 decompression in the
+    library is BSD-3-Clause and needs credit if used; this repo does not use it. Linked ROMs: publishable
+    on Pages and the hub, as original code only, no tool or library source copied into web/ or site/.'
   verdict: qa_only
-  notes: Mixed grants. Upstream explicitly distinguishes game ROMs from redistribution of tools; check
-    zx0 credit exception and bundled SDCC separately.
+  notes: Verdict covers the toolchain, which stays qa_only (private build use, tools not redistributed). Linked
+    ROM output is cleared for publication per contains. SDCC licence text lists the MOS 6502 port as work in
+    progress; the mos6502 library is covered by the same upstream GBDK grant. Recheck when the pin changes.
 - id: huc
   kind: toolchain
   used_by:

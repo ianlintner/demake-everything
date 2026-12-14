@@ -1,0 +1,17 @@
+{
+  "schema_version": "2.0",
+  "target": "gbc",
+  "profile": null,
+  "ok": true,
+  "artifact_sha256": "3a99c1afe1e7a607a425ad73c1861cc9d213235e23721ecc80f9b9955659e007",
+  "qa_run_id": "run_20261214_070335_ad646a",
+  "adapter": "emu_qa",
+  "probes": {
+    "builds": "pass",
+    "boots": "pass",
+    "input": "pass",
+    "draws": "pass",
+    "sound": "weak",
+    "save": "pass"
+  }
+}

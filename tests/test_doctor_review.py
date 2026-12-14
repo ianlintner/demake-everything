@@ -95,7 +95,7 @@ class TestProbeUnderHome(unittest.TestCase):
                                        "--json")
             self.assertEqual(rc, 2, err)
             data = json.loads(out)
-            self.assertEqual([p["status"] for p in data["packs"]], ["missing", "missing"])
+            self.assertEqual([p["status"] for p in data["packs"]], ["missing", "missing", "missing"])  # gameboy, gbc, snes
 
 
 class TestDoctorNetworkAndMalformedInput(unittest.TestCase):
