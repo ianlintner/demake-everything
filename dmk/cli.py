@@ -32,9 +32,16 @@ def targets_root(args: argparse.Namespace | None = None) -> Path:
 
 
 def cmd_targets(args: argparse.Namespace) -> int:
+    from dmk.conformance import pack_status
+
+    show_all = getattr(args, "all", False)
     for path in sorted(targets_root(args).glob("*/platform.yaml")):
         plat = load_yaml(path)
-        print(f"{plat['id']:12s}  {plat['name']} ({plat['era']}) — {plat['toolchain']['name']}")
+        listed, reason = pack_status(path.parent)
+        if not listed and not show_all:
+            continue
+        status = f"  [{'conformant' if listed else 'unlisted: ' + reason}]" if show_all else ""
+        print(f"{plat['id']:12s}  {plat['name']} ({plat['era']}) — {plat['toolchain']['name']}{status}")
         for pid in plat.get("profiles", []):
             profile_path = path.parent / "profiles" / f"{pid}.yaml"
             if profile_path.is_file():
@@ -225,6 +232,48 @@ def cmd_qa(args: argparse.Namespace) -> int:
     return 0 if report.get("ok") else 1
 
 
+def cmd_new_target(args: argparse.Namespace) -> int:
+    from dmk.scaffold import new_target
+
+    root = Path(args.into).resolve() if args.into else targets_root(args)
+    profiles = [p for p in (args.profiles or "").split(",") if p]
+    try:
+        dest = new_target(args.id, root, paradigm=args.paradigm, artifact=args.artifact,
+                          profiles=profiles)
+    except FileExistsError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    print(f"Wrote {dest}")
+    return 0
+
+
+def cmd_conformance(args: argparse.Namespace) -> int:
+    from dmk.conformance import run_conformance
+
+    pack = targets_root(args) / args.target
+    if not (pack / "platform.yaml").is_file():
+        print(f"ERROR: target pack not found: {pack}", file=sys.stderr)
+        return 1
+    try:
+        results = run_conformance(pack)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:  # unreachable QA or transport errors: nothing is recorded
+        print(f"ERROR: QA run failed, nothing recorded: {exc}", file=sys.stderr)
+        return 2
+    ok = True
+    for result in results:
+        ok = ok and result["ok"]
+        probes = " ".join(f"{k}={v}" for k, v in result["probes"].items())
+        print(f"{'PASS' if result['ok'] else 'FAIL'}: {result['target']} [{result['profile'] or 'default'}] "
+              f"run={result['qa_run_id']} {probes}")
+    return 0 if ok else 1
+
+
 def cmd_migrate(args: argparse.Namespace) -> int:
     from dmk.migrate import upgrade
 
@@ -260,6 +309,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_targets = sub.add_parser("targets", help="List available retro Target Packs")
+    p_targets.add_argument("--all", action="store_true", help="Include unlisted packs, with status")
     p_targets.add_argument("--targets-dir", help="Override the target packs directory")
     p_targets.set_defaults(func=cmd_targets)
 
@@ -288,6 +338,20 @@ def main(argv: list[str] | None = None) -> int:
     p_qa.add_argument("--profile", help="Use this profile's QA script and artifact")
     p_qa.add_argument("--targets-dir", help="Override the target packs directory")
     p_qa.set_defaults(func=cmd_qa)
+
+    p_new = sub.add_parser("new-target", help="Write a new target pack from the template")
+    p_new.add_argument("id", help="Target id (lowercase letters, digits, hyphens)")
+    p_new.add_argument("--paradigm", default="tilemap", help="ui_paradigm (default: tilemap)")
+    p_new.add_argument("--artifact", default="rom:rom-image", help="KIND:FORMAT (default: rom:rom-image)")
+    p_new.add_argument("--profiles", help="Comma-separated display profile ids")
+    p_new.add_argument("--into", help="Write into this directory instead of targets/")
+    p_new.add_argument("--targets-dir", help="Override the target packs directory")
+    p_new.set_defaults(func=cmd_new_target)
+
+    p_conf = sub.add_parser("conformance", help="Build and QA a pack's skeleton; record the result")
+    p_conf.add_argument("target", help="Target pack id")
+    p_conf.add_argument("--targets-dir", help="Override the target packs directory")
+    p_conf.set_defaults(func=cmd_conformance)
 
     p_migrate = sub.add_parser("migrate", help="Upgrade a schema 1.0 IR file to 2.0")
     p_migrate.add_argument("file", help="Path to a schema 1.0 YAML file")

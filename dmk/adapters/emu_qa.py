@@ -44,6 +44,8 @@ def resolve_symbols(steps: list[dict[str, Any]], symbols: dict[str, int]) -> lis
         if not isinstance(ref, str) or ref.lower().startswith("0x") or ref.isdigit():
             return ref
         name, _, off = ref.partition("+")
+        if name not in symbols and "_" + name in symbols:
+            name = "_" + name  # C globals carry a leading underscore in GBDK symbol files
         if name not in symbols:
             raise KeyError(f"QA step references unknown symbol '{name}' (no entry in .sym file)")
         return hex(symbols[name] + (int(off, 0) if off else 0))
