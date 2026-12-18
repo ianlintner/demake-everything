@@ -19,16 +19,15 @@ _PARADIGMS: dict[str, dict[str, str]] = {
     "tilemap": {"display": "{width: 160, height: 144, max_colors: 4, ui_paradigm: tilemap}"},
     "bitmap": {"display": "{width: 320, height: 200, max_colors: 4, ui_paradigm: bitmap}"},
     "window_gui": {"display": "{width: 640, height: 480, max_colors: 16, ui_paradigm: window_gui}"},
-    "text_grid": {"display": "{columns: 40, rows: 25, charset: ascii, ui_paradigm: text_grid}", "keys": "1"},
-    "block_form": {"display": "{columns: 40, rows: 25, charset: ascii, ui_paradigm: block_form}", "keys": "1"},
+    "text_grid": {"display": "{columns: 40, rows: 25, charset: ascii, ui_paradigm: text_grid}",
+                  "keys": "1", "columns": "40", "charset": "ascii"},
+    "block_form": {"display": "{columns: 40, rows: 25, charset: ascii, ui_paradigm: block_form}",
+                   "keys": "1", "columns": "40", "charset": "ascii"},
     "line_printer": {
         "display": "{columns: 72, charset: ascii-upper, ui_paradigm: line_printer}",
-        "keys": "1",
+        "keys": "1", "columns": "72", "charset": "ascii-upper",
         "artifact": "transcript:tty-text",
         "timing": _LINE_PRINTER_TIMING,
-        "ext": ".txt",
-        "verifier": "transcript_text",
-        "limits": "{max_columns: 72, charset: ascii-upper}",
     },
 }
 
@@ -51,10 +50,16 @@ def _values(target_id: str, paradigm: str, artifact: str) -> dict[str, str]:
     line_printer = paradigm == "line_printer"
     ext = ".txt" if kind == "transcript" else ".bin"
     verifier = "transcript_text" if kind == "transcript" else "size_only"
-    if line_printer:
-        limits = spec["limits"]
-    elif kind == "transcript":
-        limits = "{max_columns: 72, charset: ascii-upper}"
+    if kind == "transcript":
+        # Width and charset come from the paradigm's own display, not from a
+        # line_printer constant: a text_grid transcript has 40 columns / ascii.
+        width = re.search(r"\bwidth: (\d+)", spec["display"])
+        columns = spec.get("columns") or (width.group(1) if width else None)
+        charset = spec.get("charset")
+        fields = [f"max_columns: {columns}"] if columns else []
+        if charset:
+            fields.append(f"charset: {charset}")
+        limits = "{" + ", ".join(fields) + "}" if fields else "{max_lines: 200}"
     else:
         limits = "{max_kb: 32}"
     return {
@@ -67,6 +72,7 @@ def _values(target_id: str, paradigm: str, artifact: str) -> dict[str, str]:
         "artifact_format": fmt,
         "artifact_ext": ext,
         "artifact_verifier": verifier,
+        "artifact_path": f"build/conformance{ext}",
         "artifact_limits": limits,
         "timing": spec.get("timing", _DEFAULT_TIMING),
         "timing_sources": "- `timing.chars_per_second`: TODO placeholder rate; cite the device clock before shipping"
@@ -137,10 +143,16 @@ def new_target(target_id: str, root: Path, paradigm: str = "tilemap",
         quoted = ", ".join(f'"{pid}"' for pid in profiles)
         text += f'profiles: [{quoted}]\ndefault_profile: "{profiles[0]}"\n'
         platform.write_text(text, encoding="utf-8")
-        # One skeleton per profile: the plan selects them all and each gets its own path.
+        # One skeleton per profile: insert {profile} into whichever artifact
+        # path the paradigm's template declared (.bin for ROM-era packs,
+        # .txt for line_printer transcripts).
         plan_path = dest / "conformance" / "demake-plan.yaml"
         plan_text = plan_path.read_text(encoding="utf-8")
-        plan_text = plan_text.replace("build/conformance.bin", "build/conformance-{profile}.bin")
+        plan_text = re.sub(
+            r'(path: "build/conformance)([^"]*)(")',
+            lambda m: f'{m.group(1)}-{{profile}}{m.group(2)}{m.group(3)}',
+            plan_text, count=1,
+        )
         plan_text = plan_text.replace("artifacts:\n", f"profiles: [{quoted}]\nartifacts:\n", 1)
         plan_path.write_text(plan_text, encoding="utf-8")
     return dest

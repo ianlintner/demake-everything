@@ -4,7 +4,7 @@ title: "{{id}} conformance skeleton"
 source_id: conformance-probe
 target_id: "{{id}}"
 artifacts:
-  - {kind: transcript, format: tty-text, path: "build/conformance.txt"}
+  - {kind: transcript, format: tty-text, path: "{{artifact_path}}"}
 controls:
   - {{control}}
 screens:
@@ -17,6 +17,7 @@ dispositions:
   - {feature_id: sound, action: keep, rationale: "Every pack with a sound source must use it."}
   - {feature_id: save, action: keep, rationale: "Every pack with storage must save."}
 qa_script:
+  # The keyboard is case: upper_only: typing "a" prints "A".
   - {expect: "READY", within_s: 5, probe: boots}
   - {type: "{{probe_input}}\r"}
   - {expect: "{{probe_input_text}}", within_s: 5, probe: input}

@@ -73,6 +73,32 @@ class TestLinePrinterScaffold(unittest.TestCase):
             self.assertIn("transcript", err.lower())
             self.assertFalse((Path(tmp) / "lp-bad").exists())
 
+    def test_every_paradigm_scaffolds_valid_packs_with_profiles(self) -> None:
+        """The {profile} placeholder must be inserted for any artifact path."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for paradigm in sorted(_PARADIGMS):
+                with self.subTest(paradigm=paradigm):
+                    target_id = "pr-" + paradigm.replace("_", "-")
+                    rc, _, err = run_cli("new-target", target_id, "--paradigm", paradigm,
+                                         "--profiles", "p1,p2", "--into", tmp)
+                    self.assertEqual(rc, 0, err)
+                    res = validate_demake(root / target_id / "conformance", targets_dir=root)
+                    self.assertTrue(res.ok, res.errors)
+
+    def test_every_paradigm_scaffolds_a_transcript_artifact_validly(self) -> None:
+        """Transcript limits must come from the paradigm's own display."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for paradigm in sorted(_PARADIGMS):
+                with self.subTest(paradigm=paradigm):
+                    target_id = "t-" + paradigm.replace("_", "-")
+                    rc, _, err = run_cli("new-target", target_id, "--paradigm", paradigm,
+                                         "--artifact", "transcript:tty-text", "--into", tmp)
+                    self.assertEqual(rc, 0, err)
+                    res = validate_demake(root / target_id / "conformance", targets_dir=root)
+                    self.assertTrue(res.ok, res.errors)
+
     def test_every_offered_paradigm_scaffolds_a_valid_pack(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

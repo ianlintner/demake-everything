@@ -4,7 +4,7 @@ title: "{{id}} conformance skeleton"
 source_id: conformance-probe
 target_id: "{{id}}"
 artifacts:
-  - {kind: {{artifact_kind}}, format: {{artifact_format}}, path: "build/conformance.bin"}
+  - {kind: {{artifact_kind}}, format: {{artifact_format}}, path: "{{artifact_path}}"}
 controls:
   - {{control}}
 screens:
