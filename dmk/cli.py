@@ -20,6 +20,7 @@ from dmk.validator import (load_showcase_ir, load_target_platform,
 from dmk import validator as validator_module
 from dmk.verifiers import get_verifier
 from dmk.web import build_web_showcase
+from dmk.wiki import build_wiki, check_wiki
 
 # Backwards-compatible alias; command code reads validator.TARGETS_DIR via
 # targets_root() so custom target roots work without patching this name.
@@ -332,10 +333,52 @@ def cmd_migrate(args: argparse.Namespace) -> int:
 
 def cmd_web(args: argparse.Namespace) -> int:
     out_dir = Path(args.output).resolve()
-    manifest = build_web_showcase(out_dir)
+    try:
+        collected: list[str] = []
+        manifest = build_web_showcase(
+            out_dir, showcases_dir=Path(args.showcases_dir).resolve() if getattr(args, "showcases_dir", None) else None,
+            targets_dir=targets_root(args), warnings=collected,
+        )
+    except (ValueError, yaml.YAMLError, json.JSONDecodeError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    for warning in dict.fromkeys(collected):
+        print(f"WARNING: {warning}", file=sys.stderr)
     names = ", ".join(s["title"] for s in manifest["showcases"])
     print(f"WEB OK: {out_dir} ({len(manifest['showcases'])} showcases: {names})")
     return 0
+
+
+def cmd_wiki(args: argparse.Namespace) -> int:
+    explicit = bool(args.output)
+    out_dir = Path(args.output or "site").resolve()
+    targets = targets_root(args)
+    showcases = (Path(args.showcases_dir).resolve()
+                 if getattr(args, "showcases_dir", None) else validator_module.REPO_ROOT / "showcases")
+    try:
+        if not args.check:
+            result = build_wiki(out_dir, targets_dir=targets, showcases_dir=showcases)
+            for warning in dict.fromkeys(result["warnings"]):
+                print(f"WARNING: {warning}", file=sys.stderr)
+            print(f"WIKI OK: {out_dir / 'wiki'} ({len(result['pages'])} pages)")
+            return 0
+        if explicit:
+            errors = check_wiki(out_dir, targets_dir=targets, showcases_dir=showcases)
+        else:
+            import tempfile
+            with tempfile.TemporaryDirectory() as tmp:
+                site_dir = Path(tmp) / "site"
+                build_web_showcase(site_dir, showcases_dir=showcases, targets_dir=targets)
+                errors = check_wiki(site_dir, targets_dir=targets, showcases_dir=showcases)
+        for error in errors:
+            print(f"ERROR: {error}", file=sys.stderr)
+        if errors:
+            return 1
+        print("WIKI CHECK OK")
+        return 0
+    except (ValueError, yaml.YAMLError, json.JSONDecodeError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -407,7 +450,16 @@ def main(argv: list[str] | None = None) -> int:
 
     p_web = sub.add_parser("web", help="Build playable static Game Boy web showcase bundle")
     p_web.add_argument("-o", "--output", default="site", help="Output directory (default: site)")
+    p_web.add_argument("--targets-dir", help="Override the target packs directory")
+    p_web.add_argument("--showcases-dir", help="Override the showcases directory")
     p_web.set_defaults(func=cmd_web)
+
+    p_wiki = sub.add_parser("wiki", help="Build or strictly check the generated platform wiki")
+    p_wiki.add_argument("-o", "--output", help="Site directory (default: site)")
+    p_wiki.add_argument("--check", action="store_true", help="Strictly check a complete site")
+    p_wiki.add_argument("--targets-dir", help="Override the target packs directory")
+    p_wiki.add_argument("--showcases-dir", help="Override the showcases directory")
+    p_wiki.set_defaults(func=cmd_wiki, output_explicit=False)
 
     args = parser.parse_args(argv)
     return args.func(args)
