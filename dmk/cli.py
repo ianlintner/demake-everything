@@ -378,7 +378,8 @@ def main(argv: list[str] | None = None) -> int:
     p_new = sub.add_parser("new-target", help="Write a new target pack from the template")
     p_new.add_argument("id", help="Target id (lowercase letters, digits, hyphens)")
     p_new.add_argument("--paradigm", default="tilemap", help="ui_paradigm (default: tilemap)")
-    p_new.add_argument("--artifact", default="rom:rom-image", help="KIND:FORMAT (default: rom:rom-image)")
+    p_new.add_argument("--artifact", default=None,
+                       help="KIND:FORMAT (default: per-paradigm, transcript for line_printer)")
     p_new.add_argument("--profiles", help="Comma-separated display profile ids")
     p_new.add_argument("--into", help="Write into this directory instead of targets/")
     p_new.add_argument("--targets-dir", help="Override the target packs directory")

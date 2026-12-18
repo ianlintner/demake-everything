@@ -86,6 +86,16 @@ def validate_artifacts(plan_artifacts: list[Mapping[str, Any]],
     return errors
 
 
+def validate_line_printer_artifacts(plan_artifacts: list[Mapping[str, Any]],
+                                    platform_artifacts: list[Mapping[str, Any]]) -> list[str]:
+    """A line_printer plan must produce a transcript (SPEC-V2 section 2)."""
+    if any(a.get("kind") == "transcript" for a in plan_artifacts):
+        return []
+    available = ", ".join(sorted({str(a.get("kind")) for a in platform_artifacts})) or "none"
+    return [f"artifacts: line_printer plans must produce a transcript "
+            f"(platform offers: {available})"]
+
+
 def first_rom(artifacts: list[Mapping[str, Any]]) -> Mapping[str, Any] | None:
     """The first ROM entry, for the QA path today (SPEC-V2 section 7)."""
     return next((a for a in artifacts if a.get("kind") == "rom"), None)

@@ -170,7 +170,9 @@ def _charset_characters(charset: str) -> set[str] | None:
     if charset == "ascii":
         return ascii_set
     if charset == "ascii-upper":
-        return set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;-!?\r\n")
+        # SPEC-V2 section 2: ASCII codes 32 to 95 inclusive, plus CR and LF.
+        # This includes / @ _ ~, which the period keyboard can type.
+        return {chr(c) for c in range(32, 96)} | {"\r", "\n"}
     if charset == "cp437":
         # Every byte of CP437 is printable, including its extended Latin block.
         return {bytes([b]).decode("cp437") for b in range(32, 256)} | {"\r", "\n", "\t"}

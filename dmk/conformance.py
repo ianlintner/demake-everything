@@ -244,7 +244,8 @@ def run_conformance(pack_dir: Path, qa: Callable[..., dict[str, Any]] | None = N
     build = build or default_build
     platform = load_yaml(pack_dir / "platform.yaml")
     conformance = pack_dir / "conformance"
-    check = validate_demake(conformance, targets_dir=pack_dir.parent)
+    check = validate_demake(conformance, targets_dir=pack_dir.parent,
+                            conformance_required=True)
     if not check.ok:
         raise ValueError("conformance plan invalid: " + "; ".join(check.errors))
     plan = load_yaml(conformance / "demake-plan.yaml")

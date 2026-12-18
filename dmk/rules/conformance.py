@@ -7,7 +7,7 @@ from typing import Any, Mapping
 PROBES = ("builds", "boots", "input", "draws", "sound", "save")
 # `builds` is evidenced by `dmk build`, not by a QA step, so plans tag only these.
 STEP_PROBES = ("boots", "input", "draws", "sound", "save")
-ASSERTION_KEYS = ("assert_ram", "assert_text", "expect")
+ASSERTION_KEYS = ("assert_ram", "assert_text", "expect", "expect_bell")
 # Steps that act on the program as a user would; `wait` and `capture` do not.
 STIMULUS_KEYS = ("hold", "press", "type", "key", "keys")
 FRAMES_PER_SECOND = 60
@@ -96,7 +96,78 @@ def _input_errors(script: list[Mapping[str, Any]], tagged: dict[str, list[int]],
     return []
 
 
-def validate_conformance_plan(plan: Mapping[str, Any], platform: Mapping[str, Any]) -> list[str]:
+TRANSCRIPT_STEP_KEYS = frozenset({"type", "expect", "expect_bell", "within_s", "probe", "reset"})
+TRANSCRIPT_PROBES = ("boots", "input", "draws", "sound", "save")
+
+
+def validate_line_printer_script(script: list[Mapping[str, Any]],
+                                  platform: Mapping[str, Any]) -> list[str]:
+    """Static transcript-only step and probe-evidence rules (SPEC-V2 section 4)."""
+    errors: list[str] = []
+    for index, step in enumerate(script):
+        # `reset: true` is a transcript step because section 5 needs it for save.
+        if set(step) == {"reset"} and step.get("reset") is True:
+            continue
+        if not (set(step) & {"type", "expect", "expect_bell"}):
+            bad_keys = sorted(set(step) - {"probe"})
+            first_key = bad_keys[0] if bad_keys else "?"
+            errors.append(
+                f"qa_script[{index}].{first_key}: line_printer plans use transcript steps only "
+                f"(type, expect, expect_bell, within_s, probe, reset: true); "
+                f"frame key(s) {', '.join(bad_keys) or 'unknown'} are not allowed here"
+            )
+            continue
+        extra = set(step) - TRANSCRIPT_STEP_KEYS
+        if extra:
+            named = ", ".join(sorted(extra))
+            errors.append(f"qa_script[{index}].{sorted(extra)[0]}: line_printer transcript step "
+                          f"may only use type, expect, expect_bell, within_s, probe, reset; "
+                          f"frame key(s) {named} are not allowed here")
+    tagged: dict[str, list[int]] = {}
+    for index, step in enumerate(script):
+        tag = step.get("probe")
+        if tag in TRANSCRIPT_PROBES:
+            tagged.setdefault(tag, []).append(index)
+    for index in tagged.get("sound", []):
+        if script[index].get("expect_bell") is not True:
+            errors.append(f"probe 'sound': a line_printer plan needs expect_bell: true as evidence")
+    for index in tagged.get("draws", []):
+        if "expect" not in script[index]:
+            errors.append(f"probe 'draws': a line_printer plan needs an expect as evidence")
+    for index in tagged.get("input", []):
+        if "expect" not in script[index]:
+            errors.append(f"probe 'input': a line_printer plan needs an expect as evidence")
+    boot_limit = platform.get("timing", {}).get("boot_seconds")
+    for index in tagged.get("boots", []):
+        step = script[index]
+        if "expect" not in step or "within_s" not in step:
+            errors.append("probe 'boots': a line_printer plan needs an expect with within_s")
+        elif boot_limit is not None and step["within_s"] > boot_limit:
+            errors.append(f"probe 'boots': within_s {step['within_s']} exceeds "
+                          f"boot_seconds {boot_limit}")
+    for index in tagged.get("save", []):
+        if "expect" not in script[index]:
+            continue
+        # The evidence is a sequence: type, reset: true, expect (SPEC-V2 section 5).
+        typed = [i for i in range(index) if "type" in script[i]]
+        resets = [i for i in range(index) if set(script[i]) == {"reset"}
+                  and script[i].get("reset") is True]
+        if not typed or not resets or max(resets) < max(typed):
+            errors.append("probe 'save': a line_printer plan needs a type step, then reset: true, "
+                          "then an expect")
+        elif index < max(resets):
+            errors.append("probe 'save': the expect must come after reset: true")
+    return errors
+
+
+def validate_conformance_plan(plan: Mapping[str, Any], platform: Mapping[str, Any],
+                              require_all: bool = True) -> list[str]:
+    """Check probe tags and, for conformance plans, coverage of all six probes.
+
+    A ``probe:`` tag is never decorative: in any plan the tagged step must
+    carry the evidence section 5 requires for that probe (SPEC-V2 section 5).
+    Only conformance plans must cover all six probes.
+    """
     errors: list[str] = []
     script = list(plan.get("qa_script", []))
     not_applicable = dict(plan.get("not_applicable", {}))
@@ -121,9 +192,13 @@ def validate_conformance_plan(plan: Mapping[str, Any], platform: Mapping[str, An
         tagged.setdefault(tag, []).append(index)
 
     for probe in STEP_PROBES:
+        indexes = tagged.get(probe, [])
+        if not require_all and not indexes:
+            # Outside a conformance plan an absent probe needs no coverage,
+            # but any present tag is still checked below.
+            continue
         if probe in not_applicable:
             continue
-        indexes = tagged.get(probe, [])
         if not indexes:
             errors.append(f"probe '{probe}': no step in qa_script is tagged probe: {probe}")
             continue
