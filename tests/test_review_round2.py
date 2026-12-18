@@ -116,6 +116,17 @@ class TestTranscriptBudgetEnforcement(unittest.TestCase):
         plan["artifacts"] = [{"kind": "transcript", "format": "tty-text",
                               "path": "build/out.txt", "budget": {"max_seconds": 60}}]
         plan["timing_budget"] = {"max_session_seconds": 1}
+        # A line_printer plan uses transcript steps only (SPEC-V2 section 4).
+        plan["qa_script"] = [
+            {"expect": "READY", "within_s": 1, "probe": "boots"},
+            {"type": "X"},
+            {"expect": "X", "within_s": 1, "probe": "input"},
+            {"expect": "DRAWN", "probe": "draws"},
+            {"expect_bell": True, "probe": "sound"},
+            {"type": "SAVE"},
+            {"reset": True},
+            {"expect": "42", "probe": "save"},
+        ]
         plan_path.write_text(yaml.safe_dump(plan, sort_keys=False), encoding="utf-8")
         source_path = showcase / "source-spec.yaml"
         source = yaml.safe_load(source_path.read_text(encoding="utf-8"))

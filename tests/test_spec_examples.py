@@ -2,19 +2,11 @@
 from __future__ import annotations
 
 import json
-import re
 import unittest
-from pathlib import Path
 
 import yaml
 
-SPEC = Path(__file__).resolve().parent.parent / "docs" / "SPEC-V2.md"
-FENCE = re.compile(r"^```([A-Za-z0-9_-]*)[^\n]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
-
-
-def fenced_blocks(text: str) -> list[tuple[str, int, str]]:
-    """Return (language, starting line, body) for every fenced block."""
-    return [(m.group(1).lower(), text.count("\n", 0, m.start()) + 1, m.group(2)) for m in FENCE.finditer(text)]
+from tests.spec_examples import SPEC, example_83, example_documents, fenced_blocks
 
 
 class TestSpecExamples(unittest.TestCase):
@@ -53,6 +45,15 @@ class TestSpecExamples(unittest.TestCase):
         self.assertEqual([(lang, line) for lang, line, _ in blocks], [("yaml", 2)])
         with self.assertRaises(yaml.YAMLError):
             list(yaml.safe_load_all(blocks[0][2]))
+
+    def test_helper_reads_section_83_documents(self) -> None:
+        platform, plan = example_83(self.text)
+        self.assertEqual(platform["display"]["ui_paradigm"], "line_printer")
+        self.assertEqual(platform["display"]["columns"], 72)
+        self.assertEqual(platform["display"]["charset"], "ascii-upper")
+        self.assertEqual(plan["id"], "agent-chat-tty")
+        self.assertEqual(plan["artifacts"][0]["budget"]["max_columns"], 72)
+        self.assertEqual(len(example_documents("8.3", self.text)), 2)
 
 
 if __name__ == "__main__":

@@ -121,6 +121,9 @@ by `if`/`then` in the schema; the other rules are in the validator.
 }
 ```
 
+`ascii-upper` means ASCII codes 32 to 95 inclusive (space through `_`), plus CR and
+LF; lower-case letters, `` ` ``, `{` and TAB are not in it.
+
 Capability enums gain values the new targets need: `filesystem` adds `tape` and `paper_tape`; `pointer`
 adds `lightpen` and `touch`. No enum value is removed.
 
@@ -454,7 +457,9 @@ qa_script:
 ```
 
 Each probe needs at least one step tagged with it that carries an assertion (`capture` with non-blank
-counts for `draws`). `dmk conformance <id>` builds, runs QA once per profile, and writes
+counts for `draws`). The six-probe requirement applies to conformance plans only; in other plans a
+`probe:` tag is still a claim of evidence and the tagged step must carry the evidence this table
+requires for that probe. `dmk conformance <id>` builds, runs QA once per profile, and writes
 `conformance/results/<profile or default>.json`:
 
 ```json

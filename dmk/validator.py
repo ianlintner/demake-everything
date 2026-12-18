@@ -10,8 +10,10 @@ import jsonschema
 import yaml
 
 from dmk.migrate import upgrade
-from dmk.rules.artifacts import first_rom, validate_artifacts
-from dmk.rules.conformance import validate_conformance_plan
+from dmk.rules.artifacts import (first_rom, validate_artifacts,
+                                  validate_line_printer_artifacts)
+from dmk.rules.conformance import (validate_conformance_plan,
+                                    validate_line_printer_script)
 from dmk.rules.input import validate_controls
 from dmk.rules.profiles import (effective_platform, load_profiles,
                                 selected_profiles, validate_build_env)
@@ -122,7 +124,8 @@ def load_target_platform(target_id: str, targets_dir: Path | None = None,
 
 def _validate_single(source: dict[str, Any], plan: dict[str, Any],
                      platform: dict[str, Any], errors: list[str],
-                     warnings: list[str]) -> dict[str, Any]:
+                     warnings: list[str],
+                     conformance_required: bool = False) -> dict[str, Any]:
     """Validate one source/plan against one (possibly profile-merged) platform."""
     label = f"targets/{platform['id']}/platform.yaml"
     prefix = f"[{platform['profile']}] " if "profile" in platform else ""
@@ -138,13 +141,23 @@ def _validate_single(source: dict[str, Any], plan: dict[str, Any],
         plan.get("artifacts", []), platform.get("artifacts", []), platform.get("display", {}),
         plan=plan,
     ))
+    line_printer = platform.get("display", {}).get("ui_paradigm") == "line_printer"
+    if line_printer:
+        errors.extend(prefix + e for e in validate_line_printer_artifacts(
+            plan.get("artifacts", []), platform.get("artifacts", [])))
     errors.extend(prefix + e for e in validate_controls(plan.get("controls", []), platform))
     errors.extend(prefix + e for e in validate_timing(platform, plan))
     script = plan.get("qa_script", [])
     if "profile" in platform:
         script = plan.get("qa_script_by_profile", {}).get(platform["profile"], script)
-    if "not_applicable" in plan or any("probe" in s for s in script):
-        errors.extend(prefix + e for e in validate_conformance_plan({**plan, "qa_script": script}, platform))
+    if line_printer:
+        errors.extend(prefix + e for e in validate_line_printer_script(script, platform))
+    is_conformance = (conformance_required
+                      or plan.get("source_id") == "conformance-probe"
+                      or "not_applicable" in plan)
+    if is_conformance or any("probe" in s for s in script):
+        errors.extend(prefix + e for e in validate_conformance_plan(
+            {**plan, "qa_script": script}, platform, require_all=is_conformance))
 
     # Feature coverage & era capability rules
     features_by_id = {f["id"]: f for f in source["features"]}
@@ -208,8 +221,12 @@ def _validate_single(source: dict[str, Any], plan: dict[str, Any],
 
 
 def validate_demake(showcase_dir: Path, targets_dir: Path | None = None,
-                    profile_id: str | None = None) -> ValidationResult:
+                    profile_id: str | None = None,
+                    conformance_required: bool = False) -> ValidationResult:
     """Run deterministic checks on a showcase, once per selected profile.
+
+    ``conformance_required`` is set by `dmk conformance`: its plan is always a
+    conformance plan, even without a source_id/not_applicable marker.
 
     Packs without profiles behave as before; plans with profiles are checked
     against each selected profile's effective platform (SPEC-V2 section 2).
@@ -296,7 +313,8 @@ def validate_demake(showcase_dir: Path, targets_dir: Path | None = None,
             continue
         if profile_ids:
             errors.extend(validate_schema(platform, "platform-spec", label))
-        current = _validate_single(source, plan, platform, errors, warnings)
+        current = _validate_single(source, plan, platform, errors, warnings,
+                                   conformance_required=conformance_required)
         if profile_ids and not summary:
             summary = current
         elif not profile_ids:
