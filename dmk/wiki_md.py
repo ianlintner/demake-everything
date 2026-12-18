@@ -20,13 +20,16 @@ _LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 def _safe_url(url: str) -> bool:
     """Relative URLs and a small allowlist of absolute schemes are safe."""
     stripped = url.strip()
-    if not stripped or stripped.startswith(("#", "//")):
-        # Protocol-relative URLs are absolute destinations; treat them as http.
-        return not stripped.startswith("//") if stripped else True
+    if not stripped:
+        return True
+    if stripped.startswith("#"):
+        return True
+    if stripped.startswith(("/", "\\", "//")):
+        return False
     parts = urlsplit(stripped)
-    if parts.scheme:
+    if parts.scheme or parts.netloc:
         return parts.scheme.lower() in _SAFE_SCHEMES
-    return not stripped.startswith("/") or not stripped.startswith("\\\\")
+    return True
 
 
 def _inline(text: str) -> str:

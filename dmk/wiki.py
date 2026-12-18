@@ -160,8 +160,45 @@ def pack_containment_errors(pack_dir: Path, targets_dir: Path) -> list[str]:
         check(f"conformance/results/{pid}.json", f"conformance/results/{pid}.json")
     check("conformance/results/default.json", "conformance/results/default.json")
 
-    for field in ("profiles", "artifacts"):
-        pass  # declarations are validated below from their owning documents
+    def check_artifacts(doc: Any, where: str, root: Path) -> None:
+        """Validate all artifact path fields in one document before any read."""
+        if not isinstance(doc, Mapping):
+            errors.append(f"{label} {where}: expected a YAML mapping")
+            return
+        entries = doc.get("artifacts") or []
+        if isinstance(entries, Mapping):
+            entries = [entries]  # v1 plan's single ``artifact`` mapping
+        if not isinstance(entries, list):
+            errors.append(f"{label} {where}: artifacts must be a list")
+            return
+        for i, artifact in enumerate(entries):
+            if not isinstance(artifact, Mapping):
+                errors.append(f"{label} {where}: artifacts[{i}] must be a mapping")
+                continue
+            for key in ("path", "rom_path"):
+                if key not in artifact:
+                    continue
+                value = artifact[key]
+                if not isinstance(value, str) or not value:
+                    errors.append(f"{label} {where}: artifacts[{i}].{key} invalid")
+                    continue
+                ids: list[str | None] = [None] if not profile_ids else [
+                    p if isinstance(p, str) else None for p in profile_ids
+                ]
+                for pid in ids:
+                    expanded = value.replace("{profile}", str(pid or "default"))
+                    if "{profile}" in expanded or not _safe_slug(pid or "default"):
+                        errors.append(
+                            f"{label} {where}: artifacts[{i}].{key} has an unsafe profile"
+                        )
+                        continue
+                    try:
+                        _join_inside(root, expanded,
+                                     f"{label} {where} artifacts[{i}].{key}")
+                    except ValueError as exc:
+                        errors.append(str(exc))
+
+    check_artifacts(raw, "platform.yaml", pack)
     for source in ("conformance/demake-plan.yaml", "conformance/source-spec.yaml"):
         path = pack / source
         if not path.is_file():
@@ -171,35 +208,9 @@ def pack_containment_errors(pack_dir: Path, targets_dir: Path) -> list[str]:
         except (OSError, UnicodeError, yaml.YAMLError, ValueError) as exc:
             errors.append(f"{label} {source}: cannot read YAML: {exc}")
             continue
-        if not isinstance(doc, dict):
-            errors.append(f"{label} {source}: expected a YAML mapping")
-            continue
-        for i, artifact in enumerate(doc.get("artifacts") or []):
-            if not isinstance(artifact, dict):
-                errors.append(f"{label} {source}: artifacts[{i}] must be a mapping")
-                continue
-            for key in ("path", "rom_path"):
-                if key not in artifact:
-                    continue
-                value = artifact[key]
-                if not isinstance(value, str) or not value:
-                    errors.append(f"{label} {source}: artifacts[{i}].{key} invalid")
-                    continue
-                for pid in ([None] if not profile_ids else list(profile_ids)):
-                    expanded = value.replace("{profile}", str(pid or "default"))
-                    if "{profile}" in expanded:
-                        errors.append(
-                            f"{label} {source}: artifacts[{i}].{key} has an unsafe profile"
-                        )
-                        continue
-                    if source.endswith("demake-plan.yaml"):
-                        where = f"conformance/artifacts[{i}].{key}"
-                        try:
-                            _join_inside(pack / "conformance", expanded, f"{label} {where}")
-                        except ValueError as exc:
-                            errors.append(str(exc))
-                    else:
-                        check(f"conformance/{expanded}", f"conformance/{expanded}")
+        check_artifacts(doc, source, pack / "conformance")
+        if isinstance(doc, Mapping) and isinstance(doc.get("artifact"), Mapping):
+            check_artifacts({"artifacts": [doc["artifact"]]}, source, pack / "conformance")
     return errors
 
 
@@ -586,7 +597,8 @@ def _pack_page(pack: Path, base: dict[str, Any] | None, local_errors: list[str],
     input_rows = [[k, (inputs.get(k) if isinstance(inputs, Mapping) else None)
                    or "Not specified"] for k in ("buttons", "keyboard", "pointer")]
     caps = base.get("capabilities") or {}
-    cap_rows = [[k, caps.get(k, "Not specified")] for k in (
+    cap_rows = [[k, caps.get(k, "Not specified") if isinstance(caps, Mapping)
+                 else "Not specified"] for k in (
         "network", "auth", "pointer", "keyboard_full", "filesystem", "database",
         "realtime_clock", "gpu_3d", "high_res_text", "audio_voice",
         "multitasking", "browser_dom",
@@ -654,7 +666,11 @@ def _expected_routes(packs: list[Path]) -> set[str]:
 def build_wiki(out_dir: Path, targets_dir: Path | None = None,
                showcases_dir: Path | None = None, manifest: dict[str, Any] | None = None,
                *, catalog_path: Path | None = None) -> dict[str, list[str]]:
-    """Rebuild only ``<out_dir>/wiki/`` and return relative pages and warnings."""
+    """Rebuild only ``<out_dir>/wiki/`` and return relative pages and warnings.
+
+    ``catalog_path`` is a compatibility-only argument kept for the G1 API;
+    stage 1 has no feature catalogue and never reads it.
+    """
     out = Path(out_dir)
     targets = Path(targets_dir) if targets_dir is not None else out.parent / "targets"
     showcases = Path(showcases_dir) if showcases_dir is not None else out.parent / "showcases"
@@ -721,28 +737,70 @@ def build_wiki(out_dir: Path, targets_dir: Path | None = None,
     return {"pages": sorted(pages), "warnings": local_warnings}
 
 
+_ATTR_RE = re.compile(
+    r"""(?is)\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"""
+)
+_SAFE_LINK_SCHEMES = frozenset({"http", "https", "mailto", "data"})
+
+
 def _href_targets(text: str) -> list[str]:
-    """Collect local href/src targets from generated HTML, ignoring safe URLs."""
+    """Collect every local-or-unsafe href/src destination from generated HTML.
+
+    Both quote styles, unquoted attributes and case-insensitive markup are
+    handled: a check that misses one quoting style is not a check.
+    """
     found: list[str] = []
-    for match in re.finditer(r'\b(?:href|src)\s*=\s*"([^"]*)"', text):
-        url = match.group(1).strip()
+    for match in _ATTR_RE.finditer(text):
+        url = next((g for g in match.groups() if g is not None), "")
+        url = url.strip()
         if not url or url.startswith("#"):
             continue
         parts = urlsplit(url)
-        if parts.scheme or parts.netloc:
+        if parts.scheme.lower() in _SAFE_LINK_SCHEMES:
             continue
-        raw = unquote(parts.path)
-        if raw.startswith("/") or ".." in PurePosixPath(raw).parts:
-            found.append(url)
-            continue
-        found.append(raw)
+        found.append(url)
     return found
+
+
+def _unsafe_link_target(target: str) -> bool:
+    """True for absolute, scheme-based or backslash-separated link targets.
+
+    Relative ``..`` segments are resolved by the caller: they are safe when
+    they stay inside the output tree and unsafe when they escape it.
+    """
+    url = target.strip()
+    parts = urlsplit(url)
+    if parts.scheme or parts.netloc or url.startswith(("/", "\\")):
+        return True
+    decoded = unquote(parts.path)
+    return decoded.startswith(("/", "\\")) or "\\" in decoded
+
+
+def _check_links(out: Path, rel: str, path: Path, errors: list[str]) -> None:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        errors.append(f"{rel}: cannot read for link check: {exc}")
+        return
+    for target in _href_targets(text):
+        if _unsafe_link_target(target):
+            errors.append(f"{rel}: unsafe link target: {target}")
+            continue
+        decoded = unquote(urlsplit(target).path)
+        candidate = (path.parent / decoded).resolve()
+        if not candidate.is_relative_to(out.resolve()):
+            errors.append(f"{rel}: link escapes output directory: {target}")
+        elif not candidate.exists():
+            errors.append(f"{rel}: dangling local link: {target}")
 
 
 def check_wiki(out_dir: Path, targets_dir: Path | None = None,
                showcases_dir: Path | None = None, *,
                catalog_path: Path | None = None) -> list[str]:
-    """Validate a complete generated site strictly for the current WIKI_STAGE."""
+    """Validate a complete generated site strictly for the current WIKI_STAGE.
+
+    ``catalog_path`` is compatibility-only: stage 1 has no feature catalogue.
+    """
     errors: list[str] = []
     out = Path(out_dir)
     targets = Path(targets_dir) if targets_dir is not None else out.parent / "targets"
@@ -825,30 +883,9 @@ def check_wiki(out_dir: Path, targets_dir: Path | None = None,
         )
 
     for rel in sorted(actual):
-        path = out / rel
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeError) as exc:
-            errors.append(f"{rel}: cannot read for link check: {exc}")
-            continue
-        for target in _href_targets(text):
-            candidate = (path.parent / target).resolve()
-            if not candidate.is_relative_to(out.resolve()):
-                errors.append(f"{rel}: link escapes output directory: {target}")
-            elif not candidate.exists():
-                errors.append(f"{rel}: dangling local link: {target}")
+        _check_links(out, rel, out / rel, errors)
     for rel in ("index.html", "style.css", "manifest.json"):
         path = out / rel
-        if not path.is_file():
-            continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            continue
-        for target in _href_targets(text):
-            candidate = (path.parent / target).resolve()
-            if not candidate.is_relative_to(out.resolve()):
-                errors.append(f"{rel}: link escapes output directory: {target}")
-            elif not candidate.exists():
-                errors.append(f"{rel}: dangling local link: {target}")
+        if path.is_file() and rel not in actual:
+            _check_links(out, rel, path, errors)
     return errors

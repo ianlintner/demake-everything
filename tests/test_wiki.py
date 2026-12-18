@@ -64,6 +64,12 @@ class MarkdownTests(unittest.TestCase):
             self.assertIn("click", rendered)
         self.assertNotIn("<script", render_markdown("<script>bad()</script>"))
 
+    def test_backslash_and_absolute_links_drop_the_anchor(self) -> None:
+        for url in ("\\\\evil.invalid/x", "/absolute/path", "//evil.invalid/x"):
+            rendered = render_markdown(f"[click]({url})")
+            self.assertNotIn("<a", rendered, url)
+            self.assertIn("click", rendered)
+
 
 class WikiHelpersTests(unittest.TestCase):
     def test_showcase_sort_key_and_stage(self) -> None:
@@ -377,6 +383,41 @@ class ContainmentTests(_SiteCase):
         page = (self.site / "wiki/platforms/gameboy.html").read_text(encoding="utf-8")
         self.assertIn("Listing not evaluated (unsafe path)", page)
         self.assertTrue(result["warnings"])
+
+
+    def test_platform_yaml_artifact_paths_are_containment_checked(self) -> None:
+        pack = self.targets / "gameboy"
+        platform_path = pack / "platform.yaml"
+        doc = yaml.safe_load(platform_path.read_text(encoding="utf-8"))
+        self.assertEqual(pack_containment_errors(pack, self.targets), [])
+        for value in ("../../outside.gb", "/etc/passwd", "build/{profile}/../x.gb"):
+            doc["artifacts"][0]["path"] = value
+            _write(platform_path, yaml.safe_dump(doc, sort_keys=False))
+            errors = pack_containment_errors(pack, self.targets)
+            self.assertTrue(errors, value)
+            self.assertFalse(is_pack_listed(pack, targets_dir=self.targets))
+        # A traversal hidden behind an unsafe profile id must be rejected too.
+        doc["artifacts"][0]["path"] = "build/{profile}.gb"
+        doc["profiles"] = ["../../evil"]
+        _write(platform_path, yaml.safe_dump(doc, sort_keys=False))
+        self.assertTrue(pack_containment_errors(pack, self.targets))
+
+    def test_single_quoted_and_uppercase_unsafe_links_are_rejected(self) -> None:
+        self.web()
+        index = self.site / "wiki/index.html"
+        original = index.read_text(encoding="utf-8")
+        for link in ("../../outside", "/etc/passwd", "javascript:alert(1)",
+                     "\\\\evil.invalid/x", "%2e%2e/%2e%2e/outside"):
+            index.write_text(
+                original + f"\n<A HREF='{link}'>x</A><IMG SRC='{link}'>\n",
+                encoding="utf-8",
+            )
+            errors = self.check()
+            self.assertTrue(errors, link)
+            self.assertTrue(any("unsafe link" in e or "escapes" in e for e in errors),
+                            (link, errors))
+        index.write_text(original, encoding="utf-8")
+        self.assert_check_ok()
 
 
 class WarningTests(_SiteCase):
