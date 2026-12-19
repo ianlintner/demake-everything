@@ -15,6 +15,10 @@ How browser simulators ("rooms") are laid out and tested in the hub. The first o
     DOM, storage or the network. Time is a separate module (pacing) that is handed a clock function, so
     tests drive it with a fake one.
   - **View**: the only code that touches the DOM. It reads core state and reacts to the core's events.
+- In `web/tty/` the view is `room.js` and the page bootstrap is `main.js`; they are the only files allowed
+  to name `document`, `window` or `performance` (the layout test skips exactly those two). `main.js` owns the
+  clock (`performance.now`) and the frame loop and hands the clock to the pacer; the pacer, head plan and ink
+  model (`pacing.js`, `head.js`, `ink.js`) stay clockless and DOM-free and are tested in Node.
 - A page loads a room with `<script type="module">`. The existing classic scripts are not changed by this.
 
 ## Tests
