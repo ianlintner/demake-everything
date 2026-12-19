@@ -73,7 +73,7 @@ class MarkdownTests(unittest.TestCase):
 
 class WikiHelpersTests(unittest.TestCase):
     def test_showcase_sort_key_and_stage(self) -> None:
-        self.assertEqual(WIKI_STAGE, 2)
+        self.assertEqual(WIKI_STAGE, 3)
         self.assertEqual(_showcase_sort_key("blockcraft-snes"), (1, "blockcraft-snes"))
         self.assertEqual(_showcase_sort_key("blockcraft-gb"), (0, "blockcraft-gb"))
         self.assertEqual(_showcase_sort_key("aaa"), (9, "aaa"))

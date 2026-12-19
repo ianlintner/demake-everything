@@ -25,24 +25,60 @@ from dmk.validator import (load_showcase_ir, load_yaml, validate_demake,
                            validate_schema)
 from dmk.wiki_md import render_markdown
 
-WIKI_STAGE: int = 2
+WIKI_STAGE: int = 3
 
 # ``WIKI_STAGE`` is an internal implementation counter, not the roadmap's
 # ``G`` milestone number: stage 1 ships roadmap G1 (wiki pages), stage 2 ships
-# roadmap G3 (printable help cards).  Map the counter to the user-visible label
-# so the footer never claims a milestone that was not actually shipped.
-_WIKI_STAGE_LABEL: dict[int, str] = {1: "G1", 2: "G3"}
+# roadmap G3 (printable help cards), stage 3 ships roadmap A8/G2 (the feature
+# disposition matrix and the feature-death essays).  Map the counter to the
+# user-visible label so the footer never claims a milestone that was not
+# actually shipped.
+_WIKI_STAGE_LABEL: dict[int, str] = {1: "G1", 2: "G3", 3: "A8/G2"}
+
+# Capabilities in the order declared by schemas/source-spec.schema.json.
+# Read from the schema at runtime so the matrix cannot silently drift from it.
+_CAPABILITY_ORDER = (
+    "network", "auth", "pointer", "keyboard_full", "filesystem", "database",
+    "realtime_clock", "gpu_3d", "high_res_text", "audio_voice",
+    "multitasking", "browser_dom",
+)
+
+FEATURE_DEATH_PAGES = (
+    ("networking", "How Networking Dies"),
+    ("auth", "How Auth Dies"),
+    ("touch", "How Touch Dies"),
+    ("gpu", "How GPU Dies"),
+    ("notifications", "How Notifications Dies"),
+)
+
+
+def _capability_columns(schema_path: Path | None = None) -> list[str]:
+    """Return the 12 source-spec capability ids, in schema order."""
+    path = schema_path or (Path(__file__).resolve().parent.parent / "schemas"
+                           / "source-spec.schema.json")
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        caps = doc["properties"]["features"]["items"]["properties"]["requires"]["items"]["enum"]
+        if isinstance(caps, list) and caps and all(isinstance(c, str) for c in caps):
+            return list(caps)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError):
+        pass
+    return list(_CAPABILITY_ORDER)
 
 _SLUG_RE = re.compile(r"^[a-z0-9-]+$")
 _REQUIRED_QA_BOOLS = ("ok", "any_non_blank", "any_motion", "all_asserts_ok")
 _WIKI_LAYOUT_CSS = {
     "index": "../style.css",
     "platform": "../../style.css",
+    "death": "../../style.css",
 }
 _WIKI_LAYOUT_HOME = {
     "index": "../index.html",
     "platform": "../../index.html",
+    "death": "../../index.html",
 }
+_WIKI_DEATH_DIR = (Path(__file__).resolve().parent.parent / "docs" / "wiki"
+                   / "feature-deaths")
 
 
 def _showcase_sort_key(slug: str) -> tuple[int, str]:
@@ -526,7 +562,8 @@ def _help_card_profile_status(entry: dict[str, Any],
 
 
 def _index_page(packs: list[tuple[Path, str]], warnings: list[str],
-                help_cards: list[tuple[str, dict[str, Any]]] | None = None) -> str:
+                help_cards: list[tuple[str, dict[str, Any]]] | None = None,
+                *, deaths: bool = False) -> str:
     if WIKI_STAGE == 1:
         body = [
             '<h1>Demake Everything Wiki</h1>',
@@ -563,6 +600,15 @@ def _index_page(packs: list[tuple[Path, str]], warnings: list[str],
             body.append('</ul>')
         else:
             body.append('<p>No showcase help cards are available.</p>')
+    if WIKI_STAGE >= 3 and deaths:
+        body.append('<h2>Matrix &amp; Feature Deaths</h2>')
+        body.append('<p><a href="matrix.html">Showcase Feature Disposition Matrix '
+                    'and Platform Capability Matrix</a></p>')
+        body.append('<h3>Feature Death Essays</h3>')
+        body.append('<ul>')
+        for slug, title in FEATURE_DEATH_PAGES:
+            body.append(f'<li><a href="deaths/{slug}.html">{_esc(title)}</a></li>')
+        body.append('</ul>')
     return _page_shell("Demake Everything Wiki", "\n".join(body), depth="index")
 
 
@@ -719,11 +765,202 @@ def _pack_page(pack: Path, base: dict[str, Any] | None, local_errors: list[str],
     return _page_shell(pack.name, "\n".join(parts), depth="platform")
 
 
+_NOT_DECLARED = "Feature not declared in this port"
+_NO_PORT = "No selected port"
+
+
+def _feature_meta(feature: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Comparable identity of a source-spec feature across ports."""
+    requires = feature.get("requires") or []
+    return (feature.get("name"), feature.get("priority"),
+            tuple(requires) if isinstance(requires, list) else requires)
+
+
+def _showcase_header(slug: str, plan: Mapping[str, Any],
+                     profile_id: Any) -> str:
+    target = str(plan.get("target_id", ""))
+    if profile_id:
+        return f"{slug} ({target}/{profile_id})"
+    return f"{slug} ({target})"
+
+
+def _disposition_cell(disp: Mapping[str, Any] | None,
+                      feature: Mapping[str, Any] | None = None) -> str:
+    if disp is None:
+        return _NOT_DECLARED
+    parts: list[str] = []
+    if feature is not None:
+        # Keep each port's own feature metadata visible even when two ports
+        # disagree about the same feature id.
+        requires = feature.get("requires") or []
+        if not isinstance(requires, list):
+            requires = [requires]
+        parts.append(
+            f"Feature: {feature.get('name', 'Not specified')} "
+            f"[{feature.get('priority', 'Not specified')}] "
+            f"requires: {', '.join(str(r) for r in requires) or 'none'}"
+        )
+    parts.append(f"Action: {disp.get('action', 'Not specified')}")
+    replacement = disp.get("era_replacement")
+    if replacement:
+        parts.append(f"Era replacement: {replacement}")
+    rationale = disp.get("rationale")
+    if rationale:
+        parts.append(f"Rationale: {rationale}")
+    return " | ".join(parts)
+
+
+def _showcase_matrix(resolved: Mapping[str, tuple[dict, dict, dict]],
+                     entries: list[dict[str, Any]],
+                     packs: list[tuple[Path, str, dict[str, Any] | None, list[str], bool]],
+                     warnings: list[str]) -> str:
+    """Render the per-source feature disposition table(s)."""
+    # Columns are chosen per source id, preserving manifest order.
+    ordered: dict[str, list[str]] = {}
+    for entry in entries:
+        slug = entry.get("slug")
+        if not _safe_slug(slug) or str(slug) not in resolved:
+            continue
+        slug = str(slug)
+        source_id = str(resolved[slug][0].get("id", ""))
+        if source_id and slug not in ordered.setdefault(source_id, []):
+            ordered[source_id].append(slug)
+
+    out: list[str] = []
+    for source_id, slugs in ordered.items():
+        # A pack without a selected port for this source still gets a bare
+        # pack_id column with an explicit "No selected port" cell.
+        ported_targets = {str(resolved[s][1].get("target_id", "")) for s in slugs}
+        extra_packs = [p for p, _name, base, errors, unsafe in packs
+                       if p.name not in ported_targets and not errors and not unsafe
+                       and base is not None]
+        headers = ["Feature ID"]
+        metadata: list[dict[str, Mapping[str, Any]]] = []
+        disp_by_slug: dict[str, dict[str, Mapping[str, Any]]] = {}
+        for slug in slugs:
+            source, plan, platform = resolved[slug]
+            headers.append(_showcase_header(slug, plan, platform.get("profile")))
+            feature_map = {str(f.get("id")): f for f in source.get("features", [])
+                           if isinstance(f, Mapping) and f.get("id") is not None}
+            metadata.append(feature_map)
+            disp_map: dict[str, Mapping[str, Any]] = {}
+            for disp in plan.get("dispositions", []):
+                if isinstance(disp, Mapping) and disp.get("feature_id") is not None:
+                    disp_map[str(disp["feature_id"])] = disp
+            disp_by_slug[slug] = disp_map
+        for pack in extra_packs:
+            headers.append(pack.name)
+
+        # Union of feature ids across this source's selected showcases.
+        feature_ids: list[str] = []
+        for feature_map in metadata:
+            for fid in feature_map:
+                if fid not in feature_ids:
+                    feature_ids.append(fid)
+
+        rows: list[list[str]] = []
+        for fid in feature_ids:
+            row = [fid]
+            for index, slug in enumerate(slugs):
+                row.append(_disposition_cell(disp_by_slug[slug].get(fid),
+                                             metadata[index].get(fid)))
+            row.extend([_NO_PORT] * len(extra_packs))
+            rows.append(row)
+
+        # Same feature id with differing name/priority/requires is a visible
+        # conflict; retain each column's metadata and report the disagreement.
+        diagnostics: list[str] = []
+        for fid in feature_ids:
+            signatures = {slug: _feature_meta(m[fid])
+                          for slug, m in zip(slugs, metadata) if fid in m}
+            if len(set(signatures.values())) > 1:
+                detail = "; ".join(
+                    f"{slug}: name={sig[0]!r}, priority={sig[1]!r}, requires={list(sig[2])!r}"
+                    for slug, sig in signatures.items()
+                )
+                diagnostics.append(
+                    f"Metadata conflict for feature '{fid}' across ports: {detail}"
+                )
+        title = f"Source: {source_id}"
+        if diagnostics:
+            warnings.extend(diagnostics)
+            diag_html = "".join(f'<p class="warning">{_esc(d)}</p>' for d in diagnostics)
+            table = diag_html + _table(headers, rows)
+        else:
+            table = _table(headers, rows)
+        out.append(_section(title, table))
+    if not out:
+        out.append(_section("Showcase Feature Disposition Matrix",
+                            "<p>No selected showcases are available.</p>"))
+    return "".join(out)
+
+
+def _platform_matrix(packs: list[tuple[Path, str, dict[str, Any] | None, list[str], bool]]) -> str:
+    caps = _capability_columns()
+    headers = ["Pack", "Listing"] + caps
+    rows: list[list[str]] = []
+    for pack, name, base, errors, unsafe in packs:
+        profiles = (base or {}).get("profiles") or []
+        pack_cell = pack.name
+        if isinstance(profiles, list) and profiles:
+            pack_cell += " (" + ", ".join(str(p) for p in profiles) + ")"
+        listed = False
+        if not errors and not unsafe and base is not None:
+            # Never consult pack_status for unsafe input (same gate as build_wiki).
+            try:
+                listed, _reason = pack_status(pack)
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+        badge = "Listed" if listed else "Unlisted"
+        row = [pack_cell, badge]
+        if errors or unsafe or base is None:
+            row.extend(["Diagnostic: invalid pack input"] * len(caps))
+            rows.append(row)
+            continue
+        capabilities = base.get("capabilities") or {}
+        row.extend([str(capabilities.get(cap, "Not specified"))
+                    if isinstance(capabilities, Mapping) else "Not specified"
+                    for cap in caps])
+        rows.append(row)
+    return _section("Platform Capability Matrix", _table(headers, rows))
+
+
+def _matrix_page(resolved: Mapping[str, tuple[dict, dict, dict]],
+                 entries: list[dict[str, Any]],
+                 packs: list[tuple[Path, str, dict[str, Any] | None, list[str], bool]],
+                 warnings: list[str]) -> str:
+    body = [
+        "<h1>Feature Matrix</h1>",
+        "<p><a href=\"../index.html\">Wiki index</a></p>",
+        _showcase_matrix(resolved, entries, packs, warnings),
+        _platform_matrix(packs),
+    ]
+    return _page_shell("Feature Matrix", "\n".join(body), depth="index")
+
+
+def _death_page(slug: str, fallback_title: str) -> str:
+    path = _WIKI_DEATH_DIR / f"{slug}.md"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        warnings = f'<p class="warning">Cannot read feature-death essay: {_esc(exc)}</p>'
+        body = f"<h1>{_esc(fallback_title)}</h1>{warnings}"
+    else:
+        body = render_markdown(text)
+    nav = ('<p><a href="../../index.html">Showcase Hub</a> · '
+           '<a href="../index.html">Wiki index</a> · '
+           '<a href="../matrix.html">Feature Matrix</a></p>')
+    return _page_shell(fallback_title, nav + body, depth="death")
+
+
 def _expected_routes(packs: list[Path], cards: list[str] | None = None) -> set[str]:
     routes = {"wiki/index.html"}
     routes |= {f"wiki/platforms/{pack.name}.html" for pack in packs}
     if WIKI_STAGE >= 2:
         routes |= {f"wiki/cards/{slug}.html" for slug in (cards or [])}
+    if WIKI_STAGE >= 3:
+        routes.add("wiki/matrix.html")
+        routes |= {f"wiki/deaths/{slug}.html" for slug, _ in FEATURE_DEATH_PAGES}
     return routes
 
 
@@ -749,6 +986,8 @@ def build_wiki(out_dir: Path, targets_dir: Path | None = None,
         shutil.rmtree(wiki_dir)
     (wiki_dir / "platforms").mkdir(parents=True, exist_ok=True)
     (wiki_dir / "cards").mkdir(parents=True, exist_ok=True)
+    if WIKI_STAGE >= 3:
+        (wiki_dir / "deaths").mkdir(parents=True, exist_ok=True)
 
     packs: list[tuple[Path, str, dict[str, Any] | None, list[str], bool]] = []
     if targets.is_dir():
@@ -833,9 +1072,19 @@ def build_wiki(out_dir: Path, targets_dir: Path | None = None,
             _pack_page(pack, base, errors, unsafe, targets, local_warnings), encoding="utf-8"
         )
     (wiki_dir / "index.html").write_text(
-        _index_page([(p[0], p[1]) for p in packs], local_warnings, help_cards),
+        _index_page([(p[0], p[1]) for p in packs], local_warnings, help_cards,
+                    deaths=WIKI_STAGE >= 3),
         encoding="utf-8",
     )
+    if WIKI_STAGE >= 3:
+        (wiki_dir / "matrix.html").write_text(
+            _matrix_page(resolved, entries, packs, local_warnings),
+            encoding="utf-8",
+        )
+        for slug, title in FEATURE_DEATH_PAGES:
+            (wiki_dir / "deaths" / f"{slug}.html").write_text(
+                _death_page(slug, title), encoding="utf-8"
+            )
     return {"pages": sorted(pages), "warnings": local_warnings}
 
 
