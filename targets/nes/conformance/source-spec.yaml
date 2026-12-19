@@ -1,0 +1,24 @@
+schema_version: "2.0"
+id: conformance-probe
+name: "Conformance probe"
+kind: tool
+source:
+  type: concept
+  ref: "Shared conformance probe: one feature per runtime probe"
+essence:
+  pitch: "A skeleton that boots, reacts to one input, draws, makes a sound and saves one value where the platform has a save path."
+  core_loop:
+    - "Boot and set the booted flag."
+    - "Count presses of one input."
+    - "Draw something visible."
+    - "Write to the sound hardware."
+    - "Save one value and read it back after a reset."
+  visual_identity: "Plain text or one tile; no art."
+  screens:
+    - "Probe screen"
+features:
+  - {id: boots, name: "Boots", description: "Sets booted to 1 once running.", priority: core, requires: [], evidence: "Boot probe."}
+  - {id: input, name: "Input", description: "Counts presses of one input.", priority: core, requires: [], evidence: "Input probe."}
+  - {id: draws, name: "Draws", description: "Shows something non-blank.", priority: core, requires: [], evidence: "Draw probe."}
+  - {id: sound, name: "Sound", description: "Writes to the sound hardware.", priority: core, requires: [], evidence: "Sound probe."}
+  - {id: save, name: "Save", description: "Saves one value across a reset.", priority: core, requires: [filesystem], evidence: "Save probe."}

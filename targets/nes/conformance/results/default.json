@@ -1,0 +1,17 @@
+{
+  "schema_version": "2.0",
+  "target": "nes",
+  "profile": null,
+  "ok": true,
+  "artifact_sha256": "03dc1279ded9601a3e049b6aad5b91e6f6b3a95e93b756537a5510cc79fb2858",
+  "qa_run_id": "run_20261219_010341_7b1f15",
+  "adapter": "emu_qa",
+  "probes": {
+    "builds": "pass",
+    "boots": "pass",
+    "input": "pass",
+    "draws": "pass",
+    "sound": "weak",
+    "save": "n/a"
+  }
+}

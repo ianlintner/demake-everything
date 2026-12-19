@@ -151,6 +151,50 @@ class SnesLoromVerifier:
 
 
 @register
+class NesInesVerifier:
+    """iNES 1.0 / NES 2.0 header: magic, at least one PRG-ROM bank, and a file length the header accounts for."""
+
+    id = "nes_ines"
+    kinds = frozenset({"rom"})
+    measures = frozenset({"max_kb"})
+
+    def verify(self, path: Path, budget: Mapping[str, Any], platform: Mapping[str, Any]) -> VerifyResult:
+        if not path.is_file():
+            return VerifyResult(errors=[f"ROM not found: {path}"])
+        data = path.read_bytes()
+        if len(data) < 16:
+            return VerifyResult(errors=[f"ROM too small ({len(data)} bytes); an iNES header is 16 bytes"])
+        if data[:4] != b"NES\x1a":
+            return VerifyResult(errors=["Missing iNES magic b'NES\\x1a' at offset 0"])
+        errors = [e for e in [_size_error(path, data, budget)] if e]
+        nes2 = (data[7] & 0x0C) == 0x08
+        prg_banks, chr_banks = data[4], data[5]
+        if nes2:
+            prg_msb, chr_msb = data[9] & 0x0F, data[9] >> 4
+            if prg_msb == 0x0F or chr_msb == 0x0F:
+                errors.append("NES 2.0 exponent-multiplier ROM sizes are not supported")
+                return VerifyResult(errors=errors)
+            prg_banks |= prg_msb << 8
+            chr_banks |= chr_msb << 8
+        if prg_banks < 1:
+            errors.append("Header declares 0 PRG-ROM banks (16 KB each); a program needs at least 1")
+        expected = 16 + (512 if data[6] & 0x04 else 0) + prg_banks * 16384 + chr_banks * 8192
+        if len(data) != expected:
+            errors.append(f"size {len(data)} bytes does not match the header: expected {expected} "
+                          f"(16 header + trainer + {prg_banks} PRG x 16 KB + {chr_banks} CHR x 8 KB)")
+        return VerifyResult(
+            errors=errors,
+            facts={
+                "size_kb": len(data) / 1024.0,
+                "prg_banks": prg_banks,
+                "chr_banks": chr_banks,
+                "mapper": (data[6] >> 4) | (data[7] & 0xF0),
+                "summary": f"{'NES 2.0' if nes2 else 'iNES 1.0'} header & length verified",
+            },
+        )
+
+
+@register
 class SizeOnlyVerifier:
     id = "size_only"
     kinds = frozenset({"rom", "disk_image", "executable", "tape_image", "source_deck", "paper_tape", "transcript"})
