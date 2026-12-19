@@ -7,8 +7,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from dmk.rules.artifacts import first_rom
-from dmk.validator import REPO_ROOT, load_showcase_ir, validate_demake
+from dmk.validator import REPO_ROOT, load_showcase_ir, load_yaml, validate_demake
+from dmk.wiki import (_showcase_containment_errors, _showcase_sort_key,
+                      build_wiki, pack_containment_errors, parse_qa_report)
+from dmk.conformance import pack_status
 
 WEB_SRC_DIR = REPO_ROOT / "web"
 # Vendored emulator cores that every generated site must carry.
@@ -24,12 +29,16 @@ SHOWCASES_DIR = REPO_ROOT / "showcases"
 
 
 def _collect_showcase_entry(showcase_dir: Path, out_dir: Path,
-                            targets_dir: Path | None = None) -> dict[str, Any] | None:
+                            targets_dir: Path | None = None,
+                            warnings: list[str] | None = None) -> dict[str, Any] | None:
     res = validate_demake(showcase_dir, targets_dir=targets_dir)
+    if warnings is not None:
+        warnings.extend(res.warnings)
     if not res.ok:
         raise ValueError(f"Showcase {showcase_dir.name} failed validation: {'; '.join(res.errors)}")
 
-    source, plan, platform = load_showcase_ir(showcase_dir, targets_dir=targets_dir)
+    source, plan, platform = load_showcase_ir(showcase_dir, targets_dir=targets_dir,
+                                              warnings=warnings)
 
     rom_artifact = first_rom(plan["artifacts"])
     if rom_artifact is None:
@@ -60,14 +69,7 @@ def _collect_showcase_entry(showcase_dir: Path, out_dir: Path,
     qa_summary: dict[str, Any] | None = None
     qa_report_path = showcase_dir / "qa" / "qa-report.json"
     if qa_report_path.is_file():
-        raw_qa = json.loads(qa_report_path.read_text(encoding="utf-8"))
-        qa_summary = {
-            "ok": bool(raw_qa.get("ok", False)),
-            "frame_count": int(raw_qa.get("frame_count", 0)),
-            "any_non_blank": bool(raw_qa.get("any_non_blank", False)),
-            "any_motion": bool(raw_qa.get("any_motion", False)),
-            "all_asserts_ok": bool(raw_qa.get("all_asserts_ok", False)),
-        }
+        qa_summary = parse_qa_report(qa_report_path)
 
     features_by_id = {f["id"]: f for f in source["features"]}
     dispositions = []
@@ -130,14 +132,34 @@ def build_web_showcase(
     showcases_dir: Path | None = None,
     web_src_dir: Path | None = None,
     targets_dir: Path | None = None,
+    warnings: list[str] | None = None,
 ) -> dict[str, Any]:
     """Assemble a self-contained static web showcase bundle in `out_dir`."""
     src_web = web_src_dir or WEB_SRC_DIR
     src_showcases = showcases_dir or SHOWCASES_DIR
+    targets = Path(targets_dir) if targets_dir is not None else REPO_ROOT / "targets"
 
     missing = [n for n in REQUIRED_VENDOR_FILES if not (src_web / "vendor" / n).is_file()]
     if missing:
         raise ValueError(f"vendored LakeSnes files missing from {src_web / 'vendor'}: {', '.join(missing)}")
+
+    # Fail closed before any listing or IR read follows pack-owned paths.
+    for candidate in sorted(src_showcases.iterdir()):
+        if not candidate.is_dir() or not (candidate / "demake-plan.yaml").is_file():
+            continue
+        unsafe = _showcase_containment_errors(candidate, targets)
+        if unsafe:
+            raise ValueError(f"showcase {candidate.name}: {unsafe[0]}")
+        try:
+            plan = load_yaml(candidate / "demake-plan.yaml")
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            raise ValueError(f"showcase {candidate.name}: cannot read plan: {exc}") from exc
+        target_id = str(plan.get("target_id", ""))
+        if not target_id:
+            continue
+        pack = targets / target_id
+        if pack_containment_errors(pack, targets):
+            raise ValueError(f"target pack {target_id}: unsafe path reference")
 
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -159,18 +181,18 @@ def build_web_showcase(
             continue
         if not (candidate / "demake-plan.yaml").is_file():
             continue
-        listed, reason = _target_listing(candidate, targets_dir)
+        listed, reason = _target_listing(candidate, targets)
         if not listed:
             print(f"WARNING: skipping showcase {candidate.name}: its target pack is unlisted ({reason})",
                   file=sys.stderr)
             continue
-        entry = _collect_showcase_entry(candidate, out_dir, targets_dir=targets_dir)
+        entry = _collect_showcase_entry(candidate, out_dir, targets_dir=targets,
+                                        warnings=warnings)
         if entry is not None:
             entries.append(entry)
 
     # Put playable game showcase first when present for immediate fun
-    order = {"blockcraft-gb": 0, "blockcraft-snes": 1}
-    entries.sort(key=lambda e: (order.get(e["slug"], 9), e["slug"]))
+    entries.sort(key=lambda e: _showcase_sort_key(e["slug"]))
 
     manifest = {
         "generator": "demake-everything",
@@ -182,4 +204,15 @@ def build_web_showcase(
     )
     # Prevent GitHub Pages Jekyll processing
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
+    wiki_warnings = build_wiki(out_dir, targets_dir=targets, showcases_dir=src_showcases,
+                               manifest=manifest)["warnings"]
+    unseen: list[str] = []
+    for item in [*wiki_warnings, *(warnings or [])]:
+        if item not in unseen:
+            unseen.append(item)
+    if warnings is not None:
+        warnings[:] = unseen
+    else:
+        for item in unseen:
+            print(f"WARNING: {item}", file=sys.stderr)
     return manifest
