@@ -84,8 +84,11 @@ class TestLayout(unittest.TestCase):
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class TestNodeSuite(unittest.TestCase):
     def test_node_tests_pass(self) -> None:
+        # Explicit file list: Node 24+ treats a directory argument as a module path.
+        files = sorted(str(p) for p in JS_DIR.glob("*.test.mjs"))
+        self.assertTrue(files, "no *.test.mjs files found")
         proc = subprocess.run(
-            ["node", "--test", "--test-reporter=tap", str(JS_DIR)],
+            ["node", "--test", "--test-reporter=tap", *files],
             capture_output=True, text=True, timeout=300, check=False, cwd=REPO,
         )
         self.assertEqual(proc.returncode, 0, (proc.stdout + proc.stderr)[-2000:])

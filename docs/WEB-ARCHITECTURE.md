@@ -21,7 +21,7 @@ How browser simulators ("rooms") are laid out and tested in the hub. The first o
 
 - Node tests live in `tests/js/<room>/*.test.mjs` and use `node:test`. Fixtures live in
   `tests/fixtures/<room>/`.
-- The Python suite runs them: `tests/test_web_<room>.py` shells out to `node --test tests/js/<room>/` and
+- The Python suite runs them: `tests/test_web_<room>.py` shells out to `node --test tests/js/<room>/*.test.mjs` (explicit files: Node 24+ rejects a directory argument) and
   skips cleanly when `node` is not on PATH. CI installs no Node step, so there those tests may be skipped;
   the build runner has Node and runs them.
 - Golden tests feed a fixture input to the core and compare the output byte for byte. Where an output is a
