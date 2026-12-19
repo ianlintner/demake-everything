@@ -74,7 +74,7 @@ class _SiteCase(unittest.TestCase):
 
 class MatrixTests(_SiteCase):
     def test_stage_and_generated_routes(self) -> None:
-        self.assertEqual(WIKI_STAGE, 4)
+        self.assertEqual(WIKI_STAGE, 5)
         self.build()
         for slug, _title in FEATURE_DEATH_PAGES:
             self.assertTrue((self.site / "wiki" / "deaths" / f"{slug}.html").is_file())
@@ -84,8 +84,8 @@ class MatrixTests(_SiteCase):
         self.assertIn('href="matrix.html"', index)
         for slug, _title in FEATURE_DEATH_PAGES:
             self.assertIn(f'href="deaths/{slug}.html"', index)
-        for unmerged in ("search-index.json", "wiki-search.js"):
-            self.assertNotIn(unmerged, index)
+        for merged in ("search-index.json", "../wiki-search.js"):
+            self.assertIn(merged, index)
 
     def test_exact_capability_columns_match_schema(self) -> None:
         schema = json.loads((REPO / "schemas" / "source-spec.schema.json").read_text(

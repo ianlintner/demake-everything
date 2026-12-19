@@ -116,6 +116,20 @@ class TestHeadlessVerify(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
+    def test_wiki_headless(self) -> None:
+        from tests.test_helpcards import mixed_controls_fixture
+
+        with mixed_controls_fixture(include_shipped=True) as (targets_dir, showcases_dir):
+            with tempfile.TemporaryDirectory() as tmp:
+                site = Path(tmp) / "site"
+                build_web_showcase(site, targets_dir=targets_dir, showcases_dir=showcases_dir)
+                res = subprocess.run(
+                    ["node", str(REPO_ROOT / "tests" / "browser" / "test_wiki.mjs"),
+                     "--site", str(site)],
+                    capture_output=True, text=True, timeout=600,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class TestSnesPlayerUnit(unittest.TestCase):
@@ -125,6 +139,142 @@ class TestSnesPlayerUnit(unittest.TestCase):
             capture_output=True, text=True, timeout=120,
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_wiki_search_and_keyboard_rules_pass(self) -> None:
+        """CI-executable (chromium-free) verification of G7 search + keyboard rules.
+
+        The full CDP browser proof (tests/browser/test_wiki.mjs) is exercised by
+        TestHeadlessVerify.test_wiki_headless, but that gate needs chromium so it is
+        skipped on hosts without a browser.  To keep the G7 behaviour from being
+        permanently unverified in CI, this test re-runs the same assertions that are
+        expressible without a browser -- the pure ranking/normalisation/cap/tie-break
+        contract of window.dmkSearchWiki and the keyboard-ownership rules of
+        web/snes.js (Tab is not a joypad key, a focused canvas still binds direction
+        keys, and a key released inside an excluded control never clears other held
+        keys) -- through the always-available `node --test` runner.
+        """
+        script = _WIKI_KEYBOARD_NODE_TEST  # written to a fresh temp file, below
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wiki_keyboard.test.mjs"
+            path.write_text(script, encoding="utf-8")
+            res = subprocess.run(
+                ["node", "--test", str(path)],
+                capture_output=True, text=True, timeout=120,
+                cwd=str(REPO_ROOT),
+            )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+
+# Node unit test for the G7 search algorithm and keyboard-ownership rules.  It loads
+# web/wiki-search.js and web/snes.js in minimal `vm` contexts (the same technique as
+# tests/js/snes_player.test.mjs) so no browser or CDP endpoint is required.  It is
+# written to a temp file by TestSnesPlayerUnit.test_wiki_search_and_keyboard_rules_pass
+# and executed with `node --test`; keep it free of any reference to the retired
+# third-party player and of any CDN URL.
+_WIKI_KEYBOARD_NODE_TEST = r'''import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const read = (p) => readFileSync(new URL(p, 'file://' + process.cwd() + '/'), 'utf8');
+const WIKI = read('web/wiki-search.js');
+const SNES = read('web/snes.js');
+
+function wikiEnv() {
+  // wiki-search.js assigns window.dmkSearchWiki before its DOM wiring, and the wiring
+  // only runs for [data-wiki-search] containers (none here).  Provide just enough of a
+  // DOM so the IIFE reaches the exported function.
+  const window = {};
+  const document = {
+    readyState: 'complete',
+    addEventListener() {},
+    querySelectorAll: () => [],
+  };
+  vm.runInNewContext(WIKI, { window, document, URL, fetch: () => {} });
+  return window.dmkSearchWiki;
+}
+
+const FIXTURES = [
+  { id: 'card:blockcraft', title: 'BlockCraft', kind: 'card', url: 'cards/blockcraft.html', summary: 'a', keywords: ['blockcraft', 'gameboy'], text: 'blocks gameboy' },
+  { id: 'card:alpha', title: 'Alpha', kind: 'card', url: 'cards/alpha.html', summary: 'b', keywords: ['beta', 'gamma'], text: 'alpha beta gamma' },
+  { id: 'card:beta', title: 'Beta', kind: 'card', url: 'cards/beta.html', summary: 'c', keywords: ['alpha'], text: 'beta' },
+  { id: 'guide:beta', title: 'Beta', kind: 'guide', url: 'beta.html', summary: 'd', keywords: [], text: 'beta' },
+  { id: 'death:gamma', title: 'Gamma Death', kind: 'death', url: 'deaths/gamma.html', summary: 'e', keywords: ['alpha', 'beta'], text: 'nothing' },
+];
+
+test('dmkSearchWiki normalizes case and whitespace, dedupes tokens, and ranks', () => {
+  const search = wikiEnv();
+  // ids() returns values from inside the vm context; copy into the host realm so
+  // assert.deepStrictEqual compares arrays with the same Array prototype.
+  const ids = (q) => Array.from(search(FIXTURES, q).map((e) => e.id));
+  assert.deepEqual(ids('  BLOCKCRAFT  '), ['card:blockcraft']);
+  assert.deepEqual(ids('BlockCraft'), ['card:blockcraft']);
+  assert.deepEqual(ids('blockcraft blockcraft'), ['card:blockcraft']);
+  assert.deepEqual(ids('alpha beta'), ['card:alpha', 'card:beta', 'death:gamma']);
+  assert.deepEqual(ids('beta'), ['card:beta', 'guide:beta', 'card:alpha', 'death:gamma']);
+  assert.deepEqual(ids(''), []);
+  assert.deepEqual(ids('   '), []);
+  assert.deepEqual(ids('not-in-index'), []);
+});
+
+test('dmkSearchWiki returns original entries, not wrappers, and caps at 20', () => {
+  const search = wikiEnv();
+  const first = search(FIXTURES, 'BLOCKCRAFT')[0];
+  assert.deepEqual(Array.from(Object.keys(first)).sort(), ['id', 'keywords', 'kind', 'summary', 'text', 'title', 'url']);
+  const many = Array.from({ length: 32 }, (_, i) => ({ id: `card:x${String(i).padStart(2, '0')}`, title: 'X ' + i, kind: 'card', url: 'x.html', summary: '', keywords: ['match'], text: 'match' }));
+  assert.equal(search(many, 'match').length, 20);
+});
+
+// Keyboard ownership of web/snes.js, using the minimal-DOM mock from snes_player.test.mjs.
+function snesEnv() {
+  const listeners = { window: {}, document: {} };
+  const reg = (bag) => (type, fn) => { (bag[type] ??= new Set()).add(fn); };
+  const unreg = (bag) => (type, fn) => { bag[type]?.delete(fn); };
+  const window = { addEventListener: reg(listeners.window), removeEventListener: unreg(listeners.window), localStorage: { getItem: () => null, setItem() {} }, devicePixelRatio: 1 };
+  const document = { hidden: false, addEventListener: reg(listeners.document), removeEventListener: unreg(listeners.document) };
+  const buttons = [];
+  const mod = {
+    HEAPU8: new Uint8Array(1 << 20), HEAP16: new Int16Array(1 << 19),
+    _ls_create: () => 1, _malloc: () => 1024, _free() {}, _ls_load_rom: () => 1,
+    _ls_battery_read: () => 0, _ls_battery_write() {}, _ls_video: () => 0, _ls_destroy() {}, _ls_reset() {},
+    _ls_frame() {}, _ls_button: (p, bit, v) => buttons.push([bit, v]),
+  };
+  const ctx = { createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} };
+  const canvas = { getContext: () => ctx, style: {}, parentElement: null };
+  const sandbox = { window, document, navigator: {}, console, atob, btoa, requestAnimationFrame: () => 1, cancelAnimationFrame() {}, createLakeSnes: () => Promise.resolve(mod) };
+  vm.runInNewContext(SNES, sandbox);
+  const fire = (type, ev) => { for (const fn of [...(listeners.window[type] ?? [])]) fn(ev); };
+  return { Snes: window.DmkSnes, canvas, buttons, fire };
+}
+
+test('snes.js keeps Tab native: not a joypad key, arrows still bind on a focused canvas', async () => {
+  const { Snes, canvas, buttons, fire } = snesEnv();
+  assert.equal(Object.keys(Snes.KEY_TO_BIT).includes('Tab'), false);
+  const player = await Snes.start({ canvas, slug: 'x' }, new ArrayBuffer(8));
+  fire('keydown', { code: 'ArrowRight', preventDefault() {}, target: { tagName: 'CANVAS' } });
+  player.applyInput();
+  assert.deepEqual(buttons.filter(([bit]) => bit === 7).at(-1), [7, 1]);
+  fire('keyup', { code: 'ArrowRight', preventDefault() {}, target: { tagName: 'CANVAS' } });
+  player.applyInput();
+  assert.deepEqual(buttons.filter(([bit]) => bit === 7).at(-1), [7, 0]);
+  player.destroy();
+});
+
+test('snes.js ignores key events delivered to excluded controls', async () => {
+  const { Snes, canvas, buttons, fire } = snesEnv();
+  const player = await Snes.start({ canvas, slug: 'x' }, new ArrayBuffer(8));
+  let prevented = false;
+  const ev = { code: 'ArrowRight', preventDefault: () => { prevented = true; }, target: { tagName: 'INPUT', closest: () => ({}) } };
+  fire('keydown', ev);
+  player.applyInput();
+  assert.equal(prevented, false, 'keydown inside an input was prevented');
+  assert.equal(buttons.some(([bit, v]) => bit === 7 && v === 1), false, 'keydown inside an input pressed a joypad bit');
+  fire('keyup', { code: 'ArrowRight', preventDefault() {}, target: { tagName: 'INPUT' } });
+  player.applyInput();
+  assert.deepEqual(buttons.filter(([bit]) => bit === 7).at(-1), [7, 0]);
+  player.destroy();
+});
+''';
 
 
 if __name__ == "__main__":

@@ -342,13 +342,14 @@ class HubWiringStaticTests(unittest.TestCase):
             self.assertIn(fragment, js)
         self.assertNotIn("Replaces", js)
 
-    def test_index_has_help_button_but_no_ticket5_hooks(self) -> None:
+    def test_index_has_help_button_and_ticket5_hooks(self) -> None:
         html_text = (REPO / "web" / "index.html").read_text()
         self.assertIn('<a id="btn-help-card" class="btn hidden" href="#">Help Card</a>', html_text)
         self.assertIn('class="emu-toolbar"', html_text)
-        self.assertNotIn("hub-wiki-search", html_text)
-        self.assertNotIn("wiki-search.js", html_text)
-        self.assertNotIn('id="nav-wiki"', html_text)
+        self.assertIn('id="hub-wiki-search"', html_text)
+        self.assertIn('data-index-url="wiki/search-index.json"', html_text)
+        self.assertIn('<script src="./wiki-search.js"></script>', html_text)
+        self.assertIn('id="nav-wiki"', html_text)
 
 
 if __name__ == "__main__":
