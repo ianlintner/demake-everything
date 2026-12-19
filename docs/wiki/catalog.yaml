@@ -1,0 +1,699 @@
+- id: snes
+  machine: Super Nintendo
+  year: 1990
+  wave: shipped
+  defining_limits: 256x224, 256 colours, 4 layers, 12 buttons, SRAM
+  status: shipped
+  toolchain: PVSnesLib 4.8.0
+  qa_emulator: Mesen2
+- id: nes
+  machine: Nintendo Entertainment System
+  year: 1983
+  wave: '1'
+  defining_limits: 256x240, 25 colours on screen, 8 sprites per line, 2 KB RAM
+  status: planned
+  toolchain: cc65
+  qa_emulator: Mesen2
+- id: sms
+  machine: Sega Master System
+  year: 1985
+  wave: '1'
+  defining_limits: 256x192, 32 of 64 colours, 2 buttons
+  status: planned
+  toolchain: GBDK-2020 `sms` port
+  qa_emulator: Mesen2
+- id: pcengine
+  machine: PC Engine / TurboGrafx-16
+  year: 1987
+  wave: '2'
+  defining_limits: 8-bit CPU with 16-bit video, 482 colours, 2 buttons
+  status: planned
+  toolchain: HuC or cc65 `pce`
+  qa_emulator: Mesen2
+- id: genesis
+  machine: Sega Mega Drive / Genesis
+  year: 1988
+  wave: '2'
+  defining_limits: 320x224, 61 of 512 colours, FM synth, 3 or 6 buttons
+  status: planned
+  toolchain: SGDK
+  qa_emulator: BlastEm or MAME
+- id: atari2600
+  machine: Atari 2600 (VCS)
+  year: 1977
+  wave: '2'
+  defining_limits: 128 bytes of RAM, no framebuffer, 2 sprites, 1 button
+  status: planned
+  toolchain: cc65 `atari2600` or dasm
+  qa_emulator: Stella or MAME
+- id: atari7800
+  machine: Atari 7800
+  year: 1986
+  wave: '3'
+  defining_limits: display-list sprites, 2 buttons
+  status: planned
+  toolchain: cc65 `atari7800`
+  qa_emulator: MAME
+- id: colecovision
+  machine: ColecoVision
+  year: 1982
+  wave: stretch
+  defining_limits: 256x192, 16 colours, keypad controller
+  status: stretch
+  toolchain: SDCC or z88dk
+  qa_emulator: MAME
+- id: intellivision
+  machine: Intellivision
+  year: 1979
+  wave: stretch
+  defining_limits: 16-way disc, 12-key keypad with overlays
+  status: stretch
+  toolchain: IntyBASIC
+  qa_emulator: MAME
+- id: vectrex
+  machine: Vectrex
+  year: 1982
+  wave: stretch
+  defining_limits: vector display, no pixels
+  status: stretch
+  toolchain: CMOC
+  qa_emulator: MAME
+- id: neogeo
+  machine: Neo Geo
+  year: 1990
+  wave: stretch
+  defining_limits: huge sprites, no tile background
+  status: stretch
+  toolchain: ngdevkit
+  qa_emulator: MAME
+- id: ps1
+  machine: PlayStation
+  year: 1994
+  wave: stretch
+  defining_limits: 'first 3D target: affine textures, no z-buffer'
+  status: stretch
+  notes: owner call D5
+  toolchain: PSn00bSDK
+  qa_emulator: DuckStation or MAME
+- id: n64
+  machine: Nintendo 64
+  year: 1996
+  wave: stretch
+  defining_limits: 3D with a tiny texture cache
+  status: stretch
+  notes: owner call D5
+  toolchain: libdragon
+  qa_emulator: ares or MAME
+- id: saturn
+  machine: Sega Saturn
+  year: 1994
+  wave: stretch
+  defining_limits: quads, two video chips
+  status: stretch
+  notes: owner call D5
+  toolchain: libyaul
+  qa_emulator: Mednafen or MAME
+- id: gameboy
+  machine: Game Boy (DMG)
+  year: 1989
+  wave: shipped
+  defining_limits: 160x144, 4 shades, 8 buttons
+  status: shipped
+  toolchain: GBDK-2020
+  qa_emulator: Mesen2
+- id: gbc
+  machine: Game Boy Color
+  year: 1998
+  wave: '1'
+  defining_limits: 160x144, 56 colours, double-speed CPU
+  status: shipped
+  toolchain: GBDK-2020
+  qa_emulator: Mesen2
+  pack_id: gbc
+- id: gamegear
+  machine: Sega Game Gear
+  year: 1990
+  wave: '1'
+  defining_limits: 160x144, 32 of 4096 colours
+  status: planned
+  toolchain: GBDK-2020 `gg` port
+  qa_emulator: Mesen2
+- id: gba
+  machine: Game Boy Advance
+  year: 2001
+  wave: '2'
+  defining_limits: 240x160, 15-bit colour, affine layers, 10 buttons
+  status: planned
+  toolchain: devkitARM + libtonc, or Butano
+  qa_emulator: Mesen2
+- id: lynx
+  machine: Atari Lynx
+  year: 1989
+  wave: stretch
+  defining_limits: 160x102, hardware sprite scaling
+  status: stretch
+  toolchain: cc65 `lynx`
+  qa_emulator: MAME
+- id: wonderswan
+  machine: WonderSwan
+  year: 1999
+  wave: stretch
+  defining_limits: 224x144, plays upright or sideways
+  status: stretch
+  toolchain: Wonderful toolchain
+  qa_emulator: Mesen2
+- id: ngpc
+  machine: Neo Geo Pocket Color
+  year: 1999
+  wave: stretch
+  defining_limits: 160x152, clicky stick
+  status: stretch
+  toolchain: ngpcraft or asm
+  qa_emulator: MAME
+- id: virtualboy
+  machine: Virtual Boy
+  year: 1995
+  wave: stretch
+  defining_limits: red on black, stereo 3D
+  status: stretch
+  toolchain: VUEngine
+  qa_emulator: Mednafen
+- id: lcd-handheld
+  machine: Generic segment-LCD handheld
+  year: 1980
+  wave: '3'
+  defining_limits: fixed segments that are on or off, 2 to 4 buttons, beeper
+  status: planned
+  toolchain: own tiny VM
+  qa_emulator: own simulator
+- id: c64
+  machine: Commodore 64
+  year: 1982
+  wave: '2'
+  defining_limits: 320x200, 16 fixed colours, 8 sprites, SID sound
+  status: planned
+  toolchain: cc65 or llvm-mos
+  qa_emulator: VICE
+- id: zxspectrum
+  machine: ZX Spectrum 48K
+  year: 1982
+  wave: '2'
+  defining_limits: 256x192, attribute clash (2 colours per 8x8 cell), rubber keys
+  status: planned
+  toolchain: z88dk
+  qa_emulator: Fuse or MAME
+- id: apple2
+  machine: Apple II / IIe
+  year: 1977
+  wave: '2'
+  defining_limits: 40x24 text, 6-colour hi-res with artifact colour
+  status: planned
+  toolchain: cc65
+  qa_emulator: MAME
+- id: vic20
+  machine: Commodore VIC-20
+  year: 1980
+  wave: '3'
+  defining_limits: 22x23 characters, 5 KB RAM
+  status: planned
+  toolchain: cc65
+  qa_emulator: VICE
+- id: pet
+  machine: Commodore PET
+  year: 1977
+  wave: '3'
+  defining_limits: 40x25 green text, character graphics only
+  status: planned
+  toolchain: cc65
+  qa_emulator: VICE
+- id: atari8
+  machine: Atari 400/800
+  year: 1979
+  wave: '3'
+  defining_limits: display lists, player/missile graphics
+  status: planned
+  toolchain: cc65 `atari`
+  qa_emulator: Atari800 or MAME
+- id: zx81
+  machine: Sinclair ZX81
+  year: 1981
+  wave: '3'
+  defining_limits: 32x24 black on white, 1 KB RAM
+  status: planned
+  toolchain: z88dk
+  qa_emulator: MAME
+- id: cpc
+  machine: Amstrad CPC 464
+  year: 1984
+  wave: '3'
+  defining_limits: 160x200 at 16 colours of 27
+  status: planned
+  toolchain: z88dk or SDCC
+  qa_emulator: MAME
+- id: msx
+  machine: MSX1
+  year: 1983
+  wave: '3'
+  defining_limits: 256x192, 16 colours, 4 sprites per line
+  status: planned
+  toolchain: z88dk, or GBDK-2020 `msxdos`
+  qa_emulator: openMSX (C-BIOS)
+- id: bbc
+  machine: BBC Micro
+  year: 1981
+  wave: '3'
+  defining_limits: 8 screen modes, Teletext mode 7
+  status: planned
+  toolchain: cc65 or beebasm
+  qa_emulator: MAME
+- id: trs80
+  machine: TRS-80 Model I/III
+  year: 1977
+  wave: '3'
+  defining_limits: 64x16 white text, 128x48 block graphics
+  status: planned
+  toolchain: z88dk
+  qa_emulator: MAME
+- id: coco
+  machine: TRS-80 Color Computer
+  year: 1980
+  wave: stretch
+  defining_limits: 6809 CPU, 4-colour graphics
+  status: stretch
+  toolchain: CMOC
+  qa_emulator: MAME
+- id: ti99
+  machine: TI-99/4A
+  year: 1981
+  wave: stretch
+  defining_limits: 16-bit CPU, 256 bytes of fast RAM
+  status: stretch
+  toolchain: gcc-tms9900
+  qa_emulator: MAME
+- id: oric
+  machine: Oric-1 / Atmos
+  year: 1983
+  wave: stretch
+  defining_limits: serial colour attributes
+  status: stretch
+  toolchain: cc65 `atmos`
+  qa_emulator: MAME
+- id: amiga
+  machine: Commodore Amiga 500
+  year: 1987
+  wave: '3'
+  defining_limits: 32 of 4096 colours, blitter, copper, mouse
+  status: planned
+  toolchain: vbcc or bebbo gcc
+  qa_emulator: FS-UAE with AROS ROM
+- id: atarist
+  machine: Atari ST
+  year: 1985
+  wave: '3'
+  defining_limits: 16 of 512 colours, or 640x400 mono
+  status: planned
+  toolchain: vbcc or MiNT gcc
+  qa_emulator: Hatari with EmuTOS
+- id: mac-classic
+  machine: Macintosh 128K / Plus
+  year: 1984
+  wave: stretch
+  defining_limits: 512x342, 1-bit black and white, one-button mouse
+  status: stretch
+  toolchain: Retro68 (not audited)
+  qa_emulator: Mini vMac or MAME
+- id: x68000
+  machine: Sharp X68000
+  year: 1987
+  wave: stretch
+  defining_limits: arcade-class sprites
+  status: stretch
+  toolchain: elf2x68k gcc
+  qa_emulator: MAME
+- id: pc98
+  machine: NEC PC-9801
+  year: 1982
+  wave: stretch
+  defining_limits: 640x400, 16 colours
+  status: stretch
+  toolchain: OpenWatcom
+  qa_emulator: MAME or NP2
+- id: archimedes
+  machine: Acorn Archimedes
+  year: 1987
+  wave: stretch
+  defining_limits: early ARM, RISC OS
+  status: stretch
+  toolchain: gcc
+  qa_emulator: MAME
+- id: pc-mda
+  machine: Monochrome Display Adapter
+  year: 1981
+  wave: '1'
+  defining_limits: 80x25 text only, 9x14 cells. 1, plus bright, underline, reverse
+  status: planned
+  toolchain: OpenWatcom v2
+  qa_emulator: DOSBox-X
+  pack_id: dos
+  profile_id: pc-mda
+- id: pc-mda-green
+  machine: MDA phosphor variants
+  year: 1981
+  wave: '1'
+  defining_limits: same as `pc-mda`. green, amber or paper-white phosphor
+  status: planned
+  toolchain: OpenWatcom v2
+  qa_emulator: DOSBox-X
+  pack_id: dos
+  profile_id: pc-mda-green
+- id: pc-mda-amber
+  machine: MDA phosphor variants
+  year: 1981
+  wave: '1'
+  defining_limits: same as `pc-mda`. green, amber or paper-white phosphor
+  status: planned
+  toolchain: OpenWatcom v2
+  qa_emulator: DOSBox-X
+  pack_id: dos
+  profile_id: pc-mda-amber
+- id: pc-mda-white
+  machine: MDA phosphor variants
+  year: 1981
+  wave: '1'
+  defining_limits: same as `pc-mda`. green, amber or paper-white phosphor
+  status: planned
+  toolchain: OpenWatcom v2
+  qa_emulator: DOSBox-X
+  pack_id: dos
+  profile_id: pc-mda-white
+- id: pc-hercules
+  machine: Hercules Graphics Card
+  year: 1982
+  wave: '2'
+  defining_limits: 720x348 graphics. 1 (on any phosphor)
+  status: planned
+  toolchain: OpenWatcom v2
+  qa_emulator: DOSBox-X
+  pack_id: dos
+  profile_id: pc-hercules
+- id: pc-cga-text
+  machine: CGA text
+  year: 1981
+  wave: '1'
+  defining_limits: 40x25 and 80x25, code page 437. 16 foreground, 8 background
+  status: planned
+  toolchain: OpenWatcom v2
+  qa_emulator: DOSBox-X
+  pack_id: dos
+  profile_id: pc-cga-text
+- id: pc-cga
+  machine: CGA graphics
+  year: 1981
+  wave: '1'
+  defining_limits: 320x200. 4, from fixed palettes (cyan/magenta/white, green/red/brown, cyan/red/white)
+  status: planned
+  toolchain: OpenWatcom v2
+  qa_emulator: DOSBox-X
+  pack_id: dos
+  profile_id: pc-cga
+- id: pc-cga-bw
+  machine: CGA black and white
+  year: 1981
+  wave: '1'
+  defining_limits: 640x200, or text with colour burst off. 2, or grey ramp
+  status: planned
+  toolchain: OpenWatcom v2
+  qa_emulator: DOSBox-X
+  pack_id: dos
+  profile_id: pc-cga-bw
+- id: pc-cga-composite
+  machine: CGA on a composite TV
+  year: 1981
+  wave: '2'
+  defining_limits: 160x200 artifact colour. 16
+  status: planned
+  toolchain: OpenWatcom v2
+  qa_emulator: DOSBox-X
+  pack_id: dos
+  profile_id: pc-cga-composite
+- id: pc-tandy
+  machine: Tandy 1000 / PCjr
+  year: 1984
+  wave: '2'
+  defining_limits: 160x200 and 320x200, 3-voice sound. 16
+  status: planned
+  toolchain: OpenWatcom v2
+  qa_emulator: DOSBox-X
+  pack_id: dos
+  profile_id: pc-tandy
+- id: pc-ega
+  machine: Enhanced Graphics Adapter
+  year: 1984
+  wave: '1'
+  defining_limits: 320x200 and 640x350. 16 of 64
+  status: planned
+  toolchain: OpenWatcom v2
+  qa_emulator: DOSBox-X
+  pack_id: dos
+  profile_id: pc-ega
+- id: pc-vga13h
+  machine: MCGA / VGA mode 13h
+  year: 1987
+  wave: '2'
+  defining_limits: 320x200. 256 of 262,144
+  status: planned
+  toolchain: OpenWatcom v2
+  qa_emulator: DOSBox-X
+  pack_id: dos
+  profile_id: pc-vga13h
+- id: pc-vga12h
+  machine: VGA hi-res
+  year: 1987
+  wave: '2'
+  defining_limits: 640x480. 16
+  status: planned
+  toolchain: OpenWatcom v2
+  qa_emulator: DOSBox-X
+  pack_id: dos
+  profile_id: pc-vga12h
+- id: pc-gui16
+  machine: 16-bit windowed desktop
+  year: 1990
+  wave: '3'
+  defining_limits: 640x480 window manager, mouse, dialogs. 16
+  status: planned
+  notes: owner call D3
+  toolchain: OpenWatcom v2
+  qa_emulator: DOSBox-X
+  pack_id: dos
+  profile_id: pc-gui16
+- id: tty-asr33
+  machine: Teletype Model 33 ASR style teleprinter
+  year: 1963
+  wave: '1'
+  defining_limits: 72 columns, upper case only, 10 characters per second, paper roll, paper tape, bell
+  status: planned
+  toolchain: dmk simulator
+  qa_emulator: terminal
+- id: tty-la36
+  machine: DECwriter II style dot-matrix terminal
+  year: 1974
+  wave: '2'
+  defining_limits: 132 columns, 30 characters per second, fanfold green-bar paper
+  status: planned
+  toolchain: dmk simulator
+  qa_emulator: terminal
+- id: tty-typeball
+  machine: Typeball terminal (Selectric mechanism)
+  year: 1965
+  wave: '3'
+  defining_limits: about 15 characters per second, upper and lower case, tilt-and-rotate head
+  status: planned
+  toolchain: dmk simulator
+  qa_emulator: terminal
+- id: tty-baudot
+  machine: 5-bit Baudot teleprinter
+  year: 1950
+  wave: stretch
+  defining_limits: 60 words per minute, letters and figures shift
+  status: stretch
+  year_label: 1950s
+  toolchain: dmk simulator
+  qa_emulator: terminal
+- id: lineprinter
+  machine: 132-column chain printer with a card reader
+  year: 1960
+  wave: '3'
+  defining_limits: 'batch only: submit a deck, wait, read the printout'
+  status: planned
+  year_label: 1960s
+  toolchain: dmk simulator
+  qa_emulator: terminal
+- id: crt-adm3a
+  machine: Dumb glass terminal
+  year: 1976
+  wave: '2'
+  defining_limits: 80x24, no editing beyond cursor addressing
+  status: planned
+  toolchain: dmk simulator
+  qa_emulator: terminal
+- id: crt-vt52
+  machine: VT52 class terminal
+  year: 1975
+  wave: '2'
+  defining_limits: 80x24, upper and lower case, simple escapes
+  status: planned
+  toolchain: dmk simulator
+  qa_emulator: terminal
+- id: crt-vt100
+  machine: VT100 class terminal
+  year: 1978
+  wave: '1'
+  defining_limits: 80x24 or 132x24, ANSI escapes, smooth scroll, double-width lines
+  status: planned
+  toolchain: dmk simulator
+  qa_emulator: terminal
+- id: crt-vt220
+  machine: VT220 class terminal
+  year: 1983
+  wave: '3'
+  defining_limits: amber, green or white phosphor, soft fonts
+  status: planned
+  toolchain: dmk simulator
+  qa_emulator: terminal
+- id: crt-3270
+  machine: Block-mode mainframe terminal
+  year: 1971
+  wave: '3'
+  defining_limits: 'green forms: fill fields, press ENTER, whole screen is sent'
+  status: planned
+  toolchain: dmk simulator
+  qa_emulator: terminal
+- id: crt-tek4010
+  machine: Storage-tube vector terminal
+  year: 1972
+  wave: '3'
+  defining_limits: vectors that stay lit until a full-screen erase flash
+  status: planned
+  toolchain: dmk simulator
+  qa_emulator: terminal
+- id: videotex
+  machine: Teletext / Minitel page
+  year: 1976
+  wave: '3'
+  defining_limits: 40x24, 8 colours, 2x3 mosaic blocks
+  status: planned
+  toolchain: dmk simulator
+  qa_emulator: terminal
+- id: unix-v6
+  machine: Research Unix 6th Edition, PDP-11/40
+  year: 1975
+  wave: '2'
+  defining_limits: 'K&R C compiled inside the guest, edited with `ed`, on a teleprinter. OS image: Caldera
+    2002: link only; no disk cleared'
+  status: planned
+  toolchain: null
+  qa_emulator: SIMH
+- id: unix-v7
+  machine: Research Unix 7th Edition, PDP-11/45
+  year: 1979
+  wave: '2'
+  defining_limits: 'Bourne shell, `make`, pipes. OS image: Caldera 2002: link only; no disk cleared'
+  status: planned
+  toolchain: null
+  qa_emulator: SIMH
+- id: bsd-211
+  machine: 2.11BSD, PDP-11
+  year: 1991
+  wave: '3'
+  defining_limits: '`vi` and curses on a VT100. OS image: Blocked: no whole-image grant established'
+  status: blocked
+  toolchain: null
+  qa_emulator: SIMH
+- id: bsd-43
+  machine: 4.3BSD, VAX-11/780
+  year: 1986
+  wave: '3'
+  defining_limits: 'sockets exist but stay local; job control; curses. OS image: Blocked: no whole-image
+    grant established'
+  status: blocked
+  toolchain: null
+  qa_emulator: SIMH
+- id: vms
+  machine: VAX/VMS style system
+  year: 1977
+  wave: '3'
+  defining_limits: 'DCL command procedures, `$` prompt, versioned files. OS image: not redistributable:
+    clean-room DCL-style shell (decided, D2)'
+  status: planned
+  toolchain: null
+  qa_emulator: SIMH
+- id: cpm
+  machine: CP/M 2.2, Z80
+  year: 1979
+  wave: '2'
+  defining_limits: '`.COM` programs on an 80x24 terminal, 64 KB. OS image: DRDOS grant includes CP/M 2.2;
+    link only, including RunCPM (MIT); no disk cleared'
+  status: planned
+  toolchain: null
+  qa_emulator: SIMH
+- id: pdp8
+  machine: PDP-8 with a teleprinter
+  year: 1965
+  wave: '3'
+  defining_limits: '12-bit words, 4K of core, FOCAL or assembler. OS image: OS/8 and FOCAL blocked; original
+    code only'
+  status: planned
+  toolchain: null
+  qa_emulator: SIMH
+- id: altair
+  machine: Altair 8800 class front panel
+  year: 1975
+  wave: '3'
+  defining_limits: 'toggle switches and LEDs, then a teleprinter. OS image: Tiny BASIC Extended blocked;
+    boot original code via switches'
+  status: planned
+  toolchain: null
+  qa_emulator: SIMH
+- id: rt11
+  machine: DEC PDP-11 operating systems
+  year: 1970
+  wave: stretch
+  defining_limits: 'single-user or real-time monitor. OS image: Not audited (stretch)'
+  status: stretch
+  year_label: 1970s
+  toolchain: null
+  qa_emulator: SIMH
+- id: rsx11
+  machine: DEC PDP-11 operating systems
+  year: 1970
+  wave: stretch
+  defining_limits: 'single-user or real-time monitor. OS image: Not audited (stretch)'
+  status: stretch
+  year_label: 1970s
+  toolchain: null
+  qa_emulator: SIMH
+- id: tops20
+  machine: PDP-10 timesharing
+  year: 1976
+  wave: stretch
+  defining_limits: '36-bit, command completion with ESC. OS image: Not audited (stretch)'
+  status: stretch
+  toolchain: null
+  qa_emulator: SIMH
+- id: apple1
+  machine: Apple I class TV typewriter
+  year: 1976
+  wave: stretch
+  defining_limits: '40x24, monitor ROM, no cursor keys. OS image: ROM blocked'
+  status: stretch
+  toolchain: null
+  qa_emulator: SIMH
+- id: mvs
+  machine: IBM mainframe batch + 3270
+  year: 1974
+  wave: stretch
+  defining_limits: 'JCL decks, block-mode forms. OS image: Not audited (stretch)'
+  status: stretch
+  toolchain: null
+  qa_emulator: SIMH
