@@ -18,7 +18,9 @@
           <p class="subtitle">Modern software &amp; 3D games &rarr; real 32&nbsp;KB 1989 Game Boy cartridges</p>
         </div>
       </div>
+      <div id="hub-wiki-search" data-wiki-search data-index-url="wiki/search-index.json"><label for="hub-wiki-search-input">Search Wiki</label><input id="hub-wiki-search-input" type="search" /><div id="hub-wiki-search-status" role="status" aria-live="polite"></div><ul id="hub-wiki-search-results"></ul></div>
       <div class="topbar-actions">
+        <a id="nav-wiki" class="btn btn-ghost" href="./wiki/index.html">Wiki</a>
         <label class="btn btn-ghost" for="rom-upload" title="Load any local .gb ROM into the emulator">
           Load .gb ROM
           <input id="rom-upload" type="file" accept=".gb,.gbc" hidden />
@@ -53,7 +55,7 @@
                 <span class="led-label">BATTERY</span>
               </div>
               <div class="lcd-frame">
-                <canvas id="gb-canvas" width="160" height="144" aria-label="Game Boy DMG screen"></canvas>
+                <canvas id="gb-canvas" width="160" height="144" tabindex="0" aria-label="Game Boy DMG screen"></canvas>
                 <div id="emu-overlay" class="emu-overlay hidden">Loading cartridge...</div>
               </div>
             </div>
@@ -179,5 +181,6 @@
   <script src="./vendor/lakesnes.js"></script>
   <script src="./snes.js"></script>
   <script src="./showcase.js"></script>
+  <script src="./wiki-search.js"></script>
 </body>
 </html>

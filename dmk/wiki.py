@@ -25,7 +25,7 @@ from dmk.validator import (load_showcase_ir, load_yaml, validate_demake,
                            validate_schema)
 from dmk.wiki_md import render_markdown
 
-WIKI_STAGE: int = 4
+WIKI_STAGE: int = 5
 
 # ``WIKI_STAGE`` is an internal implementation counter, not the roadmap's
 # ``G`` milestone number: stage 1 ships roadmap G1 (wiki pages), stage 2 ships
@@ -33,7 +33,7 @@ WIKI_STAGE: int = 4
 # disposition matrix and the feature-death essays).  Map the counter to the
 # user-visible label so the footer never claims a milestone that was not
 # actually shipped.
-_WIKI_STAGE_LABEL: dict[int, str] = {1: "G1", 2: "G3", 3: "A8/G2", 4: "G4-G6"}
+_WIKI_STAGE_LABEL: dict[int, str] = {1: "G1", 2: "G3", 3: "A8/G2", 4: "G4-G6", 5: "G7"}
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _WIKI_DOC_DIR = _REPO_ROOT / "docs" / "wiki"
 _CATALOG_DEFAULT = _WIKI_DOC_DIR / "catalog.yaml"
@@ -344,9 +344,27 @@ def _esc(value: Any) -> str:
     return html.escape("" if value is None else str(value), quote=True)
 
 
-def _page_shell(title: str, body: str, *, depth: str) -> str:
+def _wiki_search_markup() -> str:
+    """Stage-5 search box embedded in the wiki index header."""
+    return (
+        '<div id="wiki-search" data-wiki-search data-index-url="search-index.json">'
+        '<label for="wiki-search-input">Search Wiki</label>'
+        '<input id="wiki-search-input" type="search" />'
+        '<div id="wiki-search-status" role="status" aria-live="polite"></div>'
+        '<ul id="wiki-search-results"></ul>'
+        '</div>'
+    )
+
+
+def _page_shell(title: str, body: str, *, depth: str, search: bool = False) -> str:
     css = _WIKI_LAYOUT_CSS[depth]
     home = _WIKI_LAYOUT_HOME[depth]
+    header = (
+        f'<span class="brand">{_esc(title)}</span>\n'
+        f'<a class="btn btn-ghost" href="{home}">Showcase Hub</a>'
+        + ("\n" + _wiki_search_markup() if search and WIKI_STAGE >= 5 else "")
+    )
+    script = '\n<script src="../wiki-search.js"></script>' if search and WIKI_STAGE >= 5 else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -357,13 +375,12 @@ def _page_shell(title: str, body: str, *, depth: str) -> str:
 </head>
 <body>
 <header class="topbar">
-<span class="brand">{_esc(title)}</span>
-<a class="btn btn-ghost" href="{home}">Showcase Hub</a>
+{header}
 </header>
 <main class="wiki-main">
 {body}
 </main>
-<footer class="footer">Demake Everything — generated platform wiki ({_WIKI_STAGE_LABEL.get(WIKI_STAGE, f"G{WIKI_STAGE}")})</footer>
+<footer class="footer">Demake Everything — generated platform wiki ({_WIKI_STAGE_LABEL.get(WIKI_STAGE, f"G{WIKI_STAGE}")})</footer>{script}
 </body>
 </html>
 """
@@ -622,7 +639,7 @@ def _index_page(packs: list[tuple[Path, str]], warnings: list[str],
         for slug, title in FEATURE_DEATH_PAGES:
             body.append(f'<li><a href="deaths/{slug}.html">{_esc(title)}</a></li>')
         body.append('</ul>')
-    return _page_shell("Demake Everything Wiki", "\n".join(body), depth="index")
+    return _page_shell("Demake Everything Wiki", "\n".join(body), depth="index", search=True)
 
 
 def _pack_page(pack: Path, base: dict[str, Any] | None, local_errors: list[str],
@@ -1191,6 +1208,146 @@ def _guide_page(name: str, title: str) -> str:
     return _page_shell(title, nav + render_markdown(text), depth="index")
 
 
+_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
+_MAIN_RE = re.compile(r"<main\b[^>]*>(.*?)</main>", re.I | re.S)
+_BODY_RE = re.compile(r"<body\b[^>]*>(.*?)</body>", re.I | re.S)
+_SCRIPT_STYLE_RE = re.compile(r"<(script|style)\b[^>]*>.*?</\1\s*>", re.I | re.S)
+_TAG_RE = re.compile(r"<[^>]+>")
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+
+def _search_plain_text(page: str) -> str:
+    """Flatten a generated page to searchable plain text."""
+    match = _MAIN_RE.search(page) or _BODY_RE.search(page)
+    body = match.group(1) if match else page
+    body = _SCRIPT_STYLE_RE.sub(" ", body)
+    body = _TAG_RE.sub(" ", body)
+    return " ".join(html.unescape(body).split())
+
+
+def _search_identity(url: str, packs: list[Path], cards: list[str],
+                     deaths: tuple[tuple[str, str], ...] = FEATURE_DEATH_PAGES
+                     ) -> tuple[str, str, str] | None:
+    """Return (kind, id, slug-ish extra) for an emitted search page, or None."""
+    if url.startswith("wiki/platforms/") and url.endswith(".html"):
+        name = url[len("wiki/platforms/"):-len(".html")]
+        if any(pack.name == name for pack in packs):
+            return "platform", f"platform:{name}", name
+    if url.startswith("wiki/cards/") and url.endswith(".html"):
+        slug = url[len("wiki/cards/"):-len(".html")]
+        if slug in cards:
+            return "card", f"card:{slug}", slug
+    if url.startswith("wiki/deaths/") and url.endswith(".html"):
+        slug = url[len("wiki/deaths/"):-len(".html")]
+        for feature, title in deaths:
+            if feature == slug:
+                return "death", f"death:{slug}", title
+    if url == "wiki/matrix.html":
+        return "matrix", "matrix:matrix", "matrix"
+    for guide in ("add-target", "glossary", "timeline"):
+        if url == f"wiki/{guide}.html":
+            return "guide", f"guide:{guide}", guide
+    return None
+
+
+def _search_keywords(ident: str, title: str, extras: list[str]) -> list[str]:
+    words: set[str] = set()
+    for value in [ident, title, *extras]:
+        words.update(_TOKEN_RE.findall(value.lower()))
+    return sorted(words)
+
+
+def _expected_search_index(out: Path, packs: list[Path], cards: list[str],
+                           entries: list[dict[str, Any]],
+                           errors: list[str] | None = None
+                           ) -> list[dict[str, Any]]:
+    """Derive the exact index entries for all emitted content pages."""
+    card_extras: dict[str, list[str]] = {}
+    for entry in entries:
+        slug = entry.get("slug")
+        if not _safe_slug(slug):
+            continue
+        extras = []
+        for key in ("target_id", "showcase_slug"):
+            value = entry.get(key) or (slug if key == "showcase_slug" else None)
+            if isinstance(value, str) and value:
+                extras.append(value)
+        card_extras[str(slug)] = extras
+    result: list[dict[str, Any]] = []
+    for url in sorted(_expected_routes(packs, cards)
+                      - {"wiki/index.html", "wiki/search-index.json"}):
+        identity = _search_identity(url, packs, cards)
+        if identity is None:
+            if errors is not None:
+                errors.append(f"search index: no kind for {url}")
+            continue
+        kind, ident, extra = identity
+        try:
+            page = (out / url).read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            if errors is not None:
+                errors.append(f"search index: cannot read {url}: {exc}")
+            continue
+        title_match = _TITLE_RE.search(page)
+        title = html.unescape(title_match.group(1).strip()) if title_match else ident
+        text = _search_plain_text(page)
+        extras = card_extras.get(extra, [extra]) if kind == "card" else [extra]
+        result.append({
+            "id": ident, "title": title, "kind": kind,
+            "url": url[len("wiki/"):], "summary": text[:180],
+            "keywords": _search_keywords(ident, title, extras), "text": text,
+        })
+    return result
+
+
+def _check_search_index(out: Path, packs: list[Path], cards: list[str],
+                        entries: list[dict[str, Any]], errors: list[str]) -> None:
+    """Strictly validate the emitted search index against the emitted pages."""
+    if not (out / "wiki-search.js").is_file():
+        errors.append("missing site file wiki-search.js")
+    if (out / "wiki" / "wiki-search.js").exists():
+        errors.append("wiki/wiki-search.js must not exist (the script lives at site root)")
+    try:
+        index_page = (out / "wiki" / "index.html").read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        errors.append(f"wiki/index.html unreadable: {exc}")
+    else:
+        if 'id="wiki-search"' not in index_page or 'data-index-url="search-index.json"' not in index_page:
+            errors.append("wiki/index.html is missing the stage-5 search container")
+        if '<script src="../wiki-search.js"></script>' not in index_page:
+            errors.append("wiki/index.html is missing the wiki search script")
+    path = out / "wiki" / "search-index.json"
+    try:
+        actual = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        errors.append(f"wiki/search-index.json unreadable: {exc}")
+        return
+    expected = _expected_search_index(out, packs, cards, entries, errors)
+    if not isinstance(actual, list):
+        errors.append("wiki/search-index.json must be a JSON array")
+        return
+    if len(actual) != len(expected):
+        errors.append(
+            f"wiki/search-index.json has {len(actual)} entries, expected {len(expected)}"
+        )
+    actual_by_id = {e.get("id"): e for e in actual if isinstance(e, dict)}
+    expected_by_id = {e["id"]: e for e in expected}
+    for ident in sorted(set(actual_by_id) | set(expected_by_id)):
+        found, want = actual_by_id.get(ident), expected_by_id.get(ident)
+        if found is None:
+            errors.append(f"search index: missing entry {ident}")
+            continue
+        if want is None:
+            errors.append(f"search index: unexpected entry {ident}")
+            continue
+        for key in ("id", "title", "kind", "url", "summary", "keywords", "text"):
+            if found.get(key) != want[key]:
+                errors.append(f"search index: {ident}.{key} disagrees with the emitted page")
+        candidate = (out / "wiki" / str(found.get("url", ""))).resolve()
+        if not candidate.is_relative_to((out / "wiki").resolve()) or not candidate.is_file():
+            errors.append(f"search index: broken URL for {ident}: {found.get('url')}")
+
+
 def _expected_routes(packs: list[Path], cards: list[str] | None = None) -> set[str]:
     routes = {"wiki/index.html"}
     routes |= {f"wiki/platforms/{pack.name}.html" for pack in packs}
@@ -1201,6 +1358,8 @@ def _expected_routes(packs: list[Path], cards: list[str] | None = None) -> set[s
         routes |= {f"wiki/deaths/{slug}.html" for slug, _ in FEATURE_DEATH_PAGES}
     if WIKI_STAGE >= 4:
         routes |= {"wiki/add-target.html", "wiki/glossary.html", "wiki/timeline.html"}
+    if WIKI_STAGE >= 5:
+        routes.add("wiki/search-index.json")
     return routes
 
 
@@ -1346,6 +1505,11 @@ def build_wiki(out_dir: Path, targets_dir: Path | None = None,
             local_warnings.append(f"catalog unavailable: {exc}")
             rows = []
         (wiki_dir / "timeline.html").write_text(_timeline_page(rows), encoding="utf-8")
+    if WIKI_STAGE >= 5:
+        search_entries = _expected_search_index(out, [p[0] for p in packs], card_slugs, entries)
+        (wiki_dir / "search-index.json").write_text(
+            json.dumps(search_entries, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
     return {"pages": sorted(pages), "warnings": local_warnings}
 
 
@@ -1580,6 +1744,9 @@ def check_wiki(out_dir: Path, targets_dir: Path | None = None,
             {p.name for p in packs if is_pack_listed(p, targets_dir=targets)},
             set(expected_card_slugs), showcases, resolved_ir, manifest_entries, errors,
         )
+
+    if WIKI_STAGE >= 5:
+        _check_search_index(out, packs, expected_card_slugs, manifest_entries, errors)
 
     for rel in sorted(actual):
         _check_links(out, rel, out / rel, errors)

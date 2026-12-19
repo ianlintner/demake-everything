@@ -116,6 +116,20 @@ class TestHeadlessVerify(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
+    def test_wiki_headless(self) -> None:
+        from tests.test_helpcards import mixed_controls_fixture
+
+        with mixed_controls_fixture(include_shipped=True) as (targets_dir, showcases_dir):
+            with tempfile.TemporaryDirectory() as tmp:
+                site = Path(tmp) / "site"
+                build_web_showcase(site, targets_dir=targets_dir, showcases_dir=showcases_dir)
+                res = subprocess.run(
+                    ["node", str(REPO_ROOT / "tests" / "browser" / "test_wiki.mjs"),
+                     "--site", str(site)],
+                    capture_output=True, text=True, timeout=600,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class TestSnesPlayerUnit(unittest.TestCase):

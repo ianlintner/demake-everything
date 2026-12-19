@@ -572,30 +572,88 @@
     el.addEventListener("pointercancel", release);
   });
 
+  const EXCLUDED_CONTROL = 'input, textarea, select, button, a[href], [contenteditable], [role="button"], [role="tab"], [tabindex]:not(#gb-canvas):not(#snes-canvas)';
+  const heldButtons = new Set();
+
+  function inExcludedControl(ev) {
+    return Boolean(ev.target && typeof ev.target.closest === "function"
+      && ev.target.closest(EXCLUDED_CONTROL));
+  }
+
+  function clearGbButtons() {
+    for (const name of [...heldButtons]) setVirtualButton(name, false);
+    heldButtons.clear();
+    document.querySelectorAll("[data-btn].pressed").forEach((el) => el.classList.remove("pressed"));
+  }
+
+  function clearHeldInputs() {
+    clearGbButtons();
+    if (snesPlayer) snesPlayer.keyMask = 0;
+  }
+
+  function isGameSurface(ev) {
+    return ev.target === canvas || ev.target === snesCanvas
+      || ev.target === document.body || ev.target === document.documentElement
+      || ev.target === document;
+  }
+
+  // Clicking a game canvas gives it keyboard focus; Escape releases it.
+  for (const surface of [canvas, snesCanvas]) {
+    surface.addEventListener("pointerdown", () => surface.focus());
+    surface.addEventListener("blur", clearHeldInputs);
+  }
+
   // Keyboard binding
   window.addEventListener("keydown", (ev) => {
-    if (ev.target && ["INPUT", "TEXTAREA"].includes(ev.target.tagName)) return;
-    if (ev.code === "KeyR" && !ev.metaKey && !ev.ctrlKey) {
+    if (inExcludedControl(ev)) return;
+    if (ev.code === "Escape") {
+      const active = document.activeElement;
+      if (active === canvas || active === snesCanvas) {
+        active.blur();
+        clearHeldInputs();
+      }
+      return;
+    }
+    if (ev.code === "KeyR" && !ev.metaKey && !ev.ctrlKey && isGameSurface(ev)) {
       resetCurrent();
       return;
     }
     if (snesMode) return; // the SNES player listens for its own keys
+    // Tab stays native everywhere except on the focused Game Boy canvas.
+    if (ev.code === "Tab") {
+      if (document.activeElement !== canvas) return;
+      ev.preventDefault();
+      setVirtualButton("select", true);
+      heldButtons.add("select");
+      return;
+    }
+    if (!isGameSurface(ev)) return;
     const btnName = KEY_TO_BTN[ev.code];
     if (btnName) {
       ev.preventDefault();
       if (audioEnabled) ensureAudioContext();
       setVirtualButton(btnName, true);
+      heldButtons.add(btnName);
     }
   });
 
   window.addEventListener("keyup", (ev) => {
-    if (snesMode) return; // never touch Game Boy state (or swallow the event) while the SNES stage is up
-    const btnName = KEY_TO_BTN[ev.code];
-    if (btnName) {
-      ev.preventDefault();
-      setVirtualButton(btnName, false);
+    if (inExcludedControl(ev)) {
+      clearHeldInputs(); // never swallow events aimed at search/inputs/links/buttons
+      return;
     }
+    if (ev.code === "Tab" && document.activeElement === canvas) {
+      setVirtualButton("select", false);
+      heldButtons.delete("select");
+      return;
+    }
+    const btnName = KEY_TO_BTN[ev.code];
+    if (!btnName || snesMode) return;
+    if (!isGameSurface(ev)) return;
+    setVirtualButton(btnName, false);
+    heldButtons.delete(btnName);
   });
+  window.addEventListener("blur", clearHeldInputs);
 
   // Inspector tabs
   document.querySelectorAll(".tab-btn").forEach((tab) => {
@@ -683,6 +741,23 @@
     if (file) loadUserRomFile(file);
   });
 
+  function parseShowcaseHash(hash) {
+    const raw = String(hash || "").replace(/^#/, "");
+    if (!raw) return null;
+    const named = /^showcase=([a-z0-9-]+)$/i.exec(raw);
+    return named ? named[1] : raw;
+  }
+
+  function onHashChange() {
+    if (!window.location.hash) return; // a cleared hash means local-ROM unload: leave it alone
+    const slug = parseShowcaseHash(window.location.hash);
+    if (!slug || !manifest) return;
+    const found = manifest.showcases.find((sc) => sc.slug === slug)
+      || manifest.showcases[0];
+    if (found && found.slug !== (currentShowcase && currentShowcase.slug)) selectShowcase(found.slug);
+  }
+  window.addEventListener("hashchange", onHashChange);
+
   // Expose lightweight introspection for browser QA
   window.__dmkShowcase = {
     get state() {
@@ -692,6 +767,8 @@
         palette: PALETTES[paletteIndex].name,
         backend: snesPlayer ? "snes" : emulator ? "gb" : null,
         ready: Boolean(emulator || snesPlayer),
+        gbButtons: [...heldButtons].sort(),
+        snesKeyMask: snesPlayer ? snesPlayer.keyMask : 0,
       };
     },
     selectShowcase,
@@ -720,7 +797,7 @@
       cartTabsEl.querySelectorAll(".cart-btn").forEach((btn) => {
         btn.addEventListener("click", () => selectShowcase(btn.dataset.slug));
       });
-      const initialSlug = window.location.hash.replace(/^#/, "");
+      const initialSlug = parseShowcaseHash(window.location.hash);
       await selectShowcase(initialSlug);
     } catch (err) {
       console.error(err);
