@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Teleprinter Room</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./room.css">
+</head>
+<body>
+  <main class="room">
+    <h1>Teleprinter Room</h1>
+
+    <section class="machine" aria-label="Teleprinter">
+      <div class="paper" id="paper" role="log" aria-live="off" aria-label="Printed paper">
+        <div class="tear-bar" id="tear-bar" aria-hidden="true"></div>
+        <div class="roll" id="paper-lines"></div>
+        <div class="head" id="head" aria-hidden="true"></div>
+      </div>
+    </section>
+
+    <section class="controls" aria-label="Controls">
+      <fieldset class="speed">
+        <legend>Print speed</legend>
+        <label><input type="radio" name="speed" value="1x" checked> 1x (10 characters a second)</label>
+        <label><input type="radio" name="speed" value="3x"> 3x</label>
+        <label><input type="radio" name="speed" value="instant"> Instant</label>
+      </fieldset>
+
+      <div class="ribbon">
+        <label for="ribbon-meter">Ribbon</label>
+        <meter id="ribbon-meter" min="0" max="1" value="1"></meter>
+        <span id="ribbon-pct">100%</span>
+        <button type="button" id="ribbon-replace">Replace ribbon</button>
+      </div>
+
+      <label class="keys">Type here; each key prints when its turn comes
+        <input id="keys" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="1">
+      </label>
+    </section>
+  </main>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

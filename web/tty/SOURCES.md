@@ -32,3 +32,21 @@ this cut's own reading and say so.
   on/off are not verified in this cut. The core only calls hooks; tape behaviour is TTY-KEYS.
 - Key names (`LINE_FEED`, `RETURN`, `RUB_OUT`, `BREAK`, `HERE_IS`, `REPT`): listed in spec 8.3
   `input.keyboard.keys`. Not used by this core; the keyboard is TTY-KEYS.
+
+## View (ticket TTY-CORE:3)
+
+- Pacing: 1x is 10 characters per second (one slot of 100 ms per character); 3x and instant are the room's
+  own speed-ups. Read for 1x: same article as the Rate line above. 3x and instant: not verified, a
+  convenience, not a hardware figure.
+- Paper pitch on screen: 10 characters per inch, drawn as 10 CSS pixels per column (`--cw` in `room.css`),
+  so the 72 columns are 720 px. Read: same article (10 characters per inch). The pixel scale is not verified,
+  it is the room's own choice.
+- Line height: 20 px per paper line (`--lh`), 6 lines per inch at 120 px per inch. Not verified: the room's
+  own choice; the article is not cited for the line spacing.
+- Visible roll: 14 lines above the platen, tear bar drawn across the top edge. Not verified: the room's own
+  layout.
+- Carriage-return sweep: 120 to 450 ms, longer for a longer line. Not verified: the room's own choice.
+- Ribbon: a fresh ribbon lasts 6000 strikes and fades linearly to a faint ghost (25 percent ink). Not
+  verified: a drawing parameter, not a measured ribbon life.
+- Ink unevenness: opacity 75 to 100 percent of the ribbon's level and vertical offset within 1 px, from a
+  seeded generator. Not verified: the room's own choice.

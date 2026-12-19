@@ -70,7 +70,10 @@ class TestLayout(unittest.TestCase):
                          {"type": "module"})
 
     def test_core_is_dom_free(self) -> None:
+        # Everything except the view (room.js) and the page bootstrap (main.js, which owns the clock).
         for path in WEB_TTY.glob("*.js"):
+            if path.name in ("room.js", "main.js"):
+                continue
             text = path.read_text(encoding="utf-8")
             for banned in ("document.", "window.", "Date.now", "setTimeout", "performance."):
                 self.assertNotIn(banned, text, f"{path.name} uses {banned}")
