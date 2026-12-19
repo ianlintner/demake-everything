@@ -9,6 +9,11 @@
 //   - 20 typed characters at 1x not taking 2 s within 10 percent (and 3x not taking about a third of it);
 //   - the paper not feeding one line per Enter, or not scrolling old lines out above the tear bar;
 //   - the drawn glyphs not matching the core's paper view;
+//   - scrollback (D7): wheel and drag not reading the roll back within its limits, or new output not snapping it
+//     back to the print line;
+//   - tear-off (D8): the text download not equal to the expected transcript, the PNG not decoding at the expected
+//     size, the PDF not holding the expected lines or not having a valid cross-reference table, or the roll not
+//     continuing from the tear;
 //   - with `prefers-reduced-motion: reduce` emulated, the head animating (a CSS transition running or the
 //     head seen between two cells); without it, the head never animating (the control: the check must bite).
 // The page is driven only through key and click events; the DOM is read back to judge the result.
@@ -132,7 +137,8 @@ const PAGE = `(() => {
     },
     glyphs: () => document.querySelectorAll('#paper-lines .glyph').length,
     coreGlyphs: () => {
-      const rows = window.dmkTty.tty.paper().slice(-60);
+      const first = Number(document.querySelector('#paper-lines .line').dataset.line);
+      const rows = window.dmkTty.tty.paper().slice(first);
       return rows.reduce((n, row) => n + row.cells.reduce((m, cell) => m + cell.length, 0), 0);
     },
     inkStyles: () => [...document.querySelectorAll('#paper-lines .glyph')].map((g) => ({ o: g.style.opacity, t: g.style.transform })),
@@ -153,6 +159,30 @@ const PAGE = `(() => {
       };
       requestAnimationFrame(tick);
     }),
+    scroll: () => Number($('paper').dataset.scroll),
+    rollTop: () => $('paper-lines').getBoundingClientRect().bottom - $('paper').getBoundingClientRect().bottom,
+    centre: () => { const r = $('paper').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; },
+    domLines: () => [...document.querySelectorAll('#paper-lines .line')].map((l) => Number(l.dataset.line)),
+    tornAt: () => Number($('paper').dataset.tornAt),
+    // The three offered downloads, read back through their object URLs (so the Blob is what a click saves).
+    downloads: async () => {
+      const out = {};
+      for (const a of document.querySelectorAll('#torn-links a')) {
+        const bytes = new Uint8Array(await (await fetch(a.href)).arrayBuffer());
+        let bin = ''; for (const b of bytes) bin += String.fromCharCode(b);
+        out[a.dataset.kind] = { b64: btoa(bin), name: a.download, href: a.href.slice(0, 5) };
+      }
+      return out;
+    },
+    decodePng: async (b64) => {
+      const bin = atob(b64); const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+      const ctx = c.getContext('2d'); ctx.drawImage(bmp, 0, 0);
+      const px = ctx.getImageData(0, 0, c.width, c.height).data;
+      let dark = 0; for (let i = 0; i < px.length; i += 4) if (px[i] < 120) dark++;
+      return { width: bmp.width, height: bmp.height, dark, corner: [px[0], px[1], px[2]] };
+    },
     choose: (value) => { const r = document.querySelector('input[name="speed"][value="' + value + '"]'); r.click(); return r.checked; },
   };
   return true;
@@ -285,6 +315,154 @@ async function checkReduced(browserPort, info, problems) {
   await fetch(`http://127.0.0.1:${browserPort}/json/close/${target.id}`).catch(() => {});
 }
 
+// ---- D7 and D8: scrollback and tear-off ----
+async function wheel(cdp, dy) {
+  const { x, y } = await cdp.eval('__v.centre()');
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: dy });
+  await sleep(60);
+}
+async function drag(cdp, dy) {
+  const { x, y } = await cdp.eval('__v.centre()');
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= 4; i++) await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: y + (dy * i) / 4, button: 'left', buttons: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y: y + dy, button: 'left', buttons: 0, clickCount: 1 });
+  await sleep(60);
+}
+const near = (a, b, tol = 1.5) => Math.abs(a - b) <= tol;
+const latin1 = (b64) => Buffer.from(b64, 'base64').toString('latin1');
+
+// Independent PDF reader: cross-reference check, then one string per text object (glyphs in drawing order).
+function readPdf(text, problems) {
+  const start = Number(text.match(/startxref\n(\d+)\n%%EOF\n$/)?.[1]);
+  if (!(text.slice(start, start + 4) === 'xref')) { problems.push('PDF: startxref does not point at the xref table'); return []; }
+  const m = text.slice(start).match(/^xref\n0 (\d+)\n((?:\d{10} \d{5} [nf] \n)+)trailer/);
+  if (!m) { problems.push('PDF: malformed xref table'); return []; }
+  const entries = m[2].match(/[\s\S]{20}/g);
+  entries.slice(1).forEach((e, i) => { if (!text.startsWith(`${i + 1} 0 obj\n`, Number(e.slice(0, 10)))) problems.push(`PDF: xref entry ${i + 1} does not point at its object`); });
+  if (!/\/BaseFont \/Courier\b/.test(text)) problems.push('PDF: the font is not Courier');
+  // Rebuild each paper line from the glyph positions: a column is (x - left margin) / 7.2 pt; a glyph at or left of
+  // the previous one starts the next pass (overstrike), joined with CR as in the transcript.
+  return [...text.matchAll(/BT\n([\s\S]*?)\nET/g)].map((b) => {
+    const passes = [];
+    let last = Infinity;
+    for (const g of b[1].matchAll(/1 0 0 1 ([\d.]+) [\d.]+ Tm \(((?:\\.|[^\\)])*)\) Tj/g)) {
+      const column = Math.round((Number(g[1]) - 46.8) / 7.2);
+      if (column <= last) passes.push([]);
+      passes.at(-1)[column] = g[2].replace(/\\([()\\])/g, '$1');
+      last = column;
+    }
+    return passes.map((p) => Array.from(p, (c) => c ?? ' ').join('')).join('\r');
+  });
+}
+
+async function checkScrollAndTear(browserPort, info, problems) {
+  const { cdp, target } = await openRoom(browserPort, problems, { reducedMotion: false });
+  await cdp.eval('__v.choose("instant")');
+  await cdp.eval("document.getElementById('keys').focus(), true");
+
+  // The known fixture, typed as keys: 24 numbered lines, an overstrike line, and an open line.
+  const expected = [];
+  for (let i = 1; i <= 24; i++) {
+    const label = 'ROLL LINE ' + String(i).padStart(2, '0');
+    await typeKeys(cdp, label); await pressEnter(cdp, 1);
+    expected.push(label);
+  }
+  await cdp.eval("window.dmkTty.send('OVER\\r____\\r\\n'), true");
+  expected.push('OVER\r____');
+  await typeKeys(cdp, 'OPEN');
+  await sleep(300);
+  const lineCount = 26; // 24 + overstrike + the open line
+  const maxPx = (lineCount - 14) * 20;
+
+  // D7. At rest the newest line is at the platen.
+  const atPlaten = async () => { const g = await cdp.eval('__v.paperGeometry()'); return g.lastBottom - g.vpBottom; };
+  if (!near(await atPlaten(), 0)) problems.push('scroll: the roll is not at the print line before any scrolling');
+
+  await wheel(cdp, -100);
+  const afterWheel = { px: await cdp.eval('__v.scroll()'), moved: await atPlaten() };
+  if (afterWheel.px !== 100 || !near(afterWheel.moved, 100)) problems.push(`scroll: wheel up 100 gave offset ${afterWheel.px}, roll moved ${afterWheel.moved}px, expected 100`);
+
+  await wheel(cdp, -100000);
+  const top = await cdp.eval('__v.paperGeometry()');
+  info.scroll_limit = { offset: await cdp.eval('__v.scroll()'), expected: maxPx };
+  if ((await cdp.eval('__v.scroll()')) !== maxPx) problems.push(`scroll: the limit is ${await cdp.eval('__v.scroll()')}px, expected ${maxPx}px`);
+  if (!near(top.firstTop, top.vpTop)) problems.push(`scroll: at the limit the first line is at ${top.firstTop}, expected the top of the paper ${top.vpTop}`);
+
+  await wheel(cdp, 100000);
+  if ((await cdp.eval('__v.scroll()')) !== 0) problems.push('scroll: wheel down did not return to the print line');
+
+  await drag(cdp, 80);
+  const afterDrag = await cdp.eval('__v.scroll()');
+  if (afterDrag !== 80 || !near(await atPlaten(), 80)) problems.push(`scroll: dragging the paper down 80px gave offset ${afterDrag}`);
+  await drag(cdp, -30);
+  if ((await cdp.eval('__v.scroll()')) !== 50) problems.push(`scroll: dragging back up 30px gave offset ${await cdp.eval('__v.scroll()')}, expected 50`);
+  info.scroll = { wheel_up_100: afterWheel.px, drag_down_80: afterDrag };
+
+  // Snap-back: any new output (here a typed character) returns the view to the print line.
+  await wheel(cdp, -100);
+  if ((await cdp.eval('__v.scroll()')) <= 0) problems.push('scroll: could not scroll back before the snap-back check (control)');
+  await cdp.eval("document.getElementById('keys').focus(), true"); // dragging the paper took the focus
+  await typeKeys(cdp, 'Z');
+  await sleep(150);
+  info.snap_back = { offset_after_output: await cdp.eval('__v.scroll()'), roll_offset_px: Number((await atPlaten()).toFixed(2)) };
+  if ((await cdp.eval('__v.scroll()')) !== 0 || !near(await atPlaten(), 0)) problems.push('scroll: new output did not snap the view back to the print line');
+  expected[expected.length] = 'OPENZ';
+  await pressEnter(cdp, 1);
+  await sleep(100);
+
+  // D8. Tear off: three downloads of the part torn off, then the roll continues from the tear.
+  await cdp.eval("document.getElementById('tear-off').click(), true");
+  await sleep(300);
+  const files = await cdp.eval('__v.downloads()');
+  info.tear = { files: Object.keys(files), names: Object.values(files).map((f) => f.name) };
+  for (const k of ['txt', 'png', 'pdf']) if (!files[k]) problems.push(`tear: no ${k} download offered`);
+  if (files.txt) {
+    if (files.txt.href !== 'blob:') problems.push('tear: the text download is not a Blob URL made in the page');
+    const want = expected.map((l) => l + '\n').join('');
+    if (latin1(files.txt.b64) !== want) problems.push(`tear: the text download is not the expected transcript (got ${JSON.stringify(latin1(files.txt.b64).slice(0, 80))}...)`);
+  }
+  if (files.png) {
+    const bytes = Buffer.from(files.png.b64, 'base64');
+    writeFileSync(join(outDir, 'tty-torn.png'), bytes);
+    if (bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') problems.push('tear: the PNG has no PNG signature');
+    const dec = await cdp.eval(`__v.decodePng(${JSON.stringify(files.png.b64)})`);
+    const wantW = 760; const wantH = expected.length * 20 + 20;
+    info.tear.png = { width: dec.width, height: dec.height, dark_pixels: dec.dark, bytes: bytes.length };
+    if (dec.width !== wantW || dec.height !== wantH) problems.push(`tear: the PNG decodes at ${dec.width}x${dec.height}, expected ${wantW}x${wantH}`);
+    if (dec.dark < 200) problems.push(`tear: the PNG shows too little ink (${dec.dark} dark pixels)`);
+    if (!(dec.corner[0] > 200 && dec.corner[2] > 180)) problems.push(`tear: the PNG paper is not paper-coloured at the corner (${dec.corner})`);
+  }
+  if (files.pdf) {
+    const text = latin1(files.pdf.b64);
+    if (!text.startsWith('%PDF-1.4')) problems.push('tear: the PDF has no header');
+    const objects = readPdf(text, problems);
+    const wantLines = expected;
+    info.tear.pdf = { text_objects: objects.length, bytes: text.length };
+    if (JSON.stringify(objects) !== JSON.stringify(wantLines)) problems.push(`tear: the PDF text objects ${JSON.stringify(objects.slice(0, 3))}... are not the expected ${wantLines.length} lines`);
+    if (/\/Image|FontFile/.test(text)) problems.push('tear: the PDF embeds an image or a font');
+  }
+  const after = await cdp.eval('({ domLines: __v.domLines(), tornAt: __v.tornAt(), panelShown: !document.getElementById("torn").hidden, offset: __v.scroll() })');
+  info.tear.after = { dom_lines_left: after.domLines.length, torn_at: after.tornAt };
+  if (!after.panelShown) problems.push('tear: the downloads panel is not shown');
+  if (after.tornAt !== expected.length) problems.push(`tear: the roll resumes at line ${after.tornAt}, expected ${expected.length}`);
+  if (after.domLines.some((n) => n < after.tornAt)) problems.push('tear: torn lines are still on the roll');
+
+  // The roll continues from the tear: the next tear holds only what was printed after it.
+  await cdp.eval("document.getElementById('keys').focus(), true"); // the tear button took the focus
+  await typeKeys(cdp, 'AFTER TEAR'); await pressEnter(cdp, 1);
+  await sleep(100);
+  await cdp.eval("document.getElementById('tear-bar').click(), true");
+  await sleep(300);
+  const second = await cdp.eval('__v.downloads()');
+  if (latin1(second.txt.b64) !== 'AFTER TEAR\n') problems.push(`tear: the second text download is ${JSON.stringify(latin1(second.txt.b64))}, expected only the lines printed after the first tear`);
+  if (second.txt.name === files.txt?.name) problems.push('tear: the second tear reused the first file name');
+  info.tear.second_text = latin1(second.txt.b64);
+
+  info.screenshot_tear = await shot(cdp, 'tear');
+  cdp.close();
+  await fetch(`http://127.0.0.1:${browserPort}/json/close/${target.id}`).catch(() => {});
+}
+
 mkdirSync(outDir, { recursive: true });
 let failed = false;
 try {
@@ -292,7 +470,7 @@ try {
   const info = {};
   const problems = [];
   await Promise.race([
-    (async () => { await checkNormal(port, info, problems); await checkReduced(port, info, problems); })(),
+    (async () => { await checkNormal(port, info, problems); await checkReduced(port, info, problems); await checkScrollAndTear(port, info, problems); })(),
     sleep(90000).then(() => fail('timed out')),
   ]);
   console.log('== tty/');

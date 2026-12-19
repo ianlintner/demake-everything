@@ -47,3 +47,17 @@ Roadmap ground rules 5 and 6 apply to everything under `web/` and to the built `
 Each room cites its hardware figures in `web/<room>/SOURCES.md`, one line per figure (columns, rates,
 character set, key names), in the style of a target pack's `SOURCES.md`. Say where the figure was read; say
 "not verified" for a figure that is the room's own choice, so a reader can tell the two apart.
+
+## Teleprinter room: scrollback and tear-off (decisions of TTY-CORE:4)
+
+- The roll keeps up to 400 lines in the page (`room.js`); scrollback reads back that far, and no further than
+  the last tear. The scroll model (`scroll.js`) is in pixels, DOM-free; wheel up and dragging the paper down
+  read back; any event from the core snaps the view to the print line.
+- A tear takes the lines that are complete (ended by LF) since the last tear. The line the carriage is on
+  stays on the roll and goes with the next tear, so the core's transcript needs no change and the torn parts
+  concatenate to the whole transcript.
+- Text: the core's transcript for those lines, byte for byte. PDF: Courier, one glyph per printed cell, one
+  BT..ET per paper line, glyphs drawn pass by pass at 7.2 pt per cell (10 to the inch), 57 lines a page.
+  PNG: the paper drawn from a canvas with the room's own seeded ink, encoded by `png.js` as 8-bit RGB with
+  stored (uncompressed) deflate blocks, so a file is large (about 1 MB for 25 lines) but needs no compressor.
+- Downloads are `Blob` object URLs offered as links in the page; nothing leaves the browser.

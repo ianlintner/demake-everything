@@ -50,5 +50,52 @@ for (const radio of document.querySelectorAll('input[name="speed"]')) {
 }
 $('ribbon-replace').addEventListener('click', () => room.replaceRibbon());
 
+// Scrollback (D7): wheel and drag on the paper read the roll back; any new output snaps it to the print line.
+els.viewport.addEventListener('wheel', (e) => { e.preventDefault(); room.wheel(e.deltaY, e.deltaMode); }, { passive: false });
+els.viewport.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || e.target.closest('.tear-bar')) return;
+  els.viewport.setPointerCapture(e.pointerId);
+  room.dragStart(e.clientY);
+});
+els.viewport.addEventListener('pointermove', (e) => room.dragMove(e.clientY));
+for (const type of ['pointerup', 'pointercancel']) els.viewport.addEventListener(type, () => room.dragEnd());
+
+// Tear-off (D8): the part printed since the last tear is offered as text, PNG and PDF, made in the page.
+const torn = $('torn');
+const tornLinks = $('torn-links');
+let tornCount = 0;
+let tornUrls = [];
+function offer(piece) {
+  for (const url of tornUrls) URL.revokeObjectURL(url);
+  tornUrls = [];
+  tornCount += 1;
+  tornLinks.replaceChildren();
+  const files = [
+    ['Text', 'txt', 'text/plain', piece.text],
+    ['PNG picture', 'png', 'image/png', piece.png],
+    ['PDF', 'pdf', 'application/pdf', piece.pdf],
+  ];
+  for (const [label, ext, type, data] of files) {
+    const url = URL.createObjectURL(new Blob([data], { type }));
+    tornUrls.push(url);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `teleprinter-roll-${tornCount}.${ext}`;
+    a.textContent = `${label} (${a.download})`;
+    a.dataset.kind = ext;
+    const li = document.createElement('li');
+    li.append(a);
+    tornLinks.append(li);
+  }
+  $('torn-count').textContent = `${piece.to - piece.from} line${piece.to - piece.from === 1 ? '' : 's'}`;
+  torn.hidden = false;
+}
+function tearOff() {
+  const piece = room.tear();
+  if (piece) offer(piece);
+}
+$('tear-off').addEventListener('click', tearOff);
+$('tear-bar').addEventListener('click', tearOff);
+
 // A hook for the page's later features and for the browser check.
 window.dmkTty = { tty, pacer, room, send };
