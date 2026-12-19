@@ -1,0 +1,3 @@
+# LF alone leaves the carriage where it is. DC2 (punch on) and DC1 (reader start) are mode codes.
+AB\nCD\r\n
+\x12\x11tape\r\n

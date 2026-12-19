@@ -1,0 +1,2 @@
+*.txt -text
+*.in text eol=lf

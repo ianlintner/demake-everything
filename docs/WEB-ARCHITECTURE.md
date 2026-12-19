@@ -1,0 +1,45 @@
+# Web architecture
+
+How browser simulators ("rooms") are laid out and tested in the hub. The first one is the teleprinter in
+`web/tty/`; later rooms follow this note. Sections for the emulator showcase player (`web/showcase.js`,
+`dmk/web.py`) belong to the MESEN-WAVE epic and are not defined here.
+
+## Layout
+
+- The hub is static: no bundler, no npm dependency, no build step, no third-party code in a room.
+  `dmk web` copies everything under `web/` into the site, so a new directory ships without a code change.
+- One directory per room: `web/<room>/`. It holds plain ES modules (`.js`), a `package.json` containing only
+  `{"type": "module"}` (so Node loads the modules as ESM), and a `SOURCES.md`.
+- Split every room in two:
+  - **Core**: DOM-free and clockless. Inputs go in, state and output come out; it never reads a clock, the
+    DOM, storage or the network. Time is a separate module (pacing) that is handed a clock function, so
+    tests drive it with a fake one.
+  - **View**: the only code that touches the DOM. It reads core state and reacts to the core's events.
+- A page loads a room with `<script type="module">`. The existing classic scripts are not changed by this.
+
+## Tests
+
+- Node tests live in `tests/js/<room>/*.test.mjs` and use `node:test`. Fixtures live in
+  `tests/fixtures/<room>/`.
+- The Python suite runs them: `tests/test_web_<room>.py` shells out to `node --test tests/js/<room>/` and
+  skips cleanly when `node` is not on PATH. CI installs no Node step, so there those tests may be skipped;
+  the build runner has Node and runs them.
+- Golden tests feed a fixture input to the core and compare the output byte for byte. Where an output is a
+  project artifact, a Python test also runs it through the real verifier (for example `transcript_text`).
+- Browser checks (a page in headless Chromium) are opt-in: they run only with `DMK_BROWSER_TESTS=1` and
+  skip when Chromium or Node is missing. Keep them few; logic belongs in the core, where Node can test it.
+
+## Licence rule
+
+Roadmap ground rules 5 and 6 apply to everything under `web/` and to the built `site/`:
+
+- Original code, art, sound and text only (rule 1). No vendor logos, ripped assets or copied manuals.
+- Nothing unredistributable (rule 5): no proprietary BIOS, firmware, ROM or system images.
+- Bundled third-party code is permissive only: MIT, BSD, Apache-2.0, zlib or ISC (rule 6). No GPL in `web/`.
+  Record any such component in `docs/licences.yaml`.
+
+## Hardware citations
+
+Each room cites its hardware figures in `web/<room>/SOURCES.md`, one line per figure (columns, rates,
+character set, key names), in the style of a target pack's `SOURCES.md`. Say where the figure was read; say
+"not verified" for a figure that is the room's own choice, so a reader can tell the two apart.
