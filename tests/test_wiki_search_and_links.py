@@ -164,15 +164,21 @@ class Stage5SiteTests(unittest.TestCase):
 
     def test_no_broken_internal_links(self) -> None:
         missing: list[str] = []
+        unsafe: list[str] = []
         for path in self.site.rglob("*.html"):
             text = path.read_text(encoding="utf-8")
             import re
             for href in re.findall(r'(?:href|src)=["\']([^"\']+)["\']', text):
-                if href.startswith(("http:", "https:", "mailto:", "data:", "#", "javascript:")):
+                if href.startswith("javascript:"):
+                    # Never allow a script scheme to slip past the link check.
+                    unsafe.append(f"{path.relative_to(self.site)} -> {href}")
+                    continue
+                if href.startswith(("http:", "https:", "mailto:", "data:", "#")):
                     continue
                 target = (path.parent / href.split("#", 1)[0].split("?", 1)[0]).resolve()
                 if not target.exists():
                     missing.append(f"{path.relative_to(self.site)} -> {href}")
+        self.assertEqual(unsafe, [])
         self.assertEqual(missing, [])
 
     def test_wiki_only_build_never_copies_the_search_script(self) -> None:

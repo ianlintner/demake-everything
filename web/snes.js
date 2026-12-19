@@ -37,6 +37,10 @@
 
   function inExcludedControl(target) {
     if (!target) return false;
+    // The game canvas(es) are game inputs, never excluded controls. `closest`
+    // tests the element itself first, so a `tabindex`ed canvas must be exempted
+    // explicitly instead of relying solely on the selector's `:not(...)`.
+    if (target.tagName === "CANVAS") return false;
     // The Node unit mock supplies only { tagName }, without .closest().
     return typeof target.closest === "function"
       ? Boolean(target.closest(EXCLUDED_CONTROL))

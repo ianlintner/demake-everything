@@ -258,6 +258,22 @@ await scenario('Tab traverses search, Enter never presses Start/Select, Escape r
   ok(await p.tabUntil('hub-wiki-search-input'), 'Tab from body did not reach search input');
   await p.tab();
   ok((await p.state()).gbButtons.length === 0, 'Tab outside #gb-canvas pressed Select');
+
+  // Regression: a keyup delivered to an excluded control must release only that
+  // key, never clear other still-held buttons. Dispatch a synthetic keyup on the
+  // search input (its target is the input, and it bubbles to window) while the
+  // canvas stays focused: holding a direction key while an unrelated key is
+  // released in a control must leave the direction key held.
+  await p.click('#gb-canvas');
+  ok(await p.active() === 'gb-canvas', 'click did not focus #gb-canvas');
+  await p.down('ArrowUp', 'ArrowUp');
+  ok((await p.state()).gbButtons.includes('up'), 'ArrowUp did not press GB Up');
+  await p.eval(`(() => { const input = document.getElementById('hub-wiki-search-input');
+    input.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyA', bubbles: true }));
+    return true; })()`);
+  ok((await p.state()).gbButtons.includes('up'), 'keyup targeting a control cleared a held GB button (over-clear regression)');
+  await p.up('ArrowUp', 'ArrowUp'); // the actual held key released
+  ok((await p.state()).gbButtons.length === 0, 'ArrowUp release did not clear the held button');
 });
 
 await scenario('SNES focus, Escape and Enter on a result never move joypad bits', async (p) => {
@@ -272,8 +288,16 @@ await scenario('SNES focus, Escape and Enter on a result never move joypad bits'
   await p.press('Escape', 'Escape');
   ok(await p.active() !== 'snes-canvas', 'Escape did not blur SNES canvas');
   ok((await p.state()).snesKeyMask === 0, 'Escape did not clear SNES key mask');
-  // Native Tab away from a focused SNES canvas must not press a button.
+  // Native Tab away from a focused SNES canvas must not press a button. This
+  // assertion is meaningful precisely because Tab is NOT a joypad key: assert
+  // that fact AND that a real key still binds while the canvas is focused, so a
+  // regression that swallows focus traversal is caught rather than vacuous.
   await p.click('#snes-canvas');
+  ok(await p.eval('Object.keys(DmkSnes.KEY_TO_BIT).includes("Tab")') === false, 'Tab is unexpectedly mapped to a SNES joypad bit');
+  await p.down('ArrowRight', 'ArrowRight');
+  ok((await p.state()).snesKeyMask === 128, 'ArrowRight on focused SNES canvas did not set the right bit');
+  await p.up('ArrowRight', 'ArrowRight');
+  ok((await p.state()).snesKeyMask === 0, 'ArrowRight release did not clear the right bit');
   await p.tab();
   ok(await p.active() !== 'snes-canvas', 'Tab did not leave #snes-canvas');
   ok((await p.state()).snesKeyMask === 0, 'Tab pressed a SNES button');

@@ -84,7 +84,12 @@
       results.replaceChildren();
       if (!index) return;
       const query = input.value;
-      if (!query.trim() || !index.length) return;
+      if (!query.trim() || !index.length) {
+        // Clearing the box (or an empty index) must reset a stale status: a
+        // previous "N results"/"No results" is misleading once results are gone.
+        status.textContent = "";
+        return;
+      }
       const found = searchWiki(index, query);
       status.textContent = found.length ? found.length + " results" : "No results";
       const base = new URL(indexUrl, window.location.href);

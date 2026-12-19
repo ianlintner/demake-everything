@@ -576,8 +576,13 @@
   const heldButtons = new Set();
 
   function inExcludedControl(ev) {
-    return Boolean(ev.target && typeof ev.target.closest === "function"
-      && ev.target.closest(EXCLUDED_CONTROL));
+    const target = ev.target;
+    if (!target) return false;
+    // The game canvases are inputs, never excluded controls (`closest` tests the
+    // element itself first, so a `tabindex`ed canvas is exempted explicitly).
+    if (target === canvas || target === snesCanvas) return false;
+    return Boolean(typeof target.closest === "function"
+      && target.closest(EXCLUDED_CONTROL));
   }
 
   function clearGbButtons() {
@@ -638,18 +643,17 @@
   });
 
   window.addEventListener("keyup", (ev) => {
-    if (inExcludedControl(ev)) {
-      clearHeldInputs(); // never swallow events aimed at search/inputs/links/buttons
-      return;
-    }
-    if (ev.code === "Tab" && document.activeElement === canvas) {
+    // A key release always releases THAT key's button, even if focus has since
+    // moved into a control (search input, link, button). It must never clear
+    // other held buttons: a user typing in the search box while still holding a
+    // direction key would otherwise lose movement.
+    if (ev.code === "Tab") {
       setVirtualButton("select", false);
       heldButtons.delete("select");
       return;
     }
     const btnName = KEY_TO_BTN[ev.code];
     if (!btnName || snesMode) return;
-    if (!isGameSurface(ev)) return;
     setVirtualButton(btnName, false);
     heldButtons.delete(btnName);
   });
