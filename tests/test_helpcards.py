@@ -145,6 +145,15 @@ class HelpCardUnitTests(unittest.TestCase):
             ])
             self.assertEqual([s["id"] for s in card["screens"]], ["main"])
 
+    def test_unrecognised_control_is_a_diagnostic_not_a_crash(self) -> None:
+        platform = {"name": "Fixture", "era": "1989"}
+        base = {"id": "x", "title": "X", "target_id": "gameboy",
+                "screens": [{"id": "a", "title": "A", "purpose": "p"}]}
+        for controls in ([{"action": "no input kind"}], []):
+            plan = dict(base, controls=controls)
+            with self.assertRaisesRegex(ValueError, "help card"):
+                build_help_card({}, plan, platform)
+
     def test_single_type_device_kinds(self) -> None:
         source = {"name": "fixture"}
         platform = {"name": "Fixture", "era": "1989"}

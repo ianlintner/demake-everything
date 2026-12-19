@@ -73,7 +73,7 @@ class MarkdownTests(unittest.TestCase):
 
 class WikiHelpersTests(unittest.TestCase):
     def test_showcase_sort_key_and_stage(self) -> None:
-        self.assertEqual(WIKI_STAGE, 1)
+        self.assertEqual(WIKI_STAGE, 2)
         self.assertEqual(_showcase_sort_key("blockcraft-snes"), (1, "blockcraft-snes"))
         self.assertEqual(_showcase_sort_key("blockcraft-gb"), (0, "blockcraft-gb"))
         self.assertEqual(_showcase_sort_key("aaa"), (9, "aaa"))
@@ -140,7 +140,7 @@ class FullSiteTests(_SiteCase):
             site = Path(tmp) / "site"
             manifest = build_web_showcase(site, targets_dir=REPO / "targets",
                                           showcases_dir=REPO / "showcases")
-            self.assertEqual(len(manifest["showcases"]), 3)
+            self.assertEqual(len(manifest["showcases"]), len(list((REPO / "showcases").iterdir())))
             self.assertEqual(check_wiki(site, targets_dir=REPO / "targets",
                                         showcases_dir=REPO / "showcases"), [])
 

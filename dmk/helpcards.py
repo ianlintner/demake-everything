@@ -64,7 +64,12 @@ def _esc(value: Any) -> str:
 
 def build_help_card(source: dict[str, Any], plan: dict[str, Any],
                     platform: dict[str, Any]) -> dict[str, Any]:
-    """Build one schema-valid help card from an already-resolved showcase IR."""
+    """Build one schema-valid help card from an already-resolved showcase IR.
+
+    ``source`` is part of the reader-facing API but contributes no card field:
+    the card schema is closed and only describes the demake plan and platform.
+    """
+    _ = source  # accepted for signature symmetry with load_showcase_ir callers
     target_id = plan["target_id"]
     controls: list[dict[str, Any]] = []
     quick_commands: list[dict[str, Any]] = []
@@ -81,6 +86,10 @@ def build_help_card(source: dict[str, Any], plan: dict[str, Any],
                     quick_commands.append({"command": command,
                                            "summary": control["action"]})
                 break
+        else:
+            raise ValueError("help card control has no button/key/pointer/text input")
+    if not kinds:
+        raise ValueError("help card plan has no recognised controls")
     if len(kinds) > 1:
         device_kind = "mixed"
     else:
