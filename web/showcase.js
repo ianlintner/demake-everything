@@ -55,6 +55,7 @@
   const btnPause = document.getElementById("btn-pause");
   const btnReset = document.getElementById("btn-reset");
   const btnDownload = document.getElementById("btn-download");
+  const btnHelpCard = document.getElementById("btn-help-card");
   const dmgShell = document.getElementById("drop-zone");
   const snesStage = document.getElementById("snes-stage");
   const snesCanvas = document.getElementById("snes-canvas");
@@ -433,26 +434,38 @@
 
   function renderControlsPanel(sc) {
     const hw = sc.hardware || {};
-    const disp = sc.display || { width: 160, height: 144, max_colors: 4 };
+    const disp = sc.display || {};
     const el = document.getElementById("panel-controls");
-    const rows = sc.controls.map((c) => `
+    const rows = sc.controls.map((c) => {
+      const kind = ["button", "key", "pointer", "text"].find((k) => c[k] !== undefined);
+      const val = kind ? c[kind] : "—";
+      return `
       <tr>
-        <td><code>${escapeHtml(c.button)}</code></td>
+        <td><code>${escapeHtml(val)}</code></td>
+        <td>${escapeHtml(kind || "—")}</td>
         <td>${escapeHtml(c.action)}</td>
-        <td style="color: var(--muted)">${escapeHtml(c.replaces || "—")}</td>
       </tr>
-    `).join("");
+    `;
+    }).join("");
     const loopItems = sc.core_loop.map((s) => `<li>${escapeHtml(s)}</li>`).join("");
+    const isTextGrid = disp.ui_paradigm === "text_grid" || disp.ui_paradigm === "block_form";
+    const displayText = isTextGrid
+      ? `${disp.columns ?? "?"}&times;${disp.rows ?? "?"} &middot; ${escapeHtml(disp.charset || "text")}`
+      : `${disp.width ?? "?"}&times;${disp.height ?? "?"} &middot; ${disp.max_colors ?? "?"} ${(disp.max_colors || 0) > 4 ? "colours" : "shades"}`;
+    const cpuText = hw.cpu ? escapeHtml(hw.cpu) : "Not specified";
+    const audioText = hw.audio_channels != null
+      ? `${escapeHtml(hw.audio_channels)} audio channel(s)`
+      : "Not specified";
     el.innerHTML = `
       <div class="spec-grid">
-        <div class="spec-box"><div class="spec-k">CPU</div><div class="spec-v">${escapeHtml(hw.cpu || "SM83")}</div></div>
-        <div class="spec-box"><div class="spec-k">Display</div><div class="spec-v">${disp.width}&times;${disp.height} &middot; ${disp.max_colors} ${disp.max_colors > 4 ? "colours" : "shades"}</div></div>
-        <div class="spec-box"><div class="spec-k">RAM / ROM</div><div class="spec-v">${hw.ram_kb} KB RAM / ${hw.max_rom_kb} KB ROM</div></div>
-        <div class="spec-box"><div class="spec-k">Audio</div><div class="spec-v">${escapeHtml(hw.audio_channels)} DMG APU channels</div></div>
+        <div class="spec-box"><div class="spec-k">CPU</div><div class="spec-v">${cpuText}</div></div>
+        <div class="spec-box"><div class="spec-k">Display</div><div class="spec-v">${displayText}</div></div>
+        <div class="spec-box"><div class="spec-k">RAM / ROM</div><div class="spec-v">${hw.ram_kb ?? "?"} KB RAM / ${sc.max_rom_kb ?? 0} KB ROM</div></div>
+        <div class="spec-box"><div class="spec-k">Audio</div><div class="spec-v">${audioText}</div></div>
       </div>
       <h3 class="section-h3">Control Mapping</h3>
       <table class="ctrl-table">
-        <thead><tr><th>DMG Button</th><th>Action</th><th>Replaces</th></tr></thead>
+        <thead><tr><th>Input</th><th>Type</th><th>Action</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
       <h3 class="section-h3">Modern Core Loop</h3>
@@ -489,6 +502,13 @@
     });
     renderInspector(sc);
     const isSnes = sc.target_id === "snes";
+    if (sc.help_cards_url) {
+      btnHelpCard.href = "./" + encodeURI(sc.help_cards_url);
+      btnHelpCard.classList.remove("hidden");
+    } else {
+      btnHelpCard.classList.add("hidden");
+      btnHelpCard.href = "#";
+    }
     applyMode(isSnes);
     currentRomBuffer = null; // nothing for Reset to reboot until this cartridge has loaded
     if (isSnes) {
@@ -635,6 +655,8 @@
     applyMode(false);
     setSnesOverlay("");
     currentShowcase = null;
+    btnHelpCard.classList.add("hidden");
+    btnHelpCard.href = "#";
     cartTabsEl.querySelectorAll(".cart-btn").forEach((b) => b.classList.remove("active"));
     btnDownload.textContent = "Download .gb";
     btnDownload.style.display = "none";

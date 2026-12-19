@@ -1,0 +1,27 @@
+schema_version: "2.0"
+id: mixed-source-2026
+name: "Mixed Controls Fixture App"
+kind: tool
+source:
+  type: concept
+  ref: "tests/fixtures/mixed-controls-showcases/mixed-controls-showcase"
+essence:
+  pitch: "Fixture covering all four v2 control types."
+  core_loop:
+    - "Select action with button, key, pointer, or text."
+  visual_identity: "80x25 monochrome text grid."
+  screens:
+    - "Main Workspace"
+features:
+  - id: text_entry
+    name: "Text Entry"
+    description: "Accept keyboard and text input."
+    priority: core
+    requires: [keyboard_full, high_res_text]
+    evidence: fixture
+  - id: pointer_select
+    name: "Pointer Select"
+    description: "Select items with mouse."
+    priority: enhance
+    requires: [pointer]
+    evidence: fixture

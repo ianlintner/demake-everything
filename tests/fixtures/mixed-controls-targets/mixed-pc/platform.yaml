@@ -1,0 +1,55 @@
+schema_version: "2.0"
+id: mixed-pc
+name: "Fixture Mixed-Controls PC"
+era: "1984 Test Fixture"
+hardware:
+  cpu: "Intel 8088 @ 4.77 MHz"
+  ram_kb: 640
+  audio_channels: 1
+display:
+  ui_paradigm: text_grid
+  columns: 80
+  rows: 25
+  charset: ascii
+input:
+  buttons: [A, B, START]
+  keyboard:
+    layout: ansi-101
+    keys: ["A..Z", "0..9", ENTER, SPACE]
+    case: mixed
+  pointer:
+    device: mouse
+    buttons: [LEFT, RIGHT]
+capabilities:
+  network: none
+  auth: none
+  pointer: mouse
+  keyboard_full: full
+  filesystem: sram
+  database: none
+  realtime_clock: none
+  gpu_3d: none
+  high_res_text: full
+  audio_voice: none
+  multitasking: none
+  browser_dom: none
+timing:
+  cpu_hz: 4772727
+artifacts:
+  - kind: rom
+    format: gb-dmg
+    ext: .gb
+    verifier: gb_dmg
+    limits:
+      max_kb: 32
+toolchain:
+  name: "Fixture PC Toolchain"
+  build_script: build.sh
+  version: "1.0.0"
+  source:
+    url: "https://example.invalid/mixed-pc-toolchain-1.0.0.tar.gz"
+    sha256: "1111111111111111111111111111111111111111111111111111111111111111"
+    licence_spdx: MIT
+emulator:
+  adapter: emu_qa
+  core: "Fixture Core"

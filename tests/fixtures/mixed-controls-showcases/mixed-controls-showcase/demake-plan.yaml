@@ -1,0 +1,32 @@
+schema_version: "2.0"
+id: mixed-controls-showcase
+title: "Mixed Controls Fixture"
+source_id: mixed-source-2026
+target_id: mixed-pc
+artifacts:
+  - kind: rom
+    format: gb-dmg
+    path: build/mixed.gb
+controls:
+  - button: A
+    action: "Confirm selection"
+  - key: ENTER
+    action: "Submit command"
+  - pointer: LEFT
+    action: "Click item"
+  - text: line
+    action: "Type command line"
+screens:
+  - id: main
+    title: "Main Workspace"
+    purpose: "Exercise all four control types."
+dispositions:
+  - feature_id: text_entry
+    action: keep
+    rationale: "Supported keyboard and high_res_text."
+  - feature_id: pointer_select
+    action: keep
+    rationale: "Supported mouse pointer."
+qa_script:
+  - wait: 5
+    capture: "01_main"

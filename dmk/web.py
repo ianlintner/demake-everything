@@ -9,6 +9,7 @@ from typing import Any
 
 import yaml
 
+from dmk.helpcards import build_help_card
 from dmk.rules.artifacts import first_rom
 from dmk.validator import REPO_ROOT, load_showcase_ir, load_yaml, validate_demake
 from dmk.wiki import (_showcase_containment_errors, _showcase_sort_key,
@@ -53,6 +54,13 @@ def _collect_showcase_entry(showcase_dir: Path, out_dir: Path,
         return None
 
     slug = showcase_dir.name
+    max_rom_kb = rom_artifact.get("budget", {}).get("max_kb")
+    if max_rom_kb is None:
+        max_rom_kb = next(
+            (a.get("limits", {}).get("max_kb", 0) for a in platform.get("artifacts", [])
+             if a.get("kind") == "rom" and a.get("format") == rom_artifact.get("format")),
+            0,
+        )
     rom_rel = f"roms/{slug}/{rom_src.name}"
     rom_dst = out_dir / rom_rel
     rom_dst.parent.mkdir(parents=True, exist_ok=True)
@@ -89,6 +97,9 @@ def _collect_showcase_entry(showcase_dir: Path, out_dir: Path,
 
     return {
         "slug": slug,
+        "profile_id": platform.get("profile"),
+        "help_card": build_help_card(source, plan, platform),
+        "help_cards_url": f"wiki/cards/{slug}.html",
         "id": plan["id"],
         "title": plan["title"],
         "target_id": plan["target_id"],
@@ -103,7 +114,7 @@ def _collect_showcase_entry(showcase_dir: Path, out_dir: Path,
         "rom_url": rom_rel,
         "rom_filename": rom_src.name,
         "rom_bytes": rom_src.stat().st_size,
-        "max_rom_kb": rom_artifact.get("budget", {}).get("max_kb", 0),
+        "max_rom_kb": max_rom_kb,
         "hardware": platform["hardware"],
         "display": platform["display"],
         "controls": plan["controls"],

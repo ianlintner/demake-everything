@@ -17,6 +17,7 @@ from urllib.parse import unquote, urlsplit
 import yaml
 
 from dmk.conformance import pack_status
+from dmk.helpcards import build_help_card, render_help_card_html
 from dmk.migrate import upgrade
 from dmk.rules.artifacts import first_rom
 from dmk.rules.profiles import effective_platform, load_profiles, validate_build_env
@@ -24,7 +25,13 @@ from dmk.validator import (load_showcase_ir, load_yaml, validate_demake,
                            validate_schema)
 from dmk.wiki_md import render_markdown
 
-WIKI_STAGE: int = 1
+WIKI_STAGE: int = 2
+
+# ``WIKI_STAGE`` is an internal implementation counter, not the roadmap's
+# ``G`` milestone number: stage 1 ships roadmap G1 (wiki pages), stage 2 ships
+# roadmap G3 (printable help cards).  Map the counter to the user-visible label
+# so the footer never claims a milestone that was not actually shipped.
+_WIKI_STAGE_LABEL: dict[int, str] = {1: "G1", 2: "G3"}
 
 _SLUG_RE = re.compile(r"^[a-z0-9-]+$")
 _REQUIRED_QA_BOOLS = ("ok", "any_non_blank", "any_motion", "all_asserts_ok")
@@ -315,7 +322,7 @@ def _page_shell(title: str, body: str, *, depth: str) -> str:
 <main class="wiki-main">
 {body}
 </main>
-<footer class="footer">Demake Everything — generated platform wiki (G{WIKI_STAGE})</footer>
+<footer class="footer">Demake Everything — generated platform wiki ({_WIKI_STAGE_LABEL.get(WIKI_STAGE, f"G{WIKI_STAGE}")})</footer>
 </body>
 </html>
 """
@@ -455,8 +462,15 @@ def _wiki_showcases(showcases_dir: Path, targets_dir: Path) -> list[tuple[str, d
 
 
 def _manifest_showcases(out_dir: Path, manifest: dict[str, Any] | None,
-                        targets_dir: Path, warnings: list[str]) -> list[dict[str, Any]]:
-    """Resolve the exact showcase set from a manifest, in manifest order."""
+                        targets_dir: Path,
+                        warnings: list[str]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Resolve the exact showcase set from a manifest, in manifest order.
+
+    Returns ``(entries, doc)`` where ``doc`` is the resolved full manifest (or
+    ``None`` when no manifest could be read); ``entries`` holds the dict objects
+    in ``doc["showcases"]`` so in-place backfills are visible to the caller.
+    """
+    doc: dict[str, Any] | None = manifest
     if manifest is None:
         existing = out_dir / "manifest.json"
         if existing.is_file():
@@ -464,28 +478,55 @@ def _manifest_showcases(out_dir: Path, manifest: dict[str, Any] | None,
                 candidate = json.loads(existing.read_text(encoding="utf-8"))
             except (OSError, UnicodeError, ValueError) as exc:
                 warnings.append(f"manifest.json is malformed, no showcases: {exc}")
-                return []
+                return [], None
             if not isinstance(candidate, dict) or not isinstance(candidate.get("showcases"), list):
                 warnings.append("manifest.json has no showcases list")
-                return []
-            manifest = candidate
+                return [], None
+            doc = candidate
         else:
-            return []
-    entries = manifest.get("showcases")
+            return [], None
+    assert doc is not None
+    entries = doc.get("showcases")
     if not isinstance(entries, list):
         warnings.append("manifest showcases is not a list")
-        return []
+        return [], doc
     slugs = [e.get("slug") if isinstance(e, dict) else None for e in entries]
     counts = {slug: slugs.count(slug) for slug in slugs}
     for slug, count in counts.items():
         if count > 1:
             warnings.append(f"duplicate manifest showcase slug {slug!r}; omitting all its entries")
-    return [e for e in entries
-            if isinstance(e, dict) and _safe_slug(e.get("slug"))
-            and counts.get(e.get("slug"), 0) == 1]
+    return ([e for e in entries
+             if isinstance(e, dict) and _safe_slug(e.get("slug"))
+             and counts.get(e.get("slug"), 0) == 1], doc)
 
 
-def _index_page(packs: list[tuple[Path, str]], warnings: list[str]) -> str:
+def _help_card_profile_status(entry: dict[str, Any],
+                              effective_platform: dict[str, Any]) -> tuple[str, Any]:
+    """Classify one manifest entry against its resolved effective platform.
+
+    Returns ``(status, effective_profile)`` where ``status`` is one of:
+
+    - ``"ok"``: ``profile_id`` is present and agrees — a card is rendered and
+      therefore expected.
+    - ``"legacy"``: ``profile_id`` is absent (a pre-help-card manifest) — the
+      card is still rendered, but the manifest must be backfilled to carry the
+      value before the site can be strictly verified.
+    - ``"disagree"``: ``profile_id`` is present but differs from the effective
+      platform profile — the card is skipped and must not be expected.
+
+    ``build_wiki`` and ``check_wiki`` both consult this so the set of cards a
+    build emits and the set a check expects can never diverge.
+    """
+    effective_profile = effective_platform.get("profile")
+    if "profile_id" not in entry:
+        return "legacy", effective_profile
+    if entry.get("profile_id") != effective_profile:
+        return "disagree", effective_profile
+    return "ok", effective_profile
+
+
+def _index_page(packs: list[tuple[Path, str]], warnings: list[str],
+                help_cards: list[tuple[str, dict[str, Any]]] | None = None) -> str:
     if WIKI_STAGE == 1:
         body = [
             '<h1>Demake Everything Wiki</h1>',
@@ -498,8 +539,30 @@ def _index_page(packs: list[tuple[Path, str]], warnings: list[str]) -> str:
                 f'<li><a href="platforms/{_esc(pack.name)}.html">{_esc(name or pack.name)}</a></li>'
             )
         body.append('</ul>')
-    else:  # pragma: no cover - stage gates keep this unreachable today
-        body = ["<h1>Demake Everything Wiki</h1>"]
+    else:
+        body = [
+            '<h1>Demake Everything Wiki</h1>',
+            '<p>Generated reference pages for every target pack in the repository.</p>',
+            '<h2>Target Packs</h2>',
+            '<ul>',
+        ]
+        for pack, name in packs:
+            body.append(
+                f'<li><a href="platforms/{_esc(pack.name)}.html">{_esc(name or pack.name)}</a></li>'
+            )
+        body.append('</ul>')
+        body.append('<h2>Showcase Help Cards</h2>')
+        if help_cards:
+            body.append('<ul>')
+            for slug, card in help_cards:
+                body.append(
+                    f'<li><a href="cards/{_esc(slug)}.html">'
+                    f'{_esc(card.get("title", slug))} — Help Card</a>'
+                    f' <span class="muted">{_esc(card.get("target_name", ""))}</span></li>'
+                )
+            body.append('</ul>')
+        else:
+            body.append('<p>No showcase help cards are available.</p>')
     return _page_shell("Demake Everything Wiki", "\n".join(body), depth="index")
 
 
@@ -656,10 +719,11 @@ def _pack_page(pack: Path, base: dict[str, Any] | None, local_errors: list[str],
     return _page_shell(pack.name, "\n".join(parts), depth="platform")
 
 
-def _expected_routes(packs: list[Path]) -> set[str]:
+def _expected_routes(packs: list[Path], cards: list[str] | None = None) -> set[str]:
     routes = {"wiki/index.html"}
-    if WIKI_STAGE == 1:
-        routes |= {f"wiki/platforms/{pack.name}.html" for pack in packs}
+    routes |= {f"wiki/platforms/{pack.name}.html" for pack in packs}
+    if WIKI_STAGE >= 2:
+        routes |= {f"wiki/cards/{slug}.html" for slug in (cards or [])}
     return routes
 
 
@@ -679,11 +743,12 @@ def build_wiki(out_dir: Path, targets_dir: Path | None = None,
     if wiki_dir.is_symlink() or (wiki_dir.exists() and not wiki_dir.is_dir()):
         raise ValueError(f"{wiki_dir} exists and is not a real directory")
     _within(out, wiki_dir, "wiki directory")
-    if WIKI_STAGE != 1:  # pragma: no cover - future stages extend the route table
+    if WIKI_STAGE < 2:  # pragma: no cover - stage gates keep this unreachable today
         local_warnings.append(f"wiki stage {WIKI_STAGE} is not fully implemented")
     if wiki_dir.is_dir():
         shutil.rmtree(wiki_dir)
     (wiki_dir / "platforms").mkdir(parents=True, exist_ok=True)
+    (wiki_dir / "cards").mkdir(parents=True, exist_ok=True)
 
     packs: list[tuple[Path, str, dict[str, Any] | None, list[str], bool]] = []
     if targets.is_dir():
@@ -696,22 +761,17 @@ def build_wiki(out_dir: Path, targets_dir: Path | None = None,
             base, errors, unsafe = _pack_load(child, targets, local_warnings)
             local_warnings.extend(errors)
             packs.append((child, str((base or {}).get("name", child.name)), base, errors, unsafe))
-    pages = [str(Path(p)) for p in _expected_routes([p[0] for p in packs])]
-    (wiki_dir / "index.html").write_text(
-        _index_page([(p[0], p[1]) for p in packs], local_warnings), encoding="utf-8"
-    )
-    for pack, _name, base, errors, unsafe in packs:
-        (wiki_dir / "platforms" / f"{pack.name}.html").write_text(
-            _pack_page(pack, base, errors, unsafe, targets, local_warnings), encoding="utf-8"
-        )
-    # The manifest decides the exact showcase set; stage 1 does not emit links
-    # to later-ticket pages, but validating the selected entries is still a
-    # strict requirement of the generated site.
-    entries = _manifest_showcases(out, manifest, targets, local_warnings)
+    entries, manifest_doc = _manifest_showcases(out, manifest, targets, local_warnings)
+    resolved = {slug: (source, plan, platform)
+                for slug, source, plan, platform in _wiki_showcases(showcases, targets)}
+    help_cards: list[tuple[str, dict[str, Any]]] = []
+    card_slugs: list[str] = []
+    backfilled = False
     for entry in entries:
         slug = entry.get("slug")
         if not _safe_slug(slug):
             continue
+        slug = str(slug)
         showroom = showcases / slug
         if not showroom.is_dir():
             local_warnings.append(f"manifest showcase {slug!r} is not in {showcases}")
@@ -721,8 +781,8 @@ def build_wiki(out_dir: Path, targets_dir: Path | None = None,
             local_warnings.extend(errors)
             continue
         try:
-            plan = load_yaml(showroom / "demake-plan.yaml")
-            if str(entry.get("target_id")) != str(plan.get("target_id")):
+            plan_check = load_yaml(showroom / "demake-plan.yaml")
+            if str(entry.get("target_id")) != str(plan_check.get("target_id")):
                 local_warnings.append(
                     f"{slug}: manifest target_id disagrees with demake-plan.yaml"
                 )
@@ -730,10 +790,52 @@ def build_wiki(out_dir: Path, targets_dir: Path | None = None,
             local_warnings.extend(res.warnings)
             if not res.ok:
                 local_warnings.extend(f"{slug}: {e}" for e in res.errors)
-            load_showcase_ir(showroom, targets_dir=targets, warnings=local_warnings)
         except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError,
                 yaml.YAMLError, OSError) as exc:
             local_warnings.append(f"{slug}: {exc}")
+            continue
+        resolved_entry = resolved.get(slug)
+        if resolved_entry is None:
+            local_warnings.append(f"{slug}: no resolved showcase for help card")
+            continue
+        _source, _plan, effective_platform = resolved_entry
+        status, effective_profile = _help_card_profile_status(entry, effective_platform)
+        if status == "disagree":
+            local_warnings.append(
+                f"{slug}: manifest profile_id {entry.get('profile_id')!r} disagrees "
+                f"with effective platform profile {effective_profile!r}; skipping card"
+            )
+            continue
+        if status == "legacy":
+            entry["profile_id"] = effective_profile
+            backfilled = True
+            local_warnings.append(
+                f"{slug}: legacy manifest entry missing profile_id "
+                f"(backfilled {effective_profile!r}); still rendered"
+            )
+        card = build_help_card(_source, _plan, effective_platform)
+        help_cards.append((slug, card))
+        card_slugs.append(slug)
+        (wiki_dir / "cards" / f"{slug}.html").write_text(
+            render_help_card_html(card, showcase_slug=slug), encoding="utf-8"
+        )
+
+    if backfilled:
+        # Persist the backfilled profile_id so the legacy manifest becomes a
+        # strictly verifiable one instead of re-warning on every rebuild.
+        (out / "manifest.json").write_text(
+            json.dumps(manifest_doc, indent=2) + "\n", encoding="utf-8"
+        )
+
+    pages = [str(Path(p)) for p in _expected_routes([p[0] for p in packs], card_slugs)]
+    for pack, _name, base, errors, unsafe in packs:
+        (wiki_dir / "platforms" / f"{pack.name}.html").write_text(
+            _pack_page(pack, base, errors, unsafe, targets, local_warnings), encoding="utf-8"
+        )
+    (wiki_dir / "index.html").write_text(
+        _index_page([(p[0], p[1]) for p in packs], local_warnings, help_cards),
+        encoding="utf-8",
+    )
     return {"pages": sorted(pages), "warnings": local_warnings}
 
 
@@ -848,7 +950,47 @@ def check_wiki(out_dir: Path, targets_dir: Path | None = None,
                 except (OSError, UnicodeError) as exc:
                     errors.append(f"{child.name}: cannot read SOURCES.md: {exc}")
 
-    expected = _expected_routes(packs)
+    expected_showcases_tuples = _wiki_showcases(showcases, targets)
+    expected_showcases = [slug for slug, *_ in expected_showcases_tuples]
+    resolved_ir = {slug: (source, plan, platform)
+                   for slug, source, plan, platform in expected_showcases_tuples}
+
+    try:
+        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        errors.append(f"manifest.json unreadable: {exc}")
+        manifest = {}
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("showcases"), list):
+        errors.append("manifest.json must have a showcases list")
+        listed: list[str] = []
+        manifest_entries: list[dict[str, Any]] = []
+    else:
+        listed = [e.get("slug") if isinstance(e, dict) else None
+                  for e in manifest["showcases"]]
+        manifest_entries = [e for e in manifest["showcases"] if isinstance(e, dict)]
+    if len(listed) != len(set(listed)):
+        errors.append("manifest.json has duplicate showcase slugs")
+    if listed != expected_showcases:
+        errors.append(
+            f"manifest showcase order/set {listed} != generated {expected_showcases}"
+        )
+
+    # The manifest is the single authority for which cards exist. Derive the
+    # expected card routes with the same profile policy build_wiki applies, so
+    # a site a build produces is exactly the site this check expects.
+    expected_card_slugs: list[str] = []
+    if WIKI_STAGE >= 2:
+        for entry in manifest_entries:
+            slug = entry.get("slug")
+            if not _safe_slug(slug):
+                continue
+            ir = resolved_ir.get(str(slug))
+            if ir is None:
+                continue
+            _source, _plan, effective_platform = ir
+            if _help_card_profile_status(entry, effective_platform)[0] == "ok":
+                expected_card_slugs.append(str(slug))
+    expected = _expected_routes(packs, expected_card_slugs)
     actual: set[str] = set()
     for path in wiki_dir.rglob("*"):
         if not path.is_file():
@@ -863,24 +1005,54 @@ def check_wiki(out_dir: Path, targets_dir: Path | None = None,
     for rel in sorted(actual - expected):
         errors.append(f"unexpected wiki page {rel}")
 
-    expected_showcases = [slug for slug, *_ in _wiki_showcases(showcases, targets)]
-    try:
-        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError) as exc:
-        errors.append(f"manifest.json unreadable: {exc}")
-        manifest = {}
-    if not isinstance(manifest, dict) or not isinstance(manifest.get("showcases"), list):
-        errors.append("manifest.json must have a showcases list")
-        listed: list[str] = []
-    else:
-        listed = [e.get("slug") if isinstance(e, dict) else None
-                  for e in manifest["showcases"]]
-    if len(listed) != len(set(listed)):
-        errors.append("manifest.json has duplicate showcase slugs")
-    if listed != expected_showcases:
-        errors.append(
-            f"manifest showcase order/set {listed} != generated {expected_showcases}"
-        )
+    if WIKI_STAGE >= 2:
+        for entry in manifest_entries:
+            slug = entry.get("slug")
+            if not _safe_slug(slug):
+                continue
+            slug = str(slug)
+            ir = resolved_ir.get(slug)
+            if ir is None:
+                continue
+            _source, plan, effective_platform = ir
+            for url_key in ("rom_url", "contact_sheet_url"):
+                url = entry.get(url_key)
+                if url is None and url_key == "contact_sheet_url":
+                    continue
+                if not isinstance(url, str) or not url:
+                    errors.append(f"{slug}: {url_key} is not a non-empty string")
+                    continue
+                try:
+                    path = _join_inside(out, url, f"{slug} {url_key}")
+                except ValueError as exc:
+                    errors.append(str(exc))
+                    continue
+                if not path.is_file():
+                    errors.append(f"{slug}: {url_key} is not a file: {url}")
+            status, effective_profile = _help_card_profile_status(entry, effective_platform)
+            if status == "legacy":
+                errors.append(f"{slug}: legacy manifest entry missing profile_id")
+                continue
+            if status == "disagree":
+                errors.append(
+                    f"{slug}: manifest profile_id {entry.get('profile_id')!r} != "
+                    f"effective platform profile {effective_profile!r}"
+                )
+                continue
+            expected_url = f"wiki/cards/{slug}.html"
+            if entry.get("help_cards_url") != expected_url:
+                errors.append(f"{slug}: help_cards_url != {expected_url}")
+            card = entry.get("help_card")
+            expected_card = build_help_card(_source, plan, effective_platform)
+            if not isinstance(card, dict):
+                errors.append(f"{slug}: help_card is not an object")
+            else:
+                for problem in validate_schema(card, "help-card", f"{slug} help_card"):
+                    errors.append(problem)
+                if card != expected_card:
+                    errors.append(f"{slug}: help_card disagrees with showcase content")
+            if not (wiki_dir / "cards" / f"{slug}.html").is_file():
+                errors.append(f"missing wiki page wiki/cards/{slug}.html")
 
     for rel in sorted(actual):
         _check_links(out, rel, out / rel, errors)
