@@ -17,6 +17,7 @@ from urllib.parse import unquote, urlsplit
 import yaml
 
 from dmk.conformance import pack_status
+from dmk.helpcards import build_help_card, render_help_card_html
 from dmk.migrate import upgrade
 from dmk.rules.artifacts import first_rom
 from dmk.rules.profiles import effective_platform, load_profiles, validate_build_env
@@ -24,18 +25,65 @@ from dmk.validator import (load_showcase_ir, load_yaml, validate_demake,
                            validate_schema)
 from dmk.wiki_md import render_markdown
 
-WIKI_STAGE: int = 1
+WIKI_STAGE: int = 4
+
+# ``WIKI_STAGE`` is an internal implementation counter, not the roadmap's
+# ``G`` milestone number: stage 1 ships roadmap G1 (wiki pages), stage 2 ships
+# roadmap G3 (printable help cards), stage 3 ships roadmap A8/G2 (the feature
+# disposition matrix and the feature-death essays).  Map the counter to the
+# user-visible label so the footer never claims a milestone that was not
+# actually shipped.
+_WIKI_STAGE_LABEL: dict[int, str] = {1: "G1", 2: "G3", 3: "A8/G2", 4: "G4-G6"}
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_WIKI_DOC_DIR = _REPO_ROOT / "docs" / "wiki"
+_CATALOG_DEFAULT = _WIKI_DOC_DIR / "catalog.yaml"
+_WAVES = frozenset({"shipped", "1", "2", "3", "stretch"})
+_STATUSES = frozenset({"shipped", "listed", "planned", "blocked", "stretch"})
+
+# Capabilities in the order declared by schemas/source-spec.schema.json.
+# Read from the schema at runtime so the matrix cannot silently drift from it.
+_CAPABILITY_ORDER = (
+    "network", "auth", "pointer", "keyboard_full", "filesystem", "database",
+    "realtime_clock", "gpu_3d", "high_res_text", "audio_voice",
+    "multitasking", "browser_dom",
+)
+
+FEATURE_DEATH_PAGES = (
+    ("networking", "How Networking Dies"),
+    ("auth", "How Auth Dies"),
+    ("touch", "How Touch Dies"),
+    ("gpu", "How GPU Dies"),
+    ("notifications", "How Notifications Dies"),
+)
+
+
+def _capability_columns(schema_path: Path | None = None) -> list[str]:
+    """Return the 12 source-spec capability ids, in schema order."""
+    path = schema_path or (Path(__file__).resolve().parent.parent / "schemas"
+                           / "source-spec.schema.json")
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        caps = doc["properties"]["features"]["items"]["properties"]["requires"]["items"]["enum"]
+        if isinstance(caps, list) and caps and all(isinstance(c, str) for c in caps):
+            return list(caps)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError):
+        pass
+    return list(_CAPABILITY_ORDER)
 
 _SLUG_RE = re.compile(r"^[a-z0-9-]+$")
 _REQUIRED_QA_BOOLS = ("ok", "any_non_blank", "any_motion", "all_asserts_ok")
 _WIKI_LAYOUT_CSS = {
     "index": "../style.css",
     "platform": "../../style.css",
+    "death": "../../style.css",
 }
 _WIKI_LAYOUT_HOME = {
     "index": "../index.html",
     "platform": "../../index.html",
+    "death": "../../index.html",
 }
+_WIKI_DEATH_DIR = (Path(__file__).resolve().parent.parent / "docs" / "wiki"
+                   / "feature-deaths")
 
 
 def _showcase_sort_key(slug: str) -> tuple[int, str]:
@@ -315,7 +363,7 @@ def _page_shell(title: str, body: str, *, depth: str) -> str:
 <main class="wiki-main">
 {body}
 </main>
-<footer class="footer">Demake Everything — generated platform wiki (G{WIKI_STAGE})</footer>
+<footer class="footer">Demake Everything — generated platform wiki ({_WIKI_STAGE_LABEL.get(WIKI_STAGE, f"G{WIKI_STAGE}")})</footer>
 </body>
 </html>
 """
@@ -455,8 +503,15 @@ def _wiki_showcases(showcases_dir: Path, targets_dir: Path) -> list[tuple[str, d
 
 
 def _manifest_showcases(out_dir: Path, manifest: dict[str, Any] | None,
-                        targets_dir: Path, warnings: list[str]) -> list[dict[str, Any]]:
-    """Resolve the exact showcase set from a manifest, in manifest order."""
+                        targets_dir: Path,
+                        warnings: list[str]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Resolve the exact showcase set from a manifest, in manifest order.
+
+    Returns ``(entries, doc)`` where ``doc`` is the resolved full manifest (or
+    ``None`` when no manifest could be read); ``entries`` holds the dict objects
+    in ``doc["showcases"]`` so in-place backfills are visible to the caller.
+    """
+    doc: dict[str, Any] | None = manifest
     if manifest is None:
         existing = out_dir / "manifest.json"
         if existing.is_file():
@@ -464,28 +519,56 @@ def _manifest_showcases(out_dir: Path, manifest: dict[str, Any] | None,
                 candidate = json.loads(existing.read_text(encoding="utf-8"))
             except (OSError, UnicodeError, ValueError) as exc:
                 warnings.append(f"manifest.json is malformed, no showcases: {exc}")
-                return []
+                return [], None
             if not isinstance(candidate, dict) or not isinstance(candidate.get("showcases"), list):
                 warnings.append("manifest.json has no showcases list")
-                return []
-            manifest = candidate
+                return [], None
+            doc = candidate
         else:
-            return []
-    entries = manifest.get("showcases")
+            return [], None
+    assert doc is not None
+    entries = doc.get("showcases")
     if not isinstance(entries, list):
         warnings.append("manifest showcases is not a list")
-        return []
+        return [], doc
     slugs = [e.get("slug") if isinstance(e, dict) else None for e in entries]
     counts = {slug: slugs.count(slug) for slug in slugs}
     for slug, count in counts.items():
         if count > 1:
             warnings.append(f"duplicate manifest showcase slug {slug!r}; omitting all its entries")
-    return [e for e in entries
-            if isinstance(e, dict) and _safe_slug(e.get("slug"))
-            and counts.get(e.get("slug"), 0) == 1]
+    return ([e for e in entries
+             if isinstance(e, dict) and _safe_slug(e.get("slug"))
+             and counts.get(e.get("slug"), 0) == 1], doc)
 
 
-def _index_page(packs: list[tuple[Path, str]], warnings: list[str]) -> str:
+def _help_card_profile_status(entry: dict[str, Any],
+                              effective_platform: dict[str, Any]) -> tuple[str, Any]:
+    """Classify one manifest entry against its resolved effective platform.
+
+    Returns ``(status, effective_profile)`` where ``status`` is one of:
+
+    - ``"ok"``: ``profile_id`` is present and agrees — a card is rendered and
+      therefore expected.
+    - ``"legacy"``: ``profile_id`` is absent (a pre-help-card manifest) — the
+      card is still rendered, but the manifest must be backfilled to carry the
+      value before the site can be strictly verified.
+    - ``"disagree"``: ``profile_id`` is present but differs from the effective
+      platform profile — the card is skipped and must not be expected.
+
+    ``build_wiki`` and ``check_wiki`` both consult this so the set of cards a
+    build emits and the set a check expects can never diverge.
+    """
+    effective_profile = effective_platform.get("profile")
+    if "profile_id" not in entry:
+        return "legacy", effective_profile
+    if entry.get("profile_id") != effective_profile:
+        return "disagree", effective_profile
+    return "ok", effective_profile
+
+
+def _index_page(packs: list[tuple[Path, str]], warnings: list[str],
+                help_cards: list[tuple[str, dict[str, Any]]] | None = None,
+                *, deaths: bool = False) -> str:
     if WIKI_STAGE == 1:
         body = [
             '<h1>Demake Everything Wiki</h1>',
@@ -498,8 +581,47 @@ def _index_page(packs: list[tuple[Path, str]], warnings: list[str]) -> str:
                 f'<li><a href="platforms/{_esc(pack.name)}.html">{_esc(name or pack.name)}</a></li>'
             )
         body.append('</ul>')
-    else:  # pragma: no cover - stage gates keep this unreachable today
-        body = ["<h1>Demake Everything Wiki</h1>"]
+    else:
+        body = [
+            '<h1>Demake Everything Wiki</h1>',
+            '<p>Generated reference pages for every target pack in the repository.</p>',
+            '<h2>Target Packs</h2>',
+            '<ul>',
+        ]
+        for pack, name in packs:
+            body.append(
+                f'<li><a href="platforms/{_esc(pack.name)}.html">{_esc(name or pack.name)}</a></li>'
+            )
+        body.append('</ul>')
+        body.append('<h2>Showcase Help Cards</h2>')
+        if help_cards:
+            body.append('<ul>')
+            for slug, card in help_cards:
+                body.append(
+                    f'<li><a href="cards/{_esc(slug)}.html">'
+                    f'{_esc(card.get("title", slug))} — Help Card</a>'
+                    f' <span class="muted">{_esc(card.get("target_name", ""))}</span></li>'
+                )
+            body.append('</ul>')
+        else:
+            body.append('<p>No showcase help cards are available.</p>')
+    if WIKI_STAGE >= 4:
+        body.append('<h2>Guides &amp; Timeline</h2>')
+        body.append('<ul>')
+        for href, label in (("add-target.html", "Add a target"),
+                            ("glossary.html", "Glossary"),
+                            ("timeline.html", "Platform timeline")):
+            body.append(f'<li><a href="{href}">{label}</a></li>')
+        body.append('</ul>')
+    if WIKI_STAGE >= 3 and deaths:
+        body.append('<h2>Matrix &amp; Feature Deaths</h2>')
+        body.append('<p><a href="matrix.html">Showcase Feature Disposition Matrix '
+                    'and Platform Capability Matrix</a></p>')
+        body.append('<h3>Feature Death Essays</h3>')
+        body.append('<ul>')
+        for slug, title in FEATURE_DEATH_PAGES:
+            body.append(f'<li><a href="deaths/{slug}.html">{_esc(title)}</a></li>')
+        body.append('</ul>')
     return _page_shell("Demake Everything Wiki", "\n".join(body), depth="index")
 
 
@@ -656,10 +778,429 @@ def _pack_page(pack: Path, base: dict[str, Any] | None, local_errors: list[str],
     return _page_shell(pack.name, "\n".join(parts), depth="platform")
 
 
-def _expected_routes(packs: list[Path]) -> set[str]:
+_NOT_DECLARED = "Feature not declared in this port"
+_NO_PORT = "No selected port"
+
+
+def _feature_meta(feature: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Comparable identity of a source-spec feature across ports."""
+    requires = feature.get("requires") or []
+    return (feature.get("name"), feature.get("priority"),
+            tuple(requires) if isinstance(requires, list) else requires)
+
+
+def _showcase_header(slug: str, plan: Mapping[str, Any],
+                     profile_id: Any) -> str:
+    target = str(plan.get("target_id", ""))
+    if profile_id:
+        return f"{slug} ({target}/{profile_id})"
+    return f"{slug} ({target})"
+
+
+def _disposition_cell(disp: Mapping[str, Any] | None,
+                      feature: Mapping[str, Any] | None = None) -> str:
+    if disp is None:
+        return _NOT_DECLARED
+    parts: list[str] = []
+    if feature is not None:
+        # Keep each port's own feature metadata visible even when two ports
+        # disagree about the same feature id.
+        requires = feature.get("requires") or []
+        if not isinstance(requires, list):
+            requires = [requires]
+        parts.append(
+            f"Feature: {feature.get('name', 'Not specified')} "
+            f"[{feature.get('priority', 'Not specified')}] "
+            f"requires: {', '.join(str(r) for r in requires) or 'none'}"
+        )
+    parts.append(f"Action: {disp.get('action', 'Not specified')}")
+    replacement = disp.get("era_replacement")
+    if replacement:
+        parts.append(f"Era replacement: {replacement}")
+    rationale = disp.get("rationale")
+    if rationale:
+        parts.append(f"Rationale: {rationale}")
+    return " | ".join(parts)
+
+
+def _showcase_matrix(resolved: Mapping[str, tuple[dict, dict, dict]],
+                     entries: list[dict[str, Any]],
+                     packs: list[tuple[Path, str, dict[str, Any] | None, list[str], bool]],
+                     warnings: list[str]) -> str:
+    """Render the per-source feature disposition table(s)."""
+    # Columns are chosen per source id, preserving manifest order.
+    ordered: dict[str, list[str]] = {}
+    for entry in entries:
+        slug = entry.get("slug")
+        if not _safe_slug(slug) or str(slug) not in resolved:
+            continue
+        slug = str(slug)
+        source_id = str(resolved[slug][0].get("id", ""))
+        if source_id and slug not in ordered.setdefault(source_id, []):
+            ordered[source_id].append(slug)
+
+    out: list[str] = []
+    for source_id, slugs in ordered.items():
+        # A pack without a selected port for this source still gets a bare
+        # pack_id column with an explicit "No selected port" cell.
+        ported_targets = {str(resolved[s][1].get("target_id", "")) for s in slugs}
+        extra_packs = [p for p, _name, base, errors, unsafe in packs
+                       if p.name not in ported_targets and not errors and not unsafe
+                       and base is not None]
+        headers = ["Feature ID"]
+        metadata: list[dict[str, Mapping[str, Any]]] = []
+        disp_by_slug: dict[str, dict[str, Mapping[str, Any]]] = {}
+        for slug in slugs:
+            source, plan, platform = resolved[slug]
+            headers.append(_showcase_header(slug, plan, platform.get("profile")))
+            feature_map = {str(f.get("id")): f for f in source.get("features", [])
+                           if isinstance(f, Mapping) and f.get("id") is not None}
+            metadata.append(feature_map)
+            disp_map: dict[str, Mapping[str, Any]] = {}
+            for disp in plan.get("dispositions", []):
+                if isinstance(disp, Mapping) and disp.get("feature_id") is not None:
+                    disp_map[str(disp["feature_id"])] = disp
+            disp_by_slug[slug] = disp_map
+        for pack in extra_packs:
+            headers.append(pack.name)
+
+        # Union of feature ids across this source's selected showcases.
+        feature_ids: list[str] = []
+        for feature_map in metadata:
+            for fid in feature_map:
+                if fid not in feature_ids:
+                    feature_ids.append(fid)
+
+        rows: list[list[str]] = []
+        for fid in feature_ids:
+            row = [fid]
+            for index, slug in enumerate(slugs):
+                row.append(_disposition_cell(disp_by_slug[slug].get(fid),
+                                             metadata[index].get(fid)))
+            row.extend([_NO_PORT] * len(extra_packs))
+            rows.append(row)
+
+        # Same feature id with differing name/priority/requires is a visible
+        # conflict; retain each column's metadata and report the disagreement.
+        diagnostics: list[str] = []
+        for fid in feature_ids:
+            signatures = {slug: _feature_meta(m[fid])
+                          for slug, m in zip(slugs, metadata) if fid in m}
+            if len(set(signatures.values())) > 1:
+                detail = "; ".join(
+                    f"{slug}: name={sig[0]!r}, priority={sig[1]!r}, requires={list(sig[2])!r}"
+                    for slug, sig in signatures.items()
+                )
+                diagnostics.append(
+                    f"Metadata conflict for feature '{fid}' across ports: {detail}"
+                )
+        title = f"Source: {source_id}"
+        if diagnostics:
+            warnings.extend(diagnostics)
+            diag_html = "".join(f'<p class="warning">{_esc(d)}</p>' for d in diagnostics)
+            table = diag_html + _table(headers, rows)
+        else:
+            table = _table(headers, rows)
+        out.append(_section(title, table))
+    if not out:
+        out.append(_section("Showcase Feature Disposition Matrix",
+                            "<p>No selected showcases are available.</p>"))
+    return "".join(out)
+
+
+def _platform_matrix(packs: list[tuple[Path, str, dict[str, Any] | None, list[str], bool]]) -> str:
+    caps = _capability_columns()
+    headers = ["Pack", "Listing"] + caps
+    rows: list[list[str]] = []
+    for pack, name, base, errors, unsafe in packs:
+        profiles = (base or {}).get("profiles") or []
+        pack_cell = pack.name
+        if isinstance(profiles, list) and profiles:
+            pack_cell += " (" + ", ".join(str(p) for p in profiles) + ")"
+        listed = False
+        if not errors and not unsafe and base is not None:
+            # Never consult pack_status for unsafe input (same gate as build_wiki).
+            try:
+                listed, _reason = pack_status(pack)
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+        badge = "Listed" if listed else "Unlisted"
+        row = [pack_cell, badge]
+        if errors or unsafe or base is None:
+            row.extend(["Diagnostic: invalid pack input"] * len(caps))
+            rows.append(row)
+            continue
+        capabilities = base.get("capabilities") or {}
+        row.extend([str(capabilities.get(cap, "Not specified"))
+                    if isinstance(capabilities, Mapping) else "Not specified"
+                    for cap in caps])
+        rows.append(row)
+    return _section("Platform Capability Matrix", _table(headers, rows))
+
+
+def _matrix_page(resolved: Mapping[str, tuple[dict, dict, dict]],
+                 entries: list[dict[str, Any]],
+                 packs: list[tuple[Path, str, dict[str, Any] | None, list[str], bool]],
+                 warnings: list[str]) -> str:
+    body = [
+        "<h1>Feature Matrix</h1>",
+        "<p><a href=\"../index.html\">Wiki index</a></p>",
+        _showcase_matrix(resolved, entries, packs, warnings),
+        _platform_matrix(packs),
+    ]
+    return _page_shell("Feature Matrix", "\n".join(body), depth="index")
+
+
+def _death_page(slug: str, fallback_title: str) -> str:
+    path = _WIKI_DEATH_DIR / f"{slug}.md"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        warnings = f'<p class="warning">Cannot read feature-death essay: {_esc(exc)}</p>'
+        body = f"<h1>{_esc(fallback_title)}</h1>{warnings}"
+    else:
+        body = render_markdown(text)
+    nav = ('<p><a href="../../index.html">Showcase Hub</a> · '
+           '<a href="../index.html">Wiki index</a> · '
+           '<a href="../matrix.html">Feature Matrix</a></p>')
+    return _page_shell(fallback_title, nav + body, depth="death")
+
+
+def _catalog_enabled(catalog_path: Path | None, targets: Path) -> bool:
+    """Full roadmap validation applies to the real site or an explicit catalog.
+
+    Legacy synthetic-site tests use a subset of the repository packs; applying
+    the whole 82-row catalogue to them would report stale statuses for packs
+    the fixture intentionally omits.
+    """
+    if catalog_path is not None:
+        return True
+    try:
+        return Path(targets).resolve() == (_REPO_ROOT / "targets").resolve()
+    except OSError:
+        return False
+
+
+def _load_catalog(catalog_path: Path | None = None) -> list[dict[str, Any]]:
+    """Read the roadmap catalogue: a top-level YAML list of entry mappings."""
+    path = Path(catalog_path) if catalog_path is not None else _CATALOG_DEFAULT
+    try:
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError, ValueError) as exc:
+        raise ValueError(f"catalog {path}: cannot read YAML: {exc}") from exc
+    if not isinstance(doc, list):
+        raise ValueError(f"catalog {path}: expected a top-level list")
+    return doc
+
+
+def _catalog_problems(entries: list[Any]) -> list[str]:
+    """Validate catalogue shape; never consult it for shipping evidence."""
+    problems: list[str] = []
+    seen: set[str] = set()
+    for index, entry in enumerate(entries):
+        label = f"catalog[{index}]"
+        if not isinstance(entry, dict):
+            problems.append(f"{label}: expected a mapping")
+            continue
+        ident = entry.get("id")
+        if not _safe_slug(ident):
+            problems.append(f"{label}: invalid id {ident!r}")
+        elif ident in seen:
+            problems.append(f"{label}: duplicate id {ident!r}")
+        else:
+            seen.add(ident)
+        for key in ("machine", "defining_limits"):
+            if not isinstance(entry.get(key), str) or not entry[key].strip():
+                problems.append(f"{label}: {key} must be a non-empty string")
+        if type(entry.get("year")) is not int:
+            problems.append(f"{label}: year must be an integer")
+        if entry.get("wave") not in _WAVES:
+            problems.append(f"{label}: invalid wave {entry.get('wave')!r}")
+        if entry.get("status") not in _STATUSES:
+            problems.append(f"{label}: invalid status {entry.get('status')!r}")
+        for key in ("toolchain", "qa_emulator"):
+            value = entry.get(key)
+            if value is not None and not isinstance(value, str):
+                problems.append(f"{label}: {key} must be a string or null")
+        for key in ("notes", "year_label", "pack_id", "profile_id"):
+            value = entry.get(key)
+            if value is not None and (not isinstance(value, str) or not value):
+                problems.append(f"{label}: {key} must be a non-empty string when present")
+        for key in ("pack_id", "profile_id"):
+            value = entry.get(key)
+            if value is not None and not _safe_slug(value):
+                problems.append(f"{label}: invalid {key} {value!r}")
+        if "profile_id" in entry and entry.get("profile_id") is not None \
+                and "pack_id" not in entry:
+            problems.append(f"{label}: profile_id requires an explicit pack_id")
+        if isinstance(entry.get("year_label"), str) and entry["year_label"].endswith("s") \
+                and entry["year_label"][:4].isdigit():
+            if "year_label" in entry and type(entry.get("year")) is int \
+                    and entry["year"] != int(entry["year_label"][:4]):
+                problems.append(f"{label}: year and year_label disagree")
+    return problems
+
+
+def _qa_qualifies(showcase: Path, plan: dict[str, Any], platform: dict[str, Any]) -> bool:
+    """True only when a ROM-bound QA report passes for this selected showcase."""
+    rom = first_rom(plan.get("artifacts", []))
+    if rom is None or not isinstance(rom.get("path"), str) or not rom["path"]:
+        return False
+    profile = platform.get("profile")
+    rel = rom["path"].replace("{profile}", str(profile or "default"))
+    if "{profile}" in rel:
+        return False
+    try:
+        rom_path = _join_inside(showcase, rel, f"showcase {showcase.name} ROM")
+    except ValueError:
+        return False
+    if not rom_path.is_file():
+        return False
+    report_path = showcase / "qa" / "qa-report.json"
+    try:
+        qa = parse_qa_report(report_path)
+    except ValueError:
+        return False
+    if not all(qa.get(key) is True for key in _REQUIRED_QA_BOOLS):
+        return False
+    if qa.get("frame_count", -1) < 0 or qa.get("rom") != rom_path.name:
+        return False
+    return True
+
+
+def _timeline_rows(entries: list[Any], packs: dict[str, dict[str, Any]],
+                   listed: set[str], cards: set[str],
+                   showcases_dir: Path,
+                   resolved: dict[str, tuple[dict[str, Any], dict[str, Any], dict[str, Any]]],
+                   manifest_entries: list[dict[str, Any]],
+                   diagnostics: list[str]) -> list[list[Any]]:
+    """Resolve every catalogue row into the exact timeline cells.
+
+    The ordered status branch table is applied here and shared by build and
+    check, so the rendered page and the strict validation cannot diverge.
+    """
+    emit = diagnostics.append
+    rows: list[list[Any]] = []
+    sort_keys: list[tuple[int, str]] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        ident = str(entry.get("id", ""))
+        pack_id = entry.get("pack_id") or ident
+        profile_id = entry.get("profile_id")
+        wave = entry.get("wave")
+        recorded = entry.get("status")
+        pack = packs.get(pack_id)
+        is_listed = pack_id in listed
+        pack_link = (f"platforms/{pack_id}.html" if is_listed else None)
+        has_profile = (profile_id is None or not pack
+                       or profile_id in (pack.get("profiles") or []))
+
+        # A profile id must name a profile in a pack that already exists and
+        # is meant to be available in wave 1 / as shipped.
+        if profile_id is not None and pack is not None and not has_profile \
+                and wave in ("shipped", "1"):
+            emit(f"catalog {ident}: missing wave-1/shipped profile "
+                 f"{profile_id!r} in pack {pack_id!r}")
+
+        matched: list[str] = []
+        for manifest in manifest_entries:
+            slug = manifest.get("slug")
+            if not isinstance(slug, str) or slug not in resolved:
+                continue
+            if manifest.get("target_id") != pack_id:
+                continue
+            if manifest.get("profile_id") != profile_id:
+                continue
+            _source, plan, platform = resolved[slug]
+            if _qa_qualifies(showcases_dir / slug, plan, platform):
+                matched.append(slug)
+
+        if pack is not None and is_listed and matched:
+            status = "Shipped"
+        elif pack is not None and is_listed and has_profile:
+            status = "Listed pack; showcase/QA not evidenced"
+        elif recorded == "blocked":
+            status = "Planned/unlisted"
+        elif wave in ("1", "2", "3", "stretch"):
+            status = f"Planned (wave {wave})"
+        else:
+            status = "Planned/unlisted"
+
+        if recorded == "shipped" and status != "Shipped":
+            emit(f"catalog {ident}: stale catalog status 'shipped' "
+                 f"(rendered {status!r})")
+        if recorded == "listed" and not (pack is not None and is_listed and has_profile):
+            emit(f"catalog {ident}: stale catalog status 'listed' "
+                 f"(pack {pack_id!r} not listed or profile missing)")
+
+        links: list[str] = []
+        if status == "Shipped":
+            if pack_link:
+                links.append(f'<a href="{_esc(pack_link)}">Pack page</a>')
+            for slug in matched:
+                if slug in cards:
+                    links.append(f'<a href="cards/{_esc(slug)}.html">Help card</a>')
+        elif status.startswith("Planned (wave") and pack_link and profile_id is not None \
+                and not has_profile:
+            links.append(f'<a href="{_esc(pack_link)}">Pack page</a>')
+        elif status == "Listed pack; showcase/QA not evidenced" and pack_link:
+            links.append(f'<a href="{_esc(pack_link)}">Pack page</a>')
+            for manifest in manifest_entries:
+                slug = manifest.get("slug")
+                if isinstance(slug, str) and slug in cards \
+                        and manifest.get("target_id") == pack_id \
+                        and manifest.get("profile_id") == profile_id:
+                    links.append(f'<a href="cards/{_esc(slug)}.html">Help card</a>')
+
+        year = entry.get("year")
+        label = entry.get("year_label") or str(year)
+        target_label = ident if profile_id is None else f"{ident} ({profile_id})"
+        rows.append([label, target_label, entry.get("machine", ""),
+                     entry.get("defining_limits", ""), status,
+                     " ".join(links) if links else "—"])
+        sort_keys.append((year if type(year) is int else 0, ident))
+    rows = [row for _, row in sorted(zip(sort_keys, rows), key=lambda item: item[0])]
+    return rows
+
+
+def _timeline_page(rows: list[list[Any]]) -> str:
+    caveat = ("<p class=\"muted\">Status reflects static recorded build and QA "
+              "evidence in this repository; it is not a live verification run. "
+              "Planned rows describe roadmap intent, not shipped artifacts.</p>")
+    nav = ('<p><a href="../index.html">Showcase Hub</a> · '
+           '<a href="index.html">Wiki index</a></p>')
+    headers = ["Year", "Target / Pack", "Machine", "Defining Limits", "Status", "Links"]
+    head = "".join(f"<th>{_esc(h)}</th>" for h in headers)
+    body = "".join(
+        "<tr>" + "".join(f"<td>{_esc(cell)}</td>" for cell in row[:5])
+        + f"<td>{row[5]}</td></tr>" for row in rows
+    )
+    table = f'<table class="ctrl-table"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
+    return _page_shell("Platform timeline", '<h1>Platform timeline</h1>' + caveat + nav + table,
+                       depth="index")
+
+
+def _guide_page(name: str, title: str) -> str:
+    try:
+        text = (_WIKI_DOC_DIR / name).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        text = f"Cannot read guide: {exc}"
+    nav = ('<p><a href="../index.html">Showcase Hub</a> · '
+           '<a href="index.html">Wiki index</a></p>')
+    return _page_shell(title, nav + render_markdown(text), depth="index")
+
+
+def _expected_routes(packs: list[Path], cards: list[str] | None = None) -> set[str]:
     routes = {"wiki/index.html"}
-    if WIKI_STAGE == 1:
-        routes |= {f"wiki/platforms/{pack.name}.html" for pack in packs}
+    routes |= {f"wiki/platforms/{pack.name}.html" for pack in packs}
+    if WIKI_STAGE >= 2:
+        routes |= {f"wiki/cards/{slug}.html" for slug in (cards or [])}
+    if WIKI_STAGE >= 3:
+        routes.add("wiki/matrix.html")
+        routes |= {f"wiki/deaths/{slug}.html" for slug, _ in FEATURE_DEATH_PAGES}
+    if WIKI_STAGE >= 4:
+        routes |= {"wiki/add-target.html", "wiki/glossary.html", "wiki/timeline.html"}
     return routes
 
 
@@ -668,8 +1209,8 @@ def build_wiki(out_dir: Path, targets_dir: Path | None = None,
                *, catalog_path: Path | None = None) -> dict[str, list[str]]:
     """Rebuild only ``<out_dir>/wiki/`` and return relative pages and warnings.
 
-    ``catalog_path`` is a compatibility-only argument kept for the G1 API;
-    stage 1 has no feature catalogue and never reads it.
+    ``catalog_path`` overrides the roadmap catalogue used by the stage-4
+    timeline and its strict status checks.
     """
     out = Path(out_dir)
     targets = Path(targets_dir) if targets_dir is not None else out.parent / "targets"
@@ -679,11 +1220,14 @@ def build_wiki(out_dir: Path, targets_dir: Path | None = None,
     if wiki_dir.is_symlink() or (wiki_dir.exists() and not wiki_dir.is_dir()):
         raise ValueError(f"{wiki_dir} exists and is not a real directory")
     _within(out, wiki_dir, "wiki directory")
-    if WIKI_STAGE != 1:  # pragma: no cover - future stages extend the route table
+    if WIKI_STAGE < 2:  # pragma: no cover - stage gates keep this unreachable today
         local_warnings.append(f"wiki stage {WIKI_STAGE} is not fully implemented")
     if wiki_dir.is_dir():
         shutil.rmtree(wiki_dir)
     (wiki_dir / "platforms").mkdir(parents=True, exist_ok=True)
+    (wiki_dir / "cards").mkdir(parents=True, exist_ok=True)
+    if WIKI_STAGE >= 3:
+        (wiki_dir / "deaths").mkdir(parents=True, exist_ok=True)
 
     packs: list[tuple[Path, str, dict[str, Any] | None, list[str], bool]] = []
     if targets.is_dir():
@@ -696,22 +1240,17 @@ def build_wiki(out_dir: Path, targets_dir: Path | None = None,
             base, errors, unsafe = _pack_load(child, targets, local_warnings)
             local_warnings.extend(errors)
             packs.append((child, str((base or {}).get("name", child.name)), base, errors, unsafe))
-    pages = [str(Path(p)) for p in _expected_routes([p[0] for p in packs])]
-    (wiki_dir / "index.html").write_text(
-        _index_page([(p[0], p[1]) for p in packs], local_warnings), encoding="utf-8"
-    )
-    for pack, _name, base, errors, unsafe in packs:
-        (wiki_dir / "platforms" / f"{pack.name}.html").write_text(
-            _pack_page(pack, base, errors, unsafe, targets, local_warnings), encoding="utf-8"
-        )
-    # The manifest decides the exact showcase set; stage 1 does not emit links
-    # to later-ticket pages, but validating the selected entries is still a
-    # strict requirement of the generated site.
-    entries = _manifest_showcases(out, manifest, targets, local_warnings)
+    entries, manifest_doc = _manifest_showcases(out, manifest, targets, local_warnings)
+    resolved = {slug: (source, plan, platform)
+                for slug, source, plan, platform in _wiki_showcases(showcases, targets)}
+    help_cards: list[tuple[str, dict[str, Any]]] = []
+    card_slugs: list[str] = []
+    backfilled = False
     for entry in entries:
         slug = entry.get("slug")
         if not _safe_slug(slug):
             continue
+        slug = str(slug)
         showroom = showcases / slug
         if not showroom.is_dir():
             local_warnings.append(f"manifest showcase {slug!r} is not in {showcases}")
@@ -721,8 +1260,8 @@ def build_wiki(out_dir: Path, targets_dir: Path | None = None,
             local_warnings.extend(errors)
             continue
         try:
-            plan = load_yaml(showroom / "demake-plan.yaml")
-            if str(entry.get("target_id")) != str(plan.get("target_id")):
+            plan_check = load_yaml(showroom / "demake-plan.yaml")
+            if str(entry.get("target_id")) != str(plan_check.get("target_id")):
                 local_warnings.append(
                     f"{slug}: manifest target_id disagrees with demake-plan.yaml"
                 )
@@ -730,10 +1269,83 @@ def build_wiki(out_dir: Path, targets_dir: Path | None = None,
             local_warnings.extend(res.warnings)
             if not res.ok:
                 local_warnings.extend(f"{slug}: {e}" for e in res.errors)
-            load_showcase_ir(showroom, targets_dir=targets, warnings=local_warnings)
         except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError,
                 yaml.YAMLError, OSError) as exc:
             local_warnings.append(f"{slug}: {exc}")
+            continue
+        resolved_entry = resolved.get(slug)
+        if resolved_entry is None:
+            local_warnings.append(f"{slug}: no resolved showcase for help card")
+            continue
+        _source, _plan, effective_platform = resolved_entry
+        status, effective_profile = _help_card_profile_status(entry, effective_platform)
+        if status == "disagree":
+            local_warnings.append(
+                f"{slug}: manifest profile_id {entry.get('profile_id')!r} disagrees "
+                f"with effective platform profile {effective_profile!r}; skipping card"
+            )
+            continue
+        if status == "legacy":
+            entry["profile_id"] = effective_profile
+            backfilled = True
+            local_warnings.append(
+                f"{slug}: legacy manifest entry missing profile_id "
+                f"(backfilled {effective_profile!r}); still rendered"
+            )
+        card = build_help_card(_source, _plan, effective_platform)
+        help_cards.append((slug, card))
+        card_slugs.append(slug)
+        (wiki_dir / "cards" / f"{slug}.html").write_text(
+            render_help_card_html(card, showcase_slug=slug), encoding="utf-8"
+        )
+
+    if backfilled:
+        # Persist the backfilled profile_id so the legacy manifest becomes a
+        # strictly verifiable one instead of re-warning on every rebuild.
+        (out / "manifest.json").write_text(
+            json.dumps(manifest_doc, indent=2) + "\n", encoding="utf-8"
+        )
+
+    pages = [str(Path(p)) for p in _expected_routes([p[0] for p in packs], card_slugs)]
+    for pack, _name, base, errors, unsafe in packs:
+        (wiki_dir / "platforms" / f"{pack.name}.html").write_text(
+            _pack_page(pack, base, errors, unsafe, targets, local_warnings), encoding="utf-8"
+        )
+    (wiki_dir / "index.html").write_text(
+        _index_page([(p[0], p[1]) for p in packs], local_warnings, help_cards,
+                    deaths=WIKI_STAGE >= 3),
+        encoding="utf-8",
+    )
+    if WIKI_STAGE >= 3:
+        (wiki_dir / "matrix.html").write_text(
+            _matrix_page(resolved, entries, packs, local_warnings),
+            encoding="utf-8",
+        )
+        for slug, title in FEATURE_DEATH_PAGES:
+            (wiki_dir / "deaths" / f"{slug}.html").write_text(
+                _death_page(slug, title), encoding="utf-8"
+            )
+    if WIKI_STAGE >= 4:
+        (wiki_dir / "add-target.html").write_text(
+            _guide_page("add-target.md", "Add a target"), encoding="utf-8"
+        )
+        (wiki_dir / "glossary.html").write_text(
+            _guide_page("glossary.md", "Glossary"), encoding="utf-8"
+        )
+        try:
+            catalog = _load_catalog(catalog_path) if _catalog_enabled(catalog_path, targets) else []
+            local_warnings.extend(_catalog_problems(catalog))
+            rows = _timeline_rows(
+                catalog,
+                {p[0].name: p[2] for p in packs if p[2] is not None},
+                {p[0].name for p in packs
+                 if is_pack_listed(p[0], targets_dir=targets)},
+                set(card_slugs), showcases, resolved, entries, local_warnings,
+            )
+        except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError) as exc:
+            local_warnings.append(f"catalog unavailable: {exc}")
+            rows = []
+        (wiki_dir / "timeline.html").write_text(_timeline_page(rows), encoding="utf-8")
     return {"pages": sorted(pages), "warnings": local_warnings}
 
 
@@ -799,7 +1411,8 @@ def check_wiki(out_dir: Path, targets_dir: Path | None = None,
                catalog_path: Path | None = None) -> list[str]:
     """Validate a complete generated site strictly for the current WIKI_STAGE.
 
-    ``catalog_path`` is compatibility-only: stage 1 has no feature catalogue.
+    ``catalog_path`` overrides the roadmap catalogue used by the stage-4
+    timeline and its strict status checks.
     """
     errors: list[str] = []
     out = Path(out_dir)
@@ -816,6 +1429,7 @@ def check_wiki(out_dir: Path, targets_dir: Path | None = None,
         return errors
 
     packs: list[Path] = []
+    pack_bases: dict[str, dict[str, Any]] = {}
     if targets.is_dir():
         for child in sorted(targets.iterdir()):
             if not child.is_dir() or not (child / "platform.yaml").is_file():
@@ -832,6 +1446,8 @@ def check_wiki(out_dir: Path, targets_dir: Path | None = None,
                 errors.extend(pack_errors)
                 if base is None:
                     errors.append(f"{child.name}: no valid platform input")
+                else:
+                    pack_bases[child.name] = base
             except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError,
                     yaml.YAMLError, OSError) as exc:
                 errors.append(f"{child.name}: {exc}")
@@ -848,7 +1464,47 @@ def check_wiki(out_dir: Path, targets_dir: Path | None = None,
                 except (OSError, UnicodeError) as exc:
                     errors.append(f"{child.name}: cannot read SOURCES.md: {exc}")
 
-    expected = _expected_routes(packs)
+    expected_showcases_tuples = _wiki_showcases(showcases, targets)
+    expected_showcases = [slug for slug, *_ in expected_showcases_tuples]
+    resolved_ir = {slug: (source, plan, platform)
+                   for slug, source, plan, platform in expected_showcases_tuples}
+
+    try:
+        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        errors.append(f"manifest.json unreadable: {exc}")
+        manifest = {}
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("showcases"), list):
+        errors.append("manifest.json must have a showcases list")
+        listed: list[str] = []
+        manifest_entries: list[dict[str, Any]] = []
+    else:
+        listed = [e.get("slug") if isinstance(e, dict) else None
+                  for e in manifest["showcases"]]
+        manifest_entries = [e for e in manifest["showcases"] if isinstance(e, dict)]
+    if len(listed) != len(set(listed)):
+        errors.append("manifest.json has duplicate showcase slugs")
+    if listed != expected_showcases:
+        errors.append(
+            f"manifest showcase order/set {listed} != generated {expected_showcases}"
+        )
+
+    # The manifest is the single authority for which cards exist. Derive the
+    # expected card routes with the same profile policy build_wiki applies, so
+    # a site a build produces is exactly the site this check expects.
+    expected_card_slugs: list[str] = []
+    if WIKI_STAGE >= 2:
+        for entry in manifest_entries:
+            slug = entry.get("slug")
+            if not _safe_slug(slug):
+                continue
+            ir = resolved_ir.get(str(slug))
+            if ir is None:
+                continue
+            _source, _plan, effective_platform = ir
+            if _help_card_profile_status(entry, effective_platform)[0] == "ok":
+                expected_card_slugs.append(str(slug))
+    expected = _expected_routes(packs, expected_card_slugs)
     actual: set[str] = set()
     for path in wiki_dir.rglob("*"):
         if not path.is_file():
@@ -863,23 +1519,66 @@ def check_wiki(out_dir: Path, targets_dir: Path | None = None,
     for rel in sorted(actual - expected):
         errors.append(f"unexpected wiki page {rel}")
 
-    expected_showcases = [slug for slug, *_ in _wiki_showcases(showcases, targets)]
-    try:
-        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError) as exc:
-        errors.append(f"manifest.json unreadable: {exc}")
-        manifest = {}
-    if not isinstance(manifest, dict) or not isinstance(manifest.get("showcases"), list):
-        errors.append("manifest.json must have a showcases list")
-        listed: list[str] = []
-    else:
-        listed = [e.get("slug") if isinstance(e, dict) else None
-                  for e in manifest["showcases"]]
-    if len(listed) != len(set(listed)):
-        errors.append("manifest.json has duplicate showcase slugs")
-    if listed != expected_showcases:
-        errors.append(
-            f"manifest showcase order/set {listed} != generated {expected_showcases}"
+    if WIKI_STAGE >= 2:
+        for entry in manifest_entries:
+            slug = entry.get("slug")
+            if not _safe_slug(slug):
+                continue
+            slug = str(slug)
+            ir = resolved_ir.get(slug)
+            if ir is None:
+                continue
+            _source, plan, effective_platform = ir
+            for url_key in ("rom_url", "contact_sheet_url"):
+                url = entry.get(url_key)
+                if url is None and url_key == "contact_sheet_url":
+                    continue
+                if not isinstance(url, str) or not url:
+                    errors.append(f"{slug}: {url_key} is not a non-empty string")
+                    continue
+                try:
+                    path = _join_inside(out, url, f"{slug} {url_key}")
+                except ValueError as exc:
+                    errors.append(str(exc))
+                    continue
+                if not path.is_file():
+                    errors.append(f"{slug}: {url_key} is not a file: {url}")
+            status, effective_profile = _help_card_profile_status(entry, effective_platform)
+            if status == "legacy":
+                errors.append(f"{slug}: legacy manifest entry missing profile_id")
+                continue
+            if status == "disagree":
+                errors.append(
+                    f"{slug}: manifest profile_id {entry.get('profile_id')!r} != "
+                    f"effective platform profile {effective_profile!r}"
+                )
+                continue
+            expected_url = f"wiki/cards/{slug}.html"
+            if entry.get("help_cards_url") != expected_url:
+                errors.append(f"{slug}: help_cards_url != {expected_url}")
+            card = entry.get("help_card")
+            expected_card = build_help_card(_source, plan, effective_platform)
+            if not isinstance(card, dict):
+                errors.append(f"{slug}: help_card is not an object")
+            else:
+                for problem in validate_schema(card, "help-card", f"{slug} help_card"):
+                    errors.append(problem)
+                if card != expected_card:
+                    errors.append(f"{slug}: help_card disagrees with showcase content")
+            if not (wiki_dir / "cards" / f"{slug}.html").is_file():
+                errors.append(f"missing wiki page wiki/cards/{slug}.html")
+
+    if WIKI_STAGE >= 4 and _catalog_enabled(catalog_path, targets):
+        try:
+            catalog = _load_catalog(catalog_path)
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            errors.append(str(exc))
+            catalog = []
+        errors.extend(_catalog_problems(catalog))
+        _timeline_rows(
+            catalog, pack_bases,
+            {p.name for p in packs if is_pack_listed(p, targets_dir=targets)},
+            set(expected_card_slugs), showcases, resolved_ir, manifest_entries, errors,
         )
 
     for rel in sorted(actual):

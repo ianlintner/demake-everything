@@ -1,0 +1,78 @@
+/* Teleprinter Room. Original styling; system fonts only, no images, no third-party assets. */
+:root {
+  --cw: 10px;          /* one character cell: 10 characters to the inch */
+  --lh: 20px;          /* one line of paper */
+  --visible-lines: 14;
+  --desk: #2b2a28;
+  --paper: #f1ecdc;
+  --ink: 20 18 16;
+  --ribbon: 1;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--desk); color: #e8e2d0; font: 15px/1.4 system-ui, sans-serif; }
+.room { max-width: 860px; margin: 0 auto; padding: 1rem; }
+h1 { font-size: 1.2rem; letter-spacing: .08em; text-transform: uppercase; }
+
+.machine { overflow-x: auto; padding-bottom: .5rem; }
+.paper {
+  position: relative;
+  width: calc(var(--cw) * 72 + 40px);
+  height: calc(var(--lh) * var(--visible-lines));
+  margin: 0 auto;
+  padding: 0 20px;
+  overflow: hidden;
+  background: var(--paper);
+  box-shadow: 0 6px 18px rgb(0 0 0 / .5);
+}
+/* The tear bar: a serrated edge across the top of the roll. */
+.tear-bar {
+  position: absolute; inset: 0 0 auto 0; height: 8px; z-index: 3;
+  background: repeating-linear-gradient(135deg, #8a867a 0 4px, #cfc9b6 4px 8px);
+  border-bottom: 1px solid #5d5a50;
+}
+/* The roll is anchored to the platen (bottom); a feed pushes older lines up and out of sight. */
+.roll {
+  position: absolute; left: 20px; right: 20px; bottom: 0;
+  display: flex; flex-direction: column; justify-content: flex-end;
+}
+.line { position: relative; height: var(--lh); flex: none; }
+.glyph {
+  position: absolute; top: 0;
+  left: calc(var(--col) * var(--cw));
+  width: var(--cw); text-align: center;
+  font: 16px/var(--lh) "Courier New", ui-monospace, monospace;
+  color: rgb(var(--ink));
+  mix-blend-mode: multiply; /* stacked glyphs darken: overstrikes and the column-72 pile-up show */
+}
+/* The print head rides over the bottom line. */
+.head {
+  position: absolute; left: 20px; bottom: 0; z-index: 2;
+  width: var(--cw); height: var(--lh);
+  transform: translateX(calc(var(--col, 0) * var(--cw)));
+  transition-property: transform;
+  transition-timing-function: linear;
+  transition-duration: 0ms;
+  border: 1px solid #b0412e; background: rgb(176 65 46 / .25);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .head { transition: none !important; }
+}
+
+.controls { display: grid; gap: 1rem; margin-top: 1rem; }
+.speed { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; border: 1px solid #5b574f; }
+.ribbon { display: flex; align-items: center; gap: .6rem; }
+.ribbon meter { width: 10rem; }
+.keys { display: grid; gap: .3rem; }
+.keys input { width: 6rem; font: inherit; padding: .3rem; }
+
+/* Scrollback and tear-off (D7, D8). */
+.paper { cursor: grab; touch-action: none; }
+.paper[data-scrolled="true"] .head { opacity: .35; }
+.tear-bar { cursor: pointer; }
+.tear { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.tear .hint { color: #b9b3a0; font-size: .9rem; }
+.torn { border: 1px solid #5b574f; padding: .5rem 1rem; }
+.torn h2 { font-size: 1rem; margin: 0 0 .4rem; }
+.torn ul { margin: 0; padding-left: 1.2rem; }
+.torn a { color: #e8c76a; }

@@ -1,0 +1,63 @@
+# Web architecture
+
+How browser simulators ("rooms") are laid out and tested in the hub. The first one is the teleprinter in
+`web/tty/`; later rooms follow this note. Sections for the emulator showcase player (`web/showcase.js`,
+`dmk/web.py`) belong to the MESEN-WAVE epic and are not defined here.
+
+## Layout
+
+- The hub is static: no bundler, no npm dependency, no build step, no third-party code in a room.
+  `dmk web` copies everything under `web/` into the site, so a new directory ships without a code change.
+- One directory per room: `web/<room>/`. It holds plain ES modules (`.js`), a `package.json` containing only
+  `{"type": "module"}` (so Node loads the modules as ESM), and a `SOURCES.md`.
+- Split every room in two:
+  - **Core**: DOM-free and clockless. Inputs go in, state and output come out; it never reads a clock, the
+    DOM, storage or the network. Time is a separate module (pacing) that is handed a clock function, so
+    tests drive it with a fake one.
+  - **View**: the only code that touches the DOM. It reads core state and reacts to the core's events.
+- In `web/tty/` the view is `room.js` and the page bootstrap is `main.js`; they are the only files allowed
+  to name `document`, `window` or `performance` (the layout test skips exactly those two). `main.js` owns the
+  clock (`performance.now`) and the frame loop and hands the clock to the pacer; the pacer, head plan and ink
+  model (`pacing.js`, `head.js`, `ink.js`) stay clockless and DOM-free and are tested in Node.
+- A page loads a room with `<script type="module">`. The existing classic scripts are not changed by this.
+
+## Tests
+
+- Node tests live in `tests/js/<room>/*.test.mjs` and use `node:test`. Fixtures live in
+  `tests/fixtures/<room>/`.
+- The Python suite runs them: `tests/test_web_<room>.py` shells out to `node --test tests/js/<room>/*.test.mjs` (explicit files: Node 24+ rejects a directory argument) and
+  skips cleanly when `node` is not on PATH. CI installs no Node step, so there those tests may be skipped;
+  the build runner has Node and runs them.
+- Golden tests feed a fixture input to the core and compare the output byte for byte. Where an output is a
+  project artifact, a Python test also runs it through the real verifier (for example `transcript_text`).
+- Browser checks (a page in headless Chromium) are opt-in: they run only with `DMK_BROWSER_TESTS=1` and
+  skip when Chromium or Node is missing. Keep them few; logic belongs in the core, where Node can test it.
+
+## Licence rule
+
+Roadmap ground rules 5 and 6 apply to everything under `web/` and to the built `site/`:
+
+- Original code, art, sound and text only (rule 1). No vendor logos, ripped assets or copied manuals.
+- Nothing unredistributable (rule 5): no proprietary BIOS, firmware, ROM or system images.
+- Bundled third-party code is permissive only: MIT, BSD, Apache-2.0, zlib or ISC (rule 6). No GPL in `web/`.
+  Record any such component in `docs/licences.yaml`.
+
+## Hardware citations
+
+Each room cites its hardware figures in `web/<room>/SOURCES.md`, one line per figure (columns, rates,
+character set, key names), in the style of a target pack's `SOURCES.md`. Say where the figure was read; say
+"not verified" for a figure that is the room's own choice, so a reader can tell the two apart.
+
+## Teleprinter room: scrollback and tear-off (decisions of TTY-CORE:4)
+
+- The roll keeps up to 400 lines in the page (`room.js`); scrollback reads back that far, and no further than
+  the last tear. The scroll model (`scroll.js`) is in pixels, DOM-free; wheel up and dragging the paper down
+  read back; any event from the core snaps the view to the print line.
+- A tear takes the lines that are complete (ended by LF) since the last tear. The line the carriage is on
+  stays on the roll and goes with the next tear, so the core's transcript needs no change and the torn parts
+  concatenate to the whole transcript.
+- Text: the core's transcript for those lines, byte for byte. PDF: Courier, one glyph per printed cell, one
+  BT..ET per paper line, glyphs drawn pass by pass at 7.2 pt per cell (10 to the inch), 57 lines a page.
+  PNG: the paper drawn from a canvas with the room's own seeded ink, encoded by `png.js` as 8-bit RGB with
+  stored (uncompressed) deflate blocks, so a file is large (about 1 MB for 25 lines) but needs no compressor.
+- Downloads are `Blob` object URLs offered as links in the page; nothing leaves the browser.

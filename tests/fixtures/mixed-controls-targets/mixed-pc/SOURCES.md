@@ -1,0 +1,1 @@
+- Fixture reference: synthetic 80x25 PC test target for mixed controls; not real hardware conformance.

@@ -1,0 +1,3 @@
+# CR without LF: the next pass prints over the same line (underline, slashed O).
+TOTAL\r_____\r\n
+SLASHED O\r        /\r\n

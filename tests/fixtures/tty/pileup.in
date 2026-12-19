@@ -1,0 +1,3 @@
+# 72 characters fill the line; X, Y and Z arrive past column 72 and pile up in column 72.
+012345678901234567890123456789012345678901234567890123456789012345678901XYZ\r\n
+OK\r\n
