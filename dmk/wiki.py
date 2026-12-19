@@ -1,0 +1,891 @@
+"""Generated platform wiki (roadmap G1) and strict site check.
+
+The wiki module owns the site's containment policy, the shared QA report
+reader, and the stage-driven list of expected routes.  ``dmk.web`` imports
+this module; this module never imports ``dmk.web``.
+"""
+from __future__ import annotations
+
+import html
+import json
+import re
+import shutil
+from pathlib import Path, PurePosixPath
+from typing import Any, Mapping
+from urllib.parse import unquote, urlsplit
+
+import yaml
+
+from dmk.conformance import pack_status
+from dmk.migrate import upgrade
+from dmk.rules.artifacts import first_rom
+from dmk.rules.profiles import effective_platform, load_profiles, validate_build_env
+from dmk.validator import (load_showcase_ir, load_yaml, validate_demake,
+                           validate_schema)
+from dmk.wiki_md import render_markdown
+
+WIKI_STAGE: int = 1
+
+_SLUG_RE = re.compile(r"^[a-z0-9-]+$")
+_REQUIRED_QA_BOOLS = ("ok", "any_non_blank", "any_motion", "all_asserts_ok")
+_WIKI_LAYOUT_CSS = {
+    "index": "../style.css",
+    "platform": "../../style.css",
+}
+_WIKI_LAYOUT_HOME = {
+    "index": "../index.html",
+    "platform": "../../index.html",
+}
+
+
+def _showcase_sort_key(slug: str) -> tuple[int, str]:
+    """Playable Game Boy first, SNES second, everything else by slug."""
+    return (0 if slug == "blockcraft-gb" else 1 if slug == "blockcraft-snes" else 9, slug)
+
+
+def _safe_slug(value: Any) -> bool:
+    return isinstance(value, str) and bool(_SLUG_RE.fullmatch(value))
+
+
+def parse_qa_report(path: Path) -> dict[str, Any]:
+    """Read a showcase QA report with strict field types and contextual errors."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f"{path}: cannot read QA report: {exc}") from exc
+    try:
+        raw = json.loads(text)
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f"{path}: malformed QA report JSON: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path}: QA report must be a JSON object")
+    out: dict[str, Any] = {}
+    for key in _REQUIRED_QA_BOOLS:
+        value = raw.get(key)
+        if type(value) is not bool:
+            raise ValueError(f"{path}: QA report {key} must be a boolean")
+        out[key] = value
+    frames = raw.get("frame_count")
+    if type(frames) is not int or frames < 0:
+        raise ValueError(f"{path}: QA report frame_count must be a non-negative integer")
+    out["frame_count"] = frames
+    rom = raw.get("rom")
+    if rom is not None:
+        if not isinstance(rom, str) or not rom:
+            raise ValueError(f"{path}: QA report rom must be a non-empty string or null")
+        out["rom"] = rom
+    return out
+
+
+def _lexical_relative(path: str, label: str) -> str:
+    """Reject absolute paths and ``..`` before any filesystem join or read."""
+    if not isinstance(path, str) or not path:
+        raise ValueError(f"{label}: expected a non-empty relative path")
+    pure = PurePosixPath(path.replace("\\", "/"))
+    if pure.is_absolute() or ".." in pure.parts:
+        raise ValueError(f"{label}: path must stay inside its directory: {path!r}")
+    return path
+
+
+def _within(root: Path, candidate: Path, label: str) -> Path:
+    """Resolve a candidate and require it to be strictly inside ``root``."""
+    base = root.resolve()
+    resolved = candidate.resolve()
+    if resolved == base or not resolved.is_relative_to(base):
+        raise ValueError(f"{label}: path escapes {root}: {candidate}")
+    return resolved
+
+
+def _join_inside(root: Path, relative: str, label: str) -> Path:
+    clean = _lexical_relative(relative, label)
+    return _within(root, root / clean, label)
+
+
+def _safe_manifest_yaml(path: Path, label: str) -> dict[str, Any] | None:
+    """Read a YAML mapping only after its own path has been containment-checked."""
+    try:
+        doc = load_yaml(path)
+    except (OSError, UnicodeError, yaml.YAMLError, ValueError) as exc:
+        raise ValueError(f"{label}: cannot read YAML: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise ValueError(f"{label}: expected a YAML mapping")
+    return doc
+
+
+def pack_containment_errors(pack_dir: Path, targets_dir: Path) -> list[str]:
+    """Return every unsafe path reference in a pack, before any pack read.
+
+    Callers must run this *before* ``pack_status``, ``load_target_platform``,
+    schema validation, conformance reads or listing decisions.  A non-empty
+    result means the pack must fail closed without following any reference.
+    """
+    errors: list[str] = []
+    pack = Path(pack_dir)
+    targets = Path(targets_dir)
+    label = f"pack {pack.name}"
+    if not _safe_slug(pack.name):
+        return [f"{label}: unsafe pack id {pack.name!r}"]
+
+    def check(relative: Any, where: str) -> None:
+        try:
+            _join_inside(pack, relative, f"{label} {where}")
+        except ValueError as exc:
+            errors.append(str(exc))
+
+    check("platform.yaml", "platform.yaml")
+    check("SOURCES.md", "SOURCES.md")
+    check("conformance/demake-plan.yaml", "conformance/demake-plan.yaml")
+    check("conformance/source-spec.yaml", "conformance/source-spec.yaml")
+    if not targets.resolve().is_dir():
+        errors.append(f"{label}: targets directory {targets} is not a directory")
+    try:
+        raw = load_yaml(pack / "platform.yaml")
+    except (OSError, UnicodeError, yaml.YAMLError, ValueError) as exc:
+        errors.append(f"{label}: cannot read platform.yaml: {exc}")
+        return errors
+    if not isinstance(raw, dict):
+        errors.append(f"{label}: platform.yaml must contain a mapping")
+        return errors
+    profile_ids = raw.get("profiles") or []
+    if not isinstance(profile_ids, list):
+        errors.append(f"{label}: profiles must be a list")
+        profile_ids = []
+    for pid in [*profile_ids, raw.get("default_profile")]:
+        if pid is None:
+            continue
+        if not _safe_slug(pid):
+            errors.append(f"{label}: unsafe profile id {pid!r}")
+            continue
+        check(f"profiles/{pid}.yaml", f"profiles/{pid}.yaml")
+        check(f"conformance/results/{pid}.json", f"conformance/results/{pid}.json")
+    check("conformance/results/default.json", "conformance/results/default.json")
+
+    def check_artifacts(doc: Any, where: str, root: Path) -> None:
+        """Validate all artifact path fields in one document before any read."""
+        if not isinstance(doc, Mapping):
+            errors.append(f"{label} {where}: expected a YAML mapping")
+            return
+        entries = doc.get("artifacts") or []
+        if isinstance(entries, Mapping):
+            entries = [entries]  # v1 plan's single ``artifact`` mapping
+        if not isinstance(entries, list):
+            errors.append(f"{label} {where}: artifacts must be a list")
+            return
+        for i, artifact in enumerate(entries):
+            if not isinstance(artifact, Mapping):
+                errors.append(f"{label} {where}: artifacts[{i}] must be a mapping")
+                continue
+            for key in ("path", "rom_path"):
+                if key not in artifact:
+                    continue
+                value = artifact[key]
+                if not isinstance(value, str) or not value:
+                    errors.append(f"{label} {where}: artifacts[{i}].{key} invalid")
+                    continue
+                ids: list[str | None] = [None] if not profile_ids else [
+                    p if isinstance(p, str) else None for p in profile_ids
+                ]
+                for pid in ids:
+                    expanded = value.replace("{profile}", str(pid or "default"))
+                    if "{profile}" in expanded or not _safe_slug(pid or "default"):
+                        errors.append(
+                            f"{label} {where}: artifacts[{i}].{key} has an unsafe profile"
+                        )
+                        continue
+                    try:
+                        _join_inside(root, expanded,
+                                     f"{label} {where} artifacts[{i}].{key}")
+                    except ValueError as exc:
+                        errors.append(str(exc))
+
+    check_artifacts(raw, "platform.yaml", pack)
+    for source in ("conformance/demake-plan.yaml", "conformance/source-spec.yaml"):
+        path = pack / source
+        if not path.is_file():
+            continue
+        try:
+            doc = load_yaml(path)
+        except (OSError, UnicodeError, yaml.YAMLError, ValueError) as exc:
+            errors.append(f"{label} {source}: cannot read YAML: {exc}")
+            continue
+        check_artifacts(doc, source, pack / "conformance")
+        if isinstance(doc, Mapping) and isinstance(doc.get("artifact"), Mapping):
+            check_artifacts({"artifacts": [doc["artifact"]]}, source, pack / "conformance")
+    return errors
+
+
+def _showcase_containment_errors(showcase_dir: Path, targets_dir: Path) -> list[str]:
+    """Validate every path a showcase may follow, before reading or listing."""
+    errors: list[str] = []
+    showcase = Path(showcase_dir)
+    targets = Path(targets_dir)
+    label = f"showcase {showcase.name}"
+    if not _safe_slug(showcase.name):
+        return [f"{label}: unsafe showcase slug {showcase.name!r}"]
+    for rel in ("source-spec.yaml", "demake-plan.yaml", "qa/qa-contact-sheet.png",
+                "qa/qa-report.json"):
+        try:
+            _join_inside(showcase, rel, f"{label} {rel}")
+        except ValueError as exc:
+            errors.append(str(exc))
+    plan_path = showcase / "demake-plan.yaml"
+    if not plan_path.is_file():
+        return errors
+    try:
+        plan = load_yaml(plan_path)
+    except (OSError, UnicodeError, yaml.YAMLError, ValueError) as exc:
+        errors.append(f"{label}: cannot read demake-plan.yaml: {exc}")
+        return errors
+    if not isinstance(plan, dict):
+        errors.append(f"{label}: demake-plan.yaml must contain a mapping")
+        return errors
+    target_id = plan.get("target_id")
+    if not _safe_slug(target_id):
+        errors.append(f"{label}: unsafe target_id {target_id!r}")
+    else:
+        errors.extend(pack_containment_errors(targets / str(target_id), targets))
+    profile_ids: set[str | None] = {None}
+    pack_platform = targets / str(target_id) / "platform.yaml" if _safe_slug(target_id) else None
+    if pack_platform is not None and pack_platform.is_file():
+        try:
+            pack_raw = load_yaml(pack_platform)
+            if isinstance(pack_raw, dict) and isinstance(pack_raw.get("profiles"), list):
+                profile_ids |= {
+                    p for p in pack_raw["profiles"] if _safe_slug(p)
+                }
+        except (OSError, UnicodeError, yaml.YAMLError, ValueError):
+            pass  # pack errors are reported by the pack preflight
+    for i, artifact in enumerate(plan.get("artifacts") or []):
+        if not isinstance(artifact, dict):
+            errors.append(f"{label}: artifacts[{i}] must be a mapping")
+            continue
+        raw_path = artifact.get("path")
+        if not isinstance(raw_path, str) or not raw_path:
+            errors.append(f"{label}: artifacts[{i}].path invalid")
+            continue
+        for pid in profile_ids:
+            expanded = raw_path.replace("{profile}", str(pid or "default"))
+            if "{profile}" in expanded:
+                errors.append(f"{label}: artifacts[{i}].path has an unsafe profile")
+                continue
+            try:
+                _join_inside(showcase, expanded, f"{label} artifacts[{i}].path")
+            except ValueError as exc:
+                errors.append(str(exc))
+    # v1 plans carry artifact.rom_path; validate it too (tests/fixtures/v1).
+    v1_artifact = plan.get("artifact")
+    if isinstance(v1_artifact, dict) and isinstance(v1_artifact.get("rom_path"), str):
+        try:
+            _join_inside(showcase, v1_artifact["rom_path"], f"{label} artifact.rom_path")
+        except ValueError as exc:
+            errors.append(str(exc))
+    return errors
+
+
+def is_pack_listed(pack_dir: Path, platform: str | None = None, *,
+                   targets_dir: Path | None = None) -> bool:
+    """Containment gate in front of the listing rule; ``platform`` is ignored."""
+    pack = Path(pack_dir)
+    targets = Path(targets_dir) if targets_dir is not None else pack.parent
+    if pack_containment_errors(pack, targets):
+        return False
+    return bool(pack_status(pack)[0])
+
+
+def _esc(value: Any) -> str:
+    return html.escape("" if value is None else str(value), quote=True)
+
+
+def _page_shell(title: str, body: str, *, depth: str) -> str:
+    css = _WIKI_LAYOUT_CSS[depth]
+    home = _WIKI_LAYOUT_HOME[depth]
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{_esc(title)}</title>
+<link rel="stylesheet" href="{css}">
+</head>
+<body>
+<header class="topbar">
+<span class="brand">{_esc(title)}</span>
+<a class="btn btn-ghost" href="{home}">Showcase Hub</a>
+</header>
+<main class="wiki-main">
+{body}
+</main>
+<footer class="footer">Demake Everything — generated platform wiki (G{WIKI_STAGE})</footer>
+</body>
+</html>
+"""
+
+
+def _section(title: str, body: str) -> str:
+    # Section titles are fixed module constants, not pack-controlled strings.
+    return f'<section class="card"><h2>{title}</h2>{body}</section>'
+
+
+def _table(headers: list[str], rows: list[list[Any]]) -> str:
+    head = "".join(f"<th>{_esc(h)}</th>" for h in headers)
+    body = "".join("<tr>" + "".join(f"<td>{_esc(v)}</td>" for v in row) + "</tr>"
+                   for row in rows)
+    return f'<table class="ctrl-table"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
+
+
+def _pack_load(pack: Path, targets: Path, warnings: list[str]) -> tuple[dict[str, Any] | None, list[str], bool]:
+    """Return (base platform, local errors, unsafe) for one pack."""
+    errors: list[str] = []
+    containment = pack_containment_errors(pack, targets)
+    if containment:
+        errors.extend(containment)
+        return None, errors, True
+    label = f"targets/{pack.name}/platform.yaml"
+    try:
+        raw = load_yaml(pack / "platform.yaml")
+    except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError,
+            yaml.YAMLError, OSError) as exc:
+        return None, [f"[{label}] cannot read platform.yaml: {exc}"], False
+    if not isinstance(raw, Mapping):
+        return None, [f"[{label}] platform.yaml must contain a mapping"], False
+    version = str(raw.get("schema_version", ""))
+    base: dict[str, Any] | None = None
+    if version == "1.0":
+        errors.extend(validate_schema(dict(raw), "platform-spec", label, version="1.0"))
+        warnings.append(f"schema 1.0 is deprecated; run dmk migrate {pack / 'platform.yaml'}")
+        if not errors:
+            try:
+                base = upgrade(dict(raw))
+            except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                errors.append(f"[{label}] migration error: {exc}")
+            if base is not None:
+                errors.extend(validate_schema(base, "platform-spec", label))
+    elif version == "2.0":
+        base = dict(raw)
+        errors.extend(validate_schema(base, "platform-spec", label))
+    else:
+        errors.append(
+            f"[{label}] schema error at schema_version: unsupported version {version!r}"
+        )
+    if base is not None:
+        build_env = base.get("build_env")
+        if build_env is not None:
+            if isinstance(build_env, Mapping):
+                errors.extend(validate_build_env(build_env, label))
+            else:
+                errors.append(f"[{label}] schema error at build_env: must be an object")
+        profiles_val = base.get("profiles")
+        if isinstance(profiles_val, list) and profiles_val:
+            try:
+                loaded = load_profiles(base, pack / "platform.yaml", errors)
+            except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError,
+                    yaml.YAMLError, OSError) as exc:
+                errors.append(f"[{label}] profiles: {exc}")
+                loaded = {}
+            for pid in profiles_val:
+                if not isinstance(pid, str) or not _safe_slug(pid):
+                    errors.append(f"[{label}] unsafe profile id {pid!r}")
+                    continue
+                try:
+                    merged = effective_platform(base, pid,
+                                                platform_path=pack / "platform.yaml",
+                                                profiles=loaded)
+                    if not bool(merged.get("display")):
+                        errors.append(f"[{pid}] display: every selected profile must supply a complete display")
+                    errors.extend(validate_schema(merged, "platform-spec", label))
+                except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError,
+                        yaml.YAMLError, OSError) as exc:
+                    errors.append(f"[{pid}] {exc}")
+    return base, errors, False
+
+
+def _subtable(title: str, data: Any, fields: list[str]) -> str:
+    if not isinstance(data, Mapping):
+        return f"<p>{_esc(title)}: Not specified</p>"
+    rows = [[str(field), data.get(field, "Not specified")] for field in fields]
+    return _table([title, "Value"], rows)
+
+
+def _wiki_showcases(showcases_dir: Path, targets_dir: Path) -> list[tuple[str, dict, dict, dict]]:
+    """Return (slug, source, plan, platform) tuples for every valid showcase."""
+    found: list[tuple[str, dict, dict, dict]] = []
+    if not showcases_dir.is_dir():
+        return found
+    for child in sorted(showcases_dir.iterdir()):
+        if not child.is_dir() or not _safe_slug(child.name):
+            continue
+        if not (child / "demake-plan.yaml").is_file():
+            continue
+        try:
+            errors = _showcase_containment_errors(child, targets_dir)
+            if errors:
+                continue
+            plan = load_yaml(child / "demake-plan.yaml")
+            target_id = str(plan.get("target_id", ""))
+            if not _safe_slug(target_id):
+                continue
+            if pack_containment_errors(targets_dir / target_id, targets_dir):
+                continue
+            if not is_pack_listed(targets_dir / target_id, targets_dir=targets_dir):
+                continue
+            res = validate_demake(child, targets_dir=targets_dir)
+            if not res.ok:
+                continue
+            local_warnings: list[str] = []
+            warnings = [*res.warnings]
+            source, plan, platform = load_showcase_ir(
+                child, targets_dir=targets_dir, warnings=warnings
+            )
+            local_warnings.extend(warnings)
+            rom = first_rom(plan.get("artifacts", []))
+            if rom is None:
+                continue
+            profile_id = platform.get("profile")
+            raw_path = str(rom.get("path", ""))
+            rel = raw_path.replace("{profile}", str(profile_id)) if profile_id else raw_path
+            rom_path = _join_inside(child, rel, f"showcase {child.name} ROM")
+            if not rom_path.is_file():
+                continue
+            found.append((child.name, source, plan, platform))
+        except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError,
+                yaml.YAMLError, OSError):
+            continue
+    found.sort(key=lambda item: _showcase_sort_key(item[0]))
+    return found
+
+
+def _manifest_showcases(out_dir: Path, manifest: dict[str, Any] | None,
+                        targets_dir: Path, warnings: list[str]) -> list[dict[str, Any]]:
+    """Resolve the exact showcase set from a manifest, in manifest order."""
+    if manifest is None:
+        existing = out_dir / "manifest.json"
+        if existing.is_file():
+            try:
+                candidate = json.loads(existing.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, ValueError) as exc:
+                warnings.append(f"manifest.json is malformed, no showcases: {exc}")
+                return []
+            if not isinstance(candidate, dict) or not isinstance(candidate.get("showcases"), list):
+                warnings.append("manifest.json has no showcases list")
+                return []
+            manifest = candidate
+        else:
+            return []
+    entries = manifest.get("showcases")
+    if not isinstance(entries, list):
+        warnings.append("manifest showcases is not a list")
+        return []
+    slugs = [e.get("slug") if isinstance(e, dict) else None for e in entries]
+    counts = {slug: slugs.count(slug) for slug in slugs}
+    for slug, count in counts.items():
+        if count > 1:
+            warnings.append(f"duplicate manifest showcase slug {slug!r}; omitting all its entries")
+    return [e for e in entries
+            if isinstance(e, dict) and _safe_slug(e.get("slug"))
+            and counts.get(e.get("slug"), 0) == 1]
+
+
+def _index_page(packs: list[tuple[Path, str]], warnings: list[str]) -> str:
+    if WIKI_STAGE == 1:
+        body = [
+            '<h1>Demake Everything Wiki</h1>',
+            '<p>Generated reference pages for every target pack in the repository.</p>',
+            '<h2>Target Packs</h2>',
+            '<ul>',
+        ]
+        for pack, name in packs:
+            body.append(
+                f'<li><a href="platforms/{_esc(pack.name)}.html">{_esc(name or pack.name)}</a></li>'
+            )
+        body.append('</ul>')
+    else:  # pragma: no cover - stage gates keep this unreachable today
+        body = ["<h1>Demake Everything Wiki</h1>"]
+    return _page_shell("Demake Everything Wiki", "\n".join(body), depth="index")
+
+
+def _pack_page(pack: Path, base: dict[str, Any] | None, local_errors: list[str],
+               unsafe: bool, targets: Path, warnings: list[str]) -> str:
+    label = f"targets/{pack.name}/platform.yaml"
+    parts: list[str] = [f'<h1>{_esc(base.get("name", pack.name) if base else pack.name)}</h1>']
+    listed, reason = (False, "Listing not evaluated (unsafe path)")
+    if not unsafe:
+        try:
+            listed, reason = pack_status(pack)
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            reason = f"unreadable conformance data: {type(exc).__name__}: {exc}"
+    badge = "Listed" if listed else "Unlisted"
+    results: list[dict[str, Any]] = []
+    if not unsafe and base is not None:
+        results_dir = pack / "conformance" / "results"
+        if results_dir.is_dir():
+            for result_file in sorted(results_dir.glob("*.json")):
+                try:
+                    raw_result = json.loads(result_file.read_text(encoding="utf-8"))
+                except (OSError, UnicodeError, ValueError):
+                    continue
+                if isinstance(raw_result, dict):
+                    results.append(raw_result)
+
+    def evidence(value: Any) -> str:
+        if value is None:
+            return "Not specified"
+        if isinstance(value, (dict, list)):
+            return json.dumps(value, sort_keys=True)
+        return str(value)
+
+    meta = [["Pack id", pack.name],
+            ["Era", base.get("era", "Not specified") if base else "Not specified"],
+            ["Listing", badge],
+            ["Reason", reason]]
+    if not listed:
+        parts.append(f'<p class="warning">{_esc(reason)}</p>')
+    if local_errors:
+        meta.append(["Input Validity", "Invalid platform/profile input"])
+        detail = "; ".join(local_errors)
+        parts.append(
+            '<div class="warning"><strong>Invalid platform/profile input</strong>: '
+            f'{_esc(detail)}</div>'
+        )
+    meta_body = _table(["Field", "Value"], meta)
+    if results:
+        meta_body += _table(
+            ["Profile", "ok", "artifact_sha256", "qa_run_id", "probes"],
+            [[r.get("profile") or "default", evidence(r.get("ok")),
+              evidence(r.get("artifact_sha256")), evidence(r.get("qa_run_id")),
+              evidence(r.get("probes"))] for r in results],
+        )
+        meta_body += '<p class="muted">Recorded result (not independently revalidated)</p>'
+    parts.append(_section("Metadata", meta_body))
+
+    if unsafe or base is None:
+        # Invalid input is reported above; no optional sections are invented.
+        return _page_shell(pack.name, "\n".join(parts), depth="platform")
+
+    hardware = base.get("hardware")
+    display = base.get("display")
+    hw_rows = [[k, (hardware or {}).get(k, "Not specified")]
+               for k in ("cpu", "ram_kb", "vram_kb", "audio_channels")]
+    disp_rows = [[k, (display or {}).get(k, "Not specified")]
+                 for k in ("ui_paradigm", "width", "height", "max_colors", "charset")]
+    hw_body = _table(["Hardware", "Value"], hw_rows) + _table(["Display", "Value"], disp_rows)
+    if base.get("profiles"):
+        try:
+            loaded = load_profiles(base, pack / "platform.yaml")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError,
+                yaml.YAMLError) as exc:
+            loaded = {}
+            hw_body += f'<p class="warning">{_esc(exc)}</p>'
+        for pid in base["profiles"]:
+            if not _safe_slug(pid) or pid not in loaded:
+                continue
+            try:
+                merged = effective_platform(base, pid, platform_path=pack / "platform.yaml",
+                                            profiles=loaded)
+            except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                hw_body += f'<p class="warning">{_esc(exc)}</p>'
+                continue
+            hw_body += f"<h3>Profile: {_esc(pid)}</h3>" + _table(
+                ["Field", "Value"],
+                [[k, (merged.get("display") or {}).get(k, "Not specified")]
+                 for k in ("ui_paradigm", "width", "height", "max_colors", "charset")]
+                + [[k, (merged.get("hardware") or {}).get(k, "Not specified")]
+                   for k in ("cpu", "ram_kb", "vram_kb", "audio_channels")],
+            )
+    parts.append(_section("Hardware & Display", hw_body))
+
+    inputs = base.get("input") or {}
+    input_rows = [[k, (inputs.get(k) if isinstance(inputs, Mapping) else None)
+                   or "Not specified"] for k in ("buttons", "keyboard", "pointer")]
+    caps = base.get("capabilities") or {}
+    cap_rows = [[k, caps.get(k, "Not specified") if isinstance(caps, Mapping)
+                 else "Not specified"] for k in (
+        "network", "auth", "pointer", "keyboard_full", "filesystem", "database",
+        "realtime_clock", "gpu_3d", "high_res_text", "audio_voice",
+        "multitasking", "browser_dom",
+    )]
+    parts.append(_section("Input & Capabilities",
+                          _table(["Input", "Value"], input_rows)
+                          + _table(["Capability", "Value"], cap_rows)))
+
+    artifacts = base.get("artifacts") or []
+    art_rows = [[a.get("kind", "Not specified"), a.get("format", "Not specified"),
+                 a.get("verifier", "Not specified"),
+                 json.dumps(a.get("limits", {}), sort_keys=True)]
+                for a in artifacts if isinstance(a, Mapping)]
+    toolchain = base.get("toolchain") or {}
+    tc_rows = [[k, (toolchain.get(k) if isinstance(toolchain, Mapping) else None)
+                or "Not specified"] for k in ("name", "build_script", "version")]
+    parts.append(_section("Artifacts & Toolchain",
+                          _table(["Kind", "Format", "Verifier", "Limits"], art_rows)
+                          + _table(["Toolchain", "Value"], tc_rows)))
+
+    guidelines = base.get("guidelines") or []
+    if isinstance(guidelines, list) and guidelines:
+        guide = "<ul>" + "".join(f"<li>{_esc(g)}</li>" for g in guidelines) + "</ul>"
+    else:
+        guide = "<p>Not specified</p>"
+    parts.append(_section("Guidelines", guide))
+
+    notes_path = None
+    try:
+        candidate = _join_inside(
+            Path(__file__).resolve().parent.parent / "docs" / "wiki" / "notes",
+            f"{pack.name}.md", f"notes for {pack.name}"
+        )
+        if candidate.is_file():
+            notes_path = candidate
+    except ValueError:
+        pass
+    if notes_path is not None:
+        try:
+            notes = render_markdown(notes_path.read_text(encoding="utf-8"))
+            parts.append(_section("Notes", notes))
+        except (OSError, UnicodeError) as exc:
+            warnings.append(f"{pack.name}: cannot read notes: {exc}")
+
+    sources_path = pack / "SOURCES.md"
+    if sources_path.is_file():
+        try:
+            sources = render_markdown(sources_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError) as exc:
+            sources = f'<p class="warning">{_esc(exc)}</p>'
+    else:
+        sources = '<p class="warning">Missing SOURCES.md</p>'
+        warnings.append(f"{pack.name}: Missing SOURCES.md")
+    parts.append(_section("Sources", sources))
+    return _page_shell(pack.name, "\n".join(parts), depth="platform")
+
+
+def _expected_routes(packs: list[Path]) -> set[str]:
+    routes = {"wiki/index.html"}
+    if WIKI_STAGE == 1:
+        routes |= {f"wiki/platforms/{pack.name}.html" for pack in packs}
+    return routes
+
+
+def build_wiki(out_dir: Path, targets_dir: Path | None = None,
+               showcases_dir: Path | None = None, manifest: dict[str, Any] | None = None,
+               *, catalog_path: Path | None = None) -> dict[str, list[str]]:
+    """Rebuild only ``<out_dir>/wiki/`` and return relative pages and warnings.
+
+    ``catalog_path`` is a compatibility-only argument kept for the G1 API;
+    stage 1 has no feature catalogue and never reads it.
+    """
+    out = Path(out_dir)
+    targets = Path(targets_dir) if targets_dir is not None else out.parent / "targets"
+    showcases = Path(showcases_dir) if showcases_dir is not None else out.parent / "showcases"
+    local_warnings: list[str] = []
+    wiki_dir = out / "wiki"
+    if wiki_dir.is_symlink() or (wiki_dir.exists() and not wiki_dir.is_dir()):
+        raise ValueError(f"{wiki_dir} exists and is not a real directory")
+    _within(out, wiki_dir, "wiki directory")
+    if WIKI_STAGE != 1:  # pragma: no cover - future stages extend the route table
+        local_warnings.append(f"wiki stage {WIKI_STAGE} is not fully implemented")
+    if wiki_dir.is_dir():
+        shutil.rmtree(wiki_dir)
+    (wiki_dir / "platforms").mkdir(parents=True, exist_ok=True)
+
+    packs: list[tuple[Path, str, dict[str, Any] | None, list[str], bool]] = []
+    if targets.is_dir():
+        for child in sorted(targets.iterdir()):
+            if not child.is_dir() or not (child / "platform.yaml").is_file():
+                continue
+            if not _safe_slug(child.name):
+                local_warnings.append(f"skipping target pack with unsafe id {child.name!r}")
+                continue
+            base, errors, unsafe = _pack_load(child, targets, local_warnings)
+            local_warnings.extend(errors)
+            packs.append((child, str((base or {}).get("name", child.name)), base, errors, unsafe))
+    pages = [str(Path(p)) for p in _expected_routes([p[0] for p in packs])]
+    (wiki_dir / "index.html").write_text(
+        _index_page([(p[0], p[1]) for p in packs], local_warnings), encoding="utf-8"
+    )
+    for pack, _name, base, errors, unsafe in packs:
+        (wiki_dir / "platforms" / f"{pack.name}.html").write_text(
+            _pack_page(pack, base, errors, unsafe, targets, local_warnings), encoding="utf-8"
+        )
+    # The manifest decides the exact showcase set; stage 1 does not emit links
+    # to later-ticket pages, but validating the selected entries is still a
+    # strict requirement of the generated site.
+    entries = _manifest_showcases(out, manifest, targets, local_warnings)
+    for entry in entries:
+        slug = entry.get("slug")
+        if not _safe_slug(slug):
+            continue
+        showroom = showcases / slug
+        if not showroom.is_dir():
+            local_warnings.append(f"manifest showcase {slug!r} is not in {showcases}")
+            continue
+        errors = _showcase_containment_errors(showroom, targets)
+        if errors:
+            local_warnings.extend(errors)
+            continue
+        try:
+            plan = load_yaml(showroom / "demake-plan.yaml")
+            if str(entry.get("target_id")) != str(plan.get("target_id")):
+                local_warnings.append(
+                    f"{slug}: manifest target_id disagrees with demake-plan.yaml"
+                )
+            res = validate_demake(showroom, targets_dir=targets)
+            local_warnings.extend(res.warnings)
+            if not res.ok:
+                local_warnings.extend(f"{slug}: {e}" for e in res.errors)
+            load_showcase_ir(showroom, targets_dir=targets, warnings=local_warnings)
+        except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError,
+                yaml.YAMLError, OSError) as exc:
+            local_warnings.append(f"{slug}: {exc}")
+    return {"pages": sorted(pages), "warnings": local_warnings}
+
+
+_ATTR_RE = re.compile(
+    r"""(?is)\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"""
+)
+_SAFE_LINK_SCHEMES = frozenset({"http", "https", "mailto", "data"})
+
+
+def _href_targets(text: str) -> list[str]:
+    """Collect every local-or-unsafe href/src destination from generated HTML.
+
+    Both quote styles, unquoted attributes and case-insensitive markup are
+    handled: a check that misses one quoting style is not a check.
+    """
+    found: list[str] = []
+    for match in _ATTR_RE.finditer(text):
+        url = next((g for g in match.groups() if g is not None), "")
+        url = url.strip()
+        if not url or url.startswith("#"):
+            continue
+        parts = urlsplit(url)
+        if parts.scheme.lower() in _SAFE_LINK_SCHEMES:
+            continue
+        found.append(url)
+    return found
+
+
+def _unsafe_link_target(target: str) -> bool:
+    """True for absolute, scheme-based or backslash-separated link targets.
+
+    Relative ``..`` segments are resolved by the caller: they are safe when
+    they stay inside the output tree and unsafe when they escape it.
+    """
+    url = target.strip()
+    parts = urlsplit(url)
+    if parts.scheme or parts.netloc or url.startswith(("/", "\\")):
+        return True
+    decoded = unquote(parts.path)
+    return decoded.startswith(("/", "\\")) or "\\" in decoded
+
+
+def _check_links(out: Path, rel: str, path: Path, errors: list[str]) -> None:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        errors.append(f"{rel}: cannot read for link check: {exc}")
+        return
+    for target in _href_targets(text):
+        if _unsafe_link_target(target):
+            errors.append(f"{rel}: unsafe link target: {target}")
+            continue
+        decoded = unquote(urlsplit(target).path)
+        candidate = (path.parent / decoded).resolve()
+        if not candidate.is_relative_to(out.resolve()):
+            errors.append(f"{rel}: link escapes output directory: {target}")
+        elif not candidate.exists():
+            errors.append(f"{rel}: dangling local link: {target}")
+
+
+def check_wiki(out_dir: Path, targets_dir: Path | None = None,
+               showcases_dir: Path | None = None, *,
+               catalog_path: Path | None = None) -> list[str]:
+    """Validate a complete generated site strictly for the current WIKI_STAGE.
+
+    ``catalog_path`` is compatibility-only: stage 1 has no feature catalogue.
+    """
+    errors: list[str] = []
+    out = Path(out_dir)
+    targets = Path(targets_dir) if targets_dir is not None else out.parent / "targets"
+    showcases = Path(showcases_dir) if showcases_dir is not None else out.parent / "showcases"
+    for needed in ("index.html", "style.css", "manifest.json"):
+        if not (out / needed).is_file():
+            errors.append(f"missing site file {needed}")
+    wiki_dir = out / "wiki"
+    if (not wiki_dir.is_dir() or wiki_dir.is_symlink()
+            or not wiki_dir.resolve().is_relative_to(out.resolve())
+            or wiki_dir.resolve() == out.resolve()):
+        errors.append("wiki directory missing, not a directory, or unsafe symlink")
+        return errors
+
+    packs: list[Path] = []
+    if targets.is_dir():
+        for child in sorted(targets.iterdir()):
+            if not child.is_dir() or not (child / "platform.yaml").is_file():
+                continue
+            if not _safe_slug(child.name):
+                errors.append(f"unsafe target pack id {child.name!r}")
+                continue
+            packs.append(child)
+            containment = pack_containment_errors(child, targets)
+            errors.extend(containment)
+            local: list[str] = []
+            try:
+                base, pack_errors, _unsafe = _pack_load(child, targets, local)
+                errors.extend(pack_errors)
+                if base is None:
+                    errors.append(f"{child.name}: no valid platform input")
+            except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError,
+                    yaml.YAMLError, OSError) as exc:
+                errors.append(f"{child.name}: {exc}")
+            sources = child / "SOURCES.md"
+            if not sources.is_file():
+                errors.append(f"{child.name}: missing SOURCES.md")
+            else:
+                try:
+                    text = sources.read_text(encoding="utf-8")
+                    if not text.strip() or not any(
+                        line.lstrip().startswith("- ") for line in text.splitlines()
+                    ):
+                        errors.append(f"{child.name}: SOURCES.md needs at least one '- ' citation")
+                except (OSError, UnicodeError) as exc:
+                    errors.append(f"{child.name}: cannot read SOURCES.md: {exc}")
+
+    expected = _expected_routes(packs)
+    actual: set[str] = set()
+    for path in wiki_dir.rglob("*"):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(out).as_posix()
+        if path.is_symlink() or not path.resolve().is_relative_to(wiki_dir.resolve()):
+            errors.append(f"unsafe symlink in wiki: {rel}")
+            continue
+        actual.add(rel)
+    for rel in sorted(expected - actual):
+        errors.append(f"missing wiki page {rel}")
+    for rel in sorted(actual - expected):
+        errors.append(f"unexpected wiki page {rel}")
+
+    expected_showcases = [slug for slug, *_ in _wiki_showcases(showcases, targets)]
+    try:
+        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        errors.append(f"manifest.json unreadable: {exc}")
+        manifest = {}
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("showcases"), list):
+        errors.append("manifest.json must have a showcases list")
+        listed: list[str] = []
+    else:
+        listed = [e.get("slug") if isinstance(e, dict) else None
+                  for e in manifest["showcases"]]
+    if len(listed) != len(set(listed)):
+        errors.append("manifest.json has duplicate showcase slugs")
+    if listed != expected_showcases:
+        errors.append(
+            f"manifest showcase order/set {listed} != generated {expected_showcases}"
+        )
+
+    for rel in sorted(actual):
+        _check_links(out, rel, out / rel, errors)
+    for rel in ("index.html", "style.css", "manifest.json"):
+        path = out / rel
+        if path.is_file() and rel not in actual:
+            _check_links(out, rel, path, errors)
+    return errors
