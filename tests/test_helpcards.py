@@ -226,18 +226,9 @@ class MixedSiteTests(unittest.TestCase):
         self.assertIn("wiki/cards/mixed-controls-showcase.html", result["pages"])
         self.assertEqual(self.check(), [])
 
-    def test_profile_id_disagreement_warns_and_skips(self) -> None:
-        manifest = json.loads(json.dumps(self.manifest))
-        entry = next(e for e in manifest["showcases"]
-                     if e["slug"] == "mixed-controls-showcase")
-        entry["profile_id"] = "unexpected-profile"
-        result = build_wiki(self.site, targets_dir=self.targets,
-                            showcases_dir=self.showcases, manifest=manifest)
-        self.assertTrue(any("disagrees" in w for w in result["warnings"]), result["warnings"])
-        self.assertNotIn("wiki/cards/mixed-controls-showcase.html", result["pages"])
-        self.assertFalse((self.site / "wiki/cards/mixed-controls-showcase.html").exists())
-
-    def test_legacy_manifest_without_profile_id_warns_but_renders(self) -> None:
+    def test_legacy_manifest_without_profile_id_warns_and_backfills(self) -> None:
+        # A pre-help-card manifest (no profile_id) is backfilled in place and
+        # persisted, so a single rebuild makes the site strictly verifiable.
         manifest = json.loads(json.dumps(self.manifest))
         entry = next(e for e in manifest["showcases"]
                      if e["slug"] == "mixed-controls-showcase")
@@ -247,10 +238,48 @@ class MixedSiteTests(unittest.TestCase):
         self.assertTrue(any("legacy manifest entry missing profile_id" in w
                             for w in result["warnings"]), result["warnings"])
         self.assertTrue((self.site / "wiki/cards/mixed-controls-showcase.html").is_file())
-        (self.site / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        # build_wiki backfills the in-memory entry with the effective profile.
+        self.assertIsNone(entry["profile_id"])
+        # ...and persists the corrected manifest so check_wiki passes.
+        on_disk = json.loads((self.site / "manifest.json").read_text(encoding="utf-8"))
+        disk_entry = next(e for e in on_disk["showcases"]
+                          if e["slug"] == "mixed-controls-showcase")
+        self.assertIn("profile_id", disk_entry)
+        self.assertEqual(self.check(), [])
+
+    def test_unrebuilt_legacy_manifest_fails_check(self) -> None:
+        # check_wiki on a manifest that was never rebuilt (still missing
+        # profile_id) reports the stale entry as an error.
+        manifest = json.loads(json.dumps(self.manifest))
+        entry = next(e for e in manifest["showcases"]
+                     if e["slug"] == "mixed-controls-showcase")
+        entry.pop("profile_id")
+        (self.site / "manifest.json").write_text(
+            json.dumps(manifest), encoding="utf-8"
+        )
         errors = self.check()
         self.assertTrue(any("legacy manifest entry missing profile_id" in e for e in errors),
                         errors)
+
+    def test_profile_id_disagreement_checks_without_missing_page(self) -> None:
+        # A disagreeing profile_id skips the card (build does not emit its page)
+        # and check_wiki reports the disagreement but never a "missing page".
+        manifest = json.loads(json.dumps(self.manifest))
+        entry = next(e for e in manifest["showcases"]
+                     if e["slug"] == "mixed-controls-showcase")
+        entry["profile_id"] = "unexpected-profile"
+        result = build_wiki(self.site, targets_dir=self.targets,
+                            showcases_dir=self.showcases, manifest=manifest)
+        self.assertTrue(any("disagrees" in w for w in result["warnings"]), result["warnings"])
+        self.assertNotIn("wiki/cards/mixed-controls-showcase.html", result["pages"])
+        self.assertFalse((self.site / "wiki/cards/mixed-controls-showcase.html").exists())
+        (self.site / "manifest.json").write_text(
+            json.dumps(manifest), encoding="utf-8"
+        )
+        errors = self.check()
+        self.assertTrue(any("profile_id" in e for e in errors), errors)
+        self.assertFalse(any("missing wiki page wiki/cards/mixed-controls-showcase.html"
+                             in e for e in errors), errors)
 
     def test_tampered_card_payload_fails_check(self) -> None:
         entry = self.entry()
