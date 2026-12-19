@@ -140,7 +140,9 @@ class FullSiteTests(_SiteCase):
             site = Path(tmp) / "site"
             manifest = build_web_showcase(site, targets_dir=REPO / "targets",
                                           showcases_dir=REPO / "showcases")
-            self.assertEqual(len(manifest["showcases"]), 3)
+            expected = sum(1 for p in (REPO / "showcases").iterdir() if p.is_dir())
+            self.assertGreaterEqual(expected, 4)
+            self.assertEqual(len(manifest["showcases"]), expected)
             self.assertEqual(check_wiki(site, targets_dir=REPO / "targets",
                                         showcases_dir=REPO / "showcases"), [])
 
