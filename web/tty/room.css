@@ -65,3 +65,14 @@ h1 { font-size: 1.2rem; letter-spacing: .08em; text-transform: uppercase; }
 .ribbon meter { width: 10rem; }
 .keys { display: grid; gap: .3rem; }
 .keys input { width: 6rem; font: inherit; padding: .3rem; }
+
+/* Scrollback and tear-off (D7, D8). */
+.paper { cursor: grab; touch-action: none; }
+.paper[data-scrolled="true"] .head { opacity: .35; }
+.tear-bar { cursor: pointer; }
+.tear { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.tear .hint { color: #b9b3a0; font-size: .9rem; }
+.torn { border: 1px solid #5b574f; padding: .5rem 1rem; }
+.torn h2 { font-size: 1rem; margin: 0 0 .4rem; }
+.torn ul { margin: 0; padding-left: 1.2rem; }
+.torn a { color: #e8c76a; }

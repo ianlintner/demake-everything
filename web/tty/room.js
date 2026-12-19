@@ -4,9 +4,13 @@
 import { COLUMNS } from './device.js';
 import { headMove } from './head.js';
 import { glyphStyle } from './ink.js';
+import { createScroll, LINE_PX } from './scroll.js';
+import { tearOff } from './export.js';
+import { drawPaper } from './paperimage.js';
+import { rgbaToRgb, encodePng } from './png.js';
 
 export const VISIBLE_LINES = 14;   // lines of paper showing above the platen
-const MAX_DOM_LINES = 60;           // older lines leave the DOM (scrollback is a later ticket)
+const MAX_DOM_LINES = 400;          // older lines leave the DOM; this is also how far back the roll reads
 const FEED_MS = 90;                 // a line feed moves the paper one line in this time
 
 // els: { viewport, lines, head, meter, meterText } (elements), tty (the core), ribbon (ink.js ribbon).
@@ -14,8 +18,10 @@ const FEED_MS = 90;                 // a line feed moves the paper one line in t
 export function createRoom({ els, tty, ribbon, slotMs, reducedMotion, seed = 1 }) {
   const doc = els.lines.ownerDocument;
   const styles = new Map(); // "line:col:depth" -> { opacity, dy }, so a rebuild redraws the same ink
+  const scroll = createScroll({ visibleLines: VISIBLE_LINES, lineHeight: LINE_PX });
   let headColumn = 0;
   let fed = 0;
+  let tornAt = 0; // lines before this index were torn off; they are gone from the roll
 
   const key = (line, column, depth) => `${line}:${column}:${depth}`;
 
@@ -59,12 +65,26 @@ export function createRoom({ els, tty, ribbon, slotMs, reducedMotion, seed = 1 }
     els.viewport.style.setProperty('--ribbon', level.toFixed(3));
   }
 
+  // The roll is anchored to the platen; scrolling back pushes it down by the offset.
+  function applyScroll() {
+    const offset = scroll.offset();
+    els.lines.style.bottom = `${-offset}px`;
+    els.viewport.dataset.scroll = String(offset);
+    els.viewport.dataset.scrolled = String(offset > 0);
+  }
+
+  function updateScrollLimit() {
+    scroll.setTotal(Math.min(tty.state().line + 1 - tornAt, MAX_DOM_LINES));
+    applyScroll();
+  }
+
   function publish() {
     const s = tty.state();
     els.viewport.dataset.linesFed = String(s.line);
     els.viewport.dataset.printed = String(s.printed);
     els.viewport.dataset.column = String(s.column);
     els.viewport.dataset.pileups = String(s.pileups);
+    els.viewport.dataset.tornAt = String(tornAt);
   }
 
   function feedAnimation() {
@@ -77,7 +97,7 @@ export function createRoom({ els, tty, ribbon, slotMs, reducedMotion, seed = 1 }
   function rebuild() {
     els.lines.replaceChildren();
     const paper = tty.paper();
-    const first = Math.max(0, paper.length - MAX_DOM_LINES);
+    const first = Math.max(tornAt, paper.length - MAX_DOM_LINES);
     for (let i = first; i < paper.length; i += 1) {
       const row = lineEl(i);
       paper[i].cells.forEach((stack, column) => {
@@ -87,12 +107,14 @@ export function createRoom({ els, tty, ribbon, slotMs, reducedMotion, seed = 1 }
     }
     setHead({ column: Math.min(tty.state().column, COLUMNS), durationMs: 0 });
     updateMeter();
+    updateScrollLimit();
     publish();
   }
 
   // Feed one received code into the core and draw what it did.
   function receive(code) {
     const events = tty.receive(code);
+    if (events.length) scroll.snap(); // any new output returns the view to the print line
     for (const event of events) {
       if (event.type === 'print') {
         const row = lineNode(event.line);
@@ -109,6 +131,7 @@ export function createRoom({ els, tty, ribbon, slotMs, reducedMotion, seed = 1 }
       const move = headMove(event, { slotMs: slotMs(), reducedMotion: reducedMotion() });
       if (move) setHead(move);
     }
+    updateScrollLimit();
     publish();
     return events;
   }
@@ -117,9 +140,42 @@ export function createRoom({ els, tty, ribbon, slotMs, reducedMotion, seed = 1 }
     tty.reset();
     styles.clear();
     fed = 0;
+    tornAt = 0;
+    scroll.snap();
     rebuild();
   }
 
+  // The ink a glyph was struck with: the same seeded values the screen shows.
+  function inkAt(line, column, depth) {
+    return styles.get(key(line, column, depth)) ?? glyphStyle({ seed, line, column, depth, level: 1 });
+  }
+
+  // Tear the printed part off at the tear bar (D8). Returns { from, to, text, pdf, png, lines } for the
+  // lines printed since the last tear, or null when no line is complete. The roll goes on from the tear.
+  function tear() {
+    const piece = tearOff(tty, tornAt);
+    if (!piece) return null;
+    const image = drawPaper({
+      canvas: doc.createElement('canvas'), lines: piece.lines, firstLine: piece.from, inkAt,
+    });
+    const png = encodePng({ width: image.width, height: image.height, rgb: rgbaToRgb(image.data) });
+    tornAt = piece.to;
+    for (const node of [...els.lines.children]) if (Number(node.dataset.line) < tornAt) node.remove();
+    scroll.snap();
+    updateScrollLimit();
+    publish();
+    return { ...piece, png, width: image.width, height: image.height };
+  }
+
   rebuild();
-  return { receive, rebuild, reset, replaceRibbon() { ribbon.replace(); updateMeter(); }, head: () => headColumn, fed: () => fed };
+  return {
+    receive, rebuild, reset, tear, replaceRibbon() { ribbon.replace(); updateMeter(); },
+    head: () => headColumn, fed: () => fed, tornAt: () => tornAt,
+    // Scrollback (D7): the page forwards wheel and drag here.
+    wheel(deltaY, mode) { scroll.wheel(deltaY, mode); applyScroll(); },
+    dragStart(y) { scroll.dragStart(y); },
+    dragMove(y) { scroll.dragMove(y); applyScroll(); },
+    dragEnd() { scroll.dragEnd(); },
+    scrollOffset: () => scroll.offset(),
+  };
 }
