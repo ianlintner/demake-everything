@@ -208,6 +208,32 @@ test('loadText renumbers the forwarded active card so sequences stay unique', ()
   assert.equal(new Set(ids).size, ids.length);
 });
 
+test('compile failures surface structured CARD/COL diagnostics on submit', () => {
+  const model = createRoomModel();
+  const lines = [
+    '      XNOT A STATEMENT'.padEnd(72, ' ') + '00000001',
+    '      END'.padEnd(72, ' ') + '00000002',
+  ];
+  assert.equal(model.loadText(lines.join('\n') + '\n', 'broken'), true);
+  model.submit();
+  const s = model.state();
+  assert.match(s.diagnostics, /CARD 1 COL 7: unsupported statement/);
+  assert.equal(s.returnCodeText, 'RC=0008');
+  assert.equal(s.message, 'Job failed: RC=0008.');
+});
+
+test('submitting a good deck leaves the step debugger ready', () => {
+  const model = createRoomModel();
+  const lines = [
+    '      I=1', '      J=2', '      END',
+  ].map((s, i) => s.padEnd(72, ' ') + String(i + 1).padStart(8, '0'));
+  assert.equal(model.loadText(lines.join('\n') + '\n', 'small'), true);
+  model.submit();
+  assert.equal(model.state().jobStatus, 'paused');
+  assert.equal(model.step().steps, 1);
+  assert.ok(model.state().currentCard >= 1);
+});
+
 test('setMode and loadSample drive the same model state', () => {
   const model = createRoomModel();
   model.setMode('editor');

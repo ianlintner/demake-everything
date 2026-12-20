@@ -212,7 +212,7 @@ export function createRoomModel({ deck = createDeck(), now = () => 0 } = {}) {
     steps = state.steps;
     currentCard = state.currentCard;
     returnCode = state.returnCode;
-    diagnostics = formatDiagnostics(state.result?.diagnostics ?? { status: state.status });
+    diagnostics = formatDiagnostics(state.failure ?? state.result ?? { status: state.status });
     printerPreview = formatPrinterPreview(state.result ?? {
       lines: [], returnCode: state.returnCode, cardsRead: state.sourceCards.length,
     });
@@ -231,7 +231,7 @@ export function createRoomModel({ deck = createDeck(), now = () => 0 } = {}) {
       present(state);
       jobStatus = state.failure ? 'error' : 'paused';
       if (state.failure) { queueNewLines(); jobStatus = 'error'; }
-      say(state.failure ? `Job failed: RC=${state.returnCodeText}.`
+      say(state.failure ? `Job failed: ${state.returnCodeText}.`
         : `Job submitted: ${state.sourceCards.length} FORTRAN cards loaded. Step or Run to print.`);
       return state;
     } catch (err) {
