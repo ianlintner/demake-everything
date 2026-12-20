@@ -25,20 +25,40 @@ class TestLayout(unittest.TestCase):
                          {"type": "module"})
 
     def test_core_is_dom_free(self) -> None:
-        # The whole room is a core: no view, no clock, no browser globals.
+        # Only the view (room.js) and the page bootstrap (main.js) may touch the DOM.
         for path in WEB_PUNCH.glob("*.js"):
+            if path.name in ("room.js", "main.js"):
+                continue
             text = path.read_text(encoding="utf-8")
             for banned in ("document.", "window.", "Date.now", "setTimeout", "performance."):
                 self.assertNotIn(banned, text, f"{path.name} uses {banned}")
+
+    def test_room_has_a_page_a_stylesheet_and_a_bootstrap(self) -> None:
+        for name in ("index.html", "punch.css", "cardrender.js", "room.js", "main.js"):
+            self.assertTrue((WEB_PUNCH / name).is_file(), name)
+        page = (WEB_PUNCH / "index.html").read_text(encoding="utf-8")
+        self.assertIn('<script type="module" src="./main.js">', page)
+        self.assertIn('href="./punch.css"', page)
+        for banned in ("http://", "https://", "cdn."):
+            self.assertNotIn(banned, page, banned)
+
+    def test_room_wires_every_element_it_looks_up(self) -> None:
+        # A missing id gives null at createRoom() time and breaks the whole
+        # page; check every static lookup against the shipped markup.
+        view = (WEB_PUNCH / "room.js").read_text(encoding="utf-8")
+        page = (WEB_PUNCH / "index.html").read_text(encoding="utf-8")
+        ids = set(re.findall(r"\$\('([^']+)'\)", view))
+        self.assertGreater(len(ids), 15)
+        for name in sorted(ids):
+            self.assertIn(f'id="{name}"', page, name)
+        for group in ("action-bar", "keyrow"):
+            self.assertIn(group, page)
 
     def test_sources_cite_the_figures(self) -> None:
         text = (WEB_PUNCH / "SOURCES.md").read_text(encoding="utf-8")
         for figure in ("80", "12", "zone", "corner", "64-character", "1-5", "73-80",
                        "not verified"):
             self.assertIn(figure, text, figure)
-
-    def test_no_page_or_stylesheet_was_added(self) -> None:
-        self.assertFalse((WEB_PUNCH / "index.html").exists())
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")

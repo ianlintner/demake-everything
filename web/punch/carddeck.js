@@ -45,8 +45,14 @@ function copyCard(card, extra = {}) {
 export function createDeck(snapshot = null) {
   let seq = snapshot?.seq ?? 0;
   let nextId = snapshot?.nextId ?? 1;
-  let active = null;
+  let active = snapshot?.active ? createCard(snapshot.active) : null;
   let column = 0;
+  if (active) {
+    // Restore the carriage to the first un-punched column; a card loaded from
+    // a snapshot cannot always be typed over without spoiling it.
+    column = active.punches.findIndex((rows) => rows.length === 0);
+    if (column < 0) column = CARD_COLUMNS - 1;
+  }
   let selected = snapshot?.selected ?? 0;
   const cards = (snapshot?.cards ?? []).map((card) => createCard(card));
   const scrap = (snapshot?.scrap ?? []).map((card) => createCard(card));
@@ -342,6 +348,7 @@ export function exportDeckJson(deck) {
     selected: state.selected,
     cards: deck.deckCards(),
     scrap: deck.scrapCards(),
+    active: deck.current(),
   });
 }
 
