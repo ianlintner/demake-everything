@@ -252,11 +252,18 @@ def _dist2(rgb: RGB, color: RGB) -> int:
 
 
 def _select_subpalettes(buffers: RenderBuffers, palette: PaletteSpec,
-                        subpalettes: Sequence[PaletteSpec], start_idx: int
-                        ) -> list[list[int]]:
-    """Choose one subpalette per 8x8 tile by minimum total foreground error."""
-    tx_count = buffers.width // 8
-    ty_count = buffers.height // 8
+                        subpalettes: Sequence[PaletteSpec], start_idx: int,
+                        block: int = 8) -> list[list[int]]:
+    """Choose one subpalette per hardware palette block by minimum error.
+
+    ``block`` is 8 for CGB/DMG attribute tiles.  SNES 16x16 map entries carry
+    a single palette field, so a 16x16 cell must select one subpalette for all
+    four of its 8x8 CHR subtiles.
+    """
+    if block not in (8, 16):
+        raise ValueError(f"unsupported subpalette block size: {block!r}")
+    tx_count = buffers.width // block
+    ty_count = buffers.height // block
     grid: list[list[int]] = []
     for ty in range(ty_count):
         row: list[int] = []
@@ -264,8 +271,8 @@ def _select_subpalettes(buffers: RenderBuffers, palette: PaletteSpec,
             best_idx, best_cost = 0, None
             for sp_idx, sp in enumerate(subpalettes):
                 cost = 0
-                for py in range(ty * 8, ty * 8 + 8):
-                    for px in range(tx * 8, tx * 8 + 8):
+                for py in range(ty * block, ty * block + block):
+                    for px in range(tx * block, tx * block + block):
                         if buffers.materials[py][px] is None:
                             continue
                         cost += min(_dist2(buffers.rgb[py][px], c)
@@ -478,9 +485,11 @@ def pack_render(buffers: RenderBuffers, platform: Mapping[str, Any], *,
                 f"frame {buffers.width}x{buffers.height} is not a multiple of {tile_size}")
 
     start_idx = 0 if spec.transparent_index is None else 1
+    sp_block = tile_size if fmt == "snes-4bpp" else 8
     sp_grid: list[list[int]] = []
     if fmt in TILEMAP_FORMATS:
-        sp_grid = _select_subpalettes(buffers, spec, subpalettes, start_idx)
+        sp_grid = _select_subpalettes(buffers, spec, subpalettes, start_idx,
+                                      block=sp_block)
 
     indexed: list[list[int]] = []
     quantized: list[list[RGB]] = []
@@ -496,8 +505,8 @@ def pack_render(buffers: RenderBuffers, platform: Mapping[str, Any], *,
                     irow.append(0)
                     rrow.append(spec.colors[0])
                     continue
-                pal = (subpalettes[sp_grid[py // 8][px // 8]]
-                       if fmt in TILEMAP_FORMATS else spec)
+                sp = sp_grid[py // sp_block][px // sp_block] if sp_grid else 0
+                pal = subpalettes[sp] if subpalettes else spec
                 idx = quantize_rgb_to_palette(
                     buffers.rgb[py][px], pal, start_idx=start_idx)
                 irow.append(idx)
@@ -517,6 +526,12 @@ def pack_render(buffers: RenderBuffers, platform: Mapping[str, Any], *,
     out_tile_size = 1
     c_header = ""
 
+    def sp_at(ty: int, tx: int) -> int:
+        # ty/tx are 8x8 CHR tile coordinates; the palette grid has one entry
+        # per sp_block pixels, i.e. one entry per sp_block//8 CHR tiles.
+        div = sp_block // 8
+        return sp_grid[ty // div][tx // div] if sp_grid else 0
+
     if fmt in TILEMAP_FORMATS:
         unique, indices, _cols, _rows = deduplicate_tiles(indexed, tile_size)
         unique_tiles = len(unique)
@@ -529,13 +544,13 @@ def pack_render(buffers: RenderBuffers, platform: Mapping[str, Any], *,
                 f"{map_entry_count} entries (see map_entry_count)")
         if tile_size == 8:
             tilemap_indices = indices
-            tile_subpalettes = [sp_grid[ty][tx]
+            tile_subpalettes = [sp_at(ty, tx)
                                 for ty in range(buffers.height // 8)
                                 for tx in range(buffers.width // 8)]
         else:
             tilemap_indices = indices
             tile_subpalettes = [
-                sp_grid[ty][tx]
+                sp_at(ty, tx)
                 for cy in range(buffers.height // 16)
                 for cx in range(buffers.width // 16)
                 for ty, tx in ((cy * 2, cx * 2), (cy * 2, cx * 2 + 1),

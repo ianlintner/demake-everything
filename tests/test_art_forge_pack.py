@@ -396,6 +396,42 @@ class PackTests(unittest.TestCase):
             pack_render(b, pf, budgets=limits)
 
 
+    def test_snes_tile_limit_isolated(self):
+        # A high-entropy 288x288 frame yields >1024 unique 8x8 CHR tiles;
+        # colour/subpalette budgets are relaxed so the only failing gate is
+        # the SNES 1024-tile VRAM limit.
+        pf = platform(ui="tilemap", art="snes-lorom", width=512, height=512)
+        b = make_buffers(288, 288, fg=lambda x, y: True)
+        import random
+        rng = random.Random(7)
+        for row in b.rgb:
+            for x in range(len(row)):
+                row[x] = (0, 0, 0) if rng.getrandbits(1) else (255, 255, 255)
+        with self.assertRaisesRegex(BudgetError, "exceed SNES limit of 1024"):
+            pack_render(b, pf, budgets=PackBudgets(max_colors=100000,
+                                                   max_subpalettes=100))
+
+    def test_snes_16px_cell_has_single_subpalette(self):
+        # SNES subpalettes are 16 colours each; four distinct quadrant
+        # colours live in four different 16-colour blocks.
+        colors = []
+        for sp in range(4):
+            colors += [(0, 0, 0)]
+            colors += [(1000 + 100 * sp + v,) * 3 for v in range(1, 16)]
+        pal = PaletteSpec("four-subpalettes", tuple(colors), transparent_index=0)
+        pf = platform(ui="tilemap", art="snes-lorom")
+        b = make_buffers(32, 32, fg=lambda x, y: True)
+        for y in range(32):
+            for x in range(32):
+                sp = (2 if y >= 16 else 0) + (1 if x >= 16 else 0)
+                b.rgb[y][x] = colors[16 * sp + 1]
+        art = pack_render(b, pf, tile_size=16, palette=pal,
+                          budgets=PackBudgets(max_colors=1000))
+        # Each 16x16 cell's four 8x8 entries denote one hardware palette.
+        self.assertEqual(art.tile_subpalettes,
+                         [0] * 4 + [1] * 4 + [2] * 4 + [3] * 4)
+
+
 class BudgetTests(unittest.TestCase):
     def test_empty_palette(self):
         with self.assertRaises(ValueError):
