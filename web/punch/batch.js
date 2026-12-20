@@ -36,7 +36,12 @@ export function splitDeck(text) {
       framing.push(line);
       continue;
     }
-    if (upper === '/*') { framing.push(line); break; }
+    if (upper === '/*') {
+      if (inData) { framing.push(line); break; }
+      // A stray end-of-input marker before $DATA is just a framing card.
+      framing.push(line);
+      continue;
+    }
     if (line.trim() === '') continue;
     (inData ? data : program).push(line);
   }
@@ -51,32 +56,41 @@ export function runJob(text, options = {}) {
     { control: '1', text: `JOB ${split.jobName || 'UNNAMED'}  FORTRAN IV BATCH` },
     { control: ' ', text: `CARDS READ: ${split.cardsRead}` },
   ];
-  const fatal = (messages) => {
+  const fatal = (messages, diagnostics) => {
     const errorRecords = [...header, ...messages.map((m) => ({ control: ' ', text: `ERROR: ${m}` })),
       { control: ' ', text: 'RC=0008' }];
     const resolved = resolveRecords(errorRecords, options);
     return {
-      status: 'error', returnCode: 8, diagnostics: built.diagnostics,
-      cardsRead: split.cardsRead, linesPrinted: errorRecords.length,
+      status: 'error', returnCode: 8, diagnostics: diagnostics ?? built.diagnostics,
+      cardsRead: split.cardsRead, linesPrinted: 0,
       records: errorRecords, ...resolved,
     };
   };
-  if (!built.ok) {
-    return fatal(built.diagnostics.map((d) => `CARD ${d.cardNumber} COL ${d.column}: ${d.message}`));
+  const formatDiagnostics = (list) => list.map((d) =>
+    `CARD ${d.cardNumber} COL ${d.column}: ${d.message}`);
+  if (split.program.length === 0) {
+    return fatal(['no program cards in submitted deck'], [{
+      severity: 'error', cardIndex: -1, cardNumber: 0, column: 0,
+      message: 'no program cards in submitted deck',
+    }]);
   }
+  if (!built.ok) return fatal(formatDiagnostics(built.diagnostics));
   const exec = createExecution(built.program, { dataCards: split.data, ...options });
   const result = exec.run();
-  const trailerControl = result.status === 'error' ? ' ' : '0';
+  const errors = result.status === 'error' ? formatDiagnostics(result.diagnostics) : [];
+  const failed = result.status === 'error' || errors.length > 0;
+  const trailerControl = failed ? ' ' : '0';
   const records = [
     ...header,
     ...result.lines.map((l) => ({ control: l.control, text: l.text, cardNumber: l.cardNumber })),
-    { control: trailerControl, text: `RC=${result.status === 'error' ? '0008' : '0000'}` },
+    ...errors.map((m) => ({ control: ' ', text: `ERROR: ${m}` })),
+    { control: trailerControl, text: `RC=${failed ? '0008' : '0000'}` },
     { control: ' ', text: `LINES PRINTED: ${result.lines.length}` },
   ];
   const resolved = resolveRecords(records, options);
   return {
-    status: result.status === 'error' ? 'error' : 'done',
-    returnCode: result.status === 'error' ? 8 : 0,
+    status: failed ? 'error' : 'done',
+    returnCode: failed ? 8 : 0,
     diagnostics: result.diagnostics,
     cardsRead: split.cardsRead,
     linesPrinted: result.lines.length,

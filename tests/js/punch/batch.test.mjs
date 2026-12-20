@@ -88,6 +88,26 @@ test('golden printouts: every sample deck runs RC=0000 and matches its fixture b
   }
 });
 
+test('runtime errors print their diagnostic in the fanfold and return RC=0008', () => {
+  const res = runJob(['//JOB R', '      I=I/0', '      END'].join('\n'));
+  assert.equal(res.returnCode, 8);
+  assert.equal(res.status, 'error');
+  assert.match(res.text, /ERROR:.*non-finite value assigned to I/);
+  assert.match(res.text, /RC=0008/);
+  assert.match(res.text, /CARD 1/);
+});
+
+test('/* before any data card is framing, and an empty deck is a hard error', () => {
+  const split = splitDeck('/*\n      END');
+  assert.equal(split.program.length, 1);
+  assert.equal(split.program[0].trim(), 'END');
+  const empty = runJob('');
+  assert.equal(empty.returnCode, 8);
+  assert.match(empty.text, /ERROR:.*no program cards/);
+  const blank = runJob('   \n\n');
+  assert.equal(blank.returnCode, 8);
+});
+
 test('resolveCarriageControl builds pages, line grid and plain text', () => {
   const records = [
     { text: ' A', control: ' ' },

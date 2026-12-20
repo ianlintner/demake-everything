@@ -39,7 +39,7 @@ test('fixed-form columns: comments, blank cards, sequence field and continuation
 test('statement labels are 1..99999 from columns 1-5', () => {
   const built = program('    10CONTINUE', '      END');
   assert.equal(built.ok, true);
-  const bad = program('ABC10CONTINUE', '      END');
+  const bad = program('ABCDE CONTINUE', '      END');
   assert.equal(bad.ok, false);
   assert.ok(bad.diagnostics.some((d) => /label/i.test(d.message)));
 });
@@ -267,6 +267,56 @@ test('syntax errors report card index, number, column and no stack trace', () =>
   assert.equal(d.cardNumber, 1);
   assert.ok(d.column >= 1 && d.column <= 72);
   assert.ok(!/at Object|node:|\n\s+at /.test(d.message));
+});
+
+test('READ repeat descriptors fill one variable per repeat (sibling of WRITE repeats)', () => {
+  const out = run([
+    '      READ(5,100) A,B,C',
+    '  100 FORMAT(3I3)',
+    '      END',
+  ], { dataCards: [' 12 34 56'] });
+  assert.equal(out.status, 'done', JSON.stringify(out.diagnostics));
+  assert.equal(out.variables.A, 12);
+  assert.equal(out.variables.B, 34);
+  assert.equal(out.variables.C, 56);
+  // A literal/X prefix and nested repeated groups must keep the same cursor.
+  const grouped = run([
+    '      READ(5,101) I,J',
+    '  101 FORMAT(2X,2(I3))',
+    '      END',
+  ], { dataCards: ['XX 12 34'] });
+  assert.equal(grouped.status, 'done', JSON.stringify(grouped.diagnostics));
+  assert.equal(grouped.variables.I, 12);
+  assert.equal(grouped.variables.J, 34);
+});
+
+test('READ EOF through END= jumps to the labelled statement', () => {
+  const out = run([
+    '      M=1',
+    '      READ(5,100,END=9) I',
+    '  100 FORMAT(I3)',
+    '      M=2',
+    '    9 CONTINUE',
+    '      END',
+  ], { dataCards: [] });
+  assert.equal(out.status, 'done', JSON.stringify(out.diagnostics));
+  assert.equal(out.variables.M, 1);
+});
+
+test('a continuation card as the first input card is a diagnostic', () => {
+  const built = program('     1NOT A STATEMENT', '      END');
+  assert.equal(built.ok, false);
+  assert.ok(built.diagnostics.some((d) => /continuation/i.test(d.message)));
+});
+
+test('leading slash in FORMAT produces a blank record before the text', () => {
+  const out = run([
+    '      WRITE(6,100)',
+    "  100 FORMAT(/,' HI')",
+    '      END',
+  ]);
+  assert.equal(out.status, 'done', JSON.stringify(out.diagnostics));
+  assert.deepEqual(out.lines.map((l) => l.text), ['', 'HI']);
 });
 
 test('stepping debugger: step() sequence matches run()', () => {

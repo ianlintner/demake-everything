@@ -31,7 +31,11 @@ export function tokenizeFixedForm(cards) {
       return;
     }
     const cont = line[5];
-    if (cont !== ' ' && cont !== '0' && pending) {
+    if (cont !== ' ' && cont !== '0') {
+      if (!pending) {
+        records.push({ ...base, kind: 'invalid', message: 'continuation card has no preceding statement' });
+        return;
+      }
       pending.statement += body.replace(/\s+$/, '');
       pending.sources.push({ index, cardNumber: index + 1, column: 7 });
       records.push({ ...base, kind: 'continuation', statement: body, continuation: true, sequence: seq });
@@ -400,7 +404,7 @@ export function compile(cards) {
   const { records, statements } = tokenizeFixedForm(cards);
   for (const r of records) {
     if (r.kind === 'invalid') {
-      diagnostics.push(diag('error', `invalid statement label ${r.labelText}`, r.index, r.cardNumber, 1));
+      diagnostics.push(diag('error', r.message ?? `invalid statement label ${r.labelText}`, r.index, r.cardNumber, 1));
     }
   }
   const labelLines = new Map();
@@ -414,7 +418,7 @@ export function compile(cards) {
   const parsed = [];
   for (const r of statements) {
     if (r.kind === 'invalid') {
-      diagnostics.push(diag('error', `invalid statement label ${r.labelText}`, r.index, r.cardNumber, 1));
+      diagnostics.push(diag('error', r.message ?? `invalid statement label ${r.labelText}`, r.index, r.cardNumber, 1));
       continue;
     }
     try {
@@ -843,23 +847,27 @@ export function createExecution(program, options = {}) {
         if (record === false) break;
         const format = formatFor(stmt);
         let pos = 0;
+        let vi = 0;
+        // Each repeat occurrence consumes its own input item, matching WRITE:
+        // a single descriptor object can fill several variables (3I3, 2(I3)).
         for (const field of format.fields) {
-          if (field.type === 'slash') continue;
-          if (field.type === 'literal' || field.type === 'X') { pos += field.type === 'X' ? field.width : field.value.length; continue; }
-          const raw = record.slice(pos, pos + field.width);
-          pos += field.width;
-          const vi = format.fields.filter((f) => !['literal', 'X', 'slash'].includes(f.type)).indexOf(field);
-          const item = stmt.items[vi];
-          if (!item) continue;
-          if (field.type === 'A') {
-            if (item.kind === 'var') setVar(item.name, raw, stmt);
-          } else if (field.type === 'F' || field.type === 'E') {
-            const v = Number(raw.replace(/\s+/g, '') || 0);
-            if (item.kind === 'var') setVar(item.name, v, stmt);
-          } else {
-            const v = Number(raw.replace(/\s+/g, '') || 0);
-            if (item.kind === 'var') setVar(item.name, v, stmt);
-            else if (item.kind === 'array') setArray(item, v, stmt);
+          const occurrences = field.type === 'slash' ? 1 : (field.repeat ?? 1);
+          for (let n = 0; n < occurrences; n += 1) {
+            if (field.type === 'slash') continue;
+            if (field.type === 'literal') { pos += field.value.length; continue; }
+            if (field.type === 'X') { pos += field.width; continue; }
+            const raw = record.slice(pos, pos + field.width);
+            pos += field.width;
+            const item = stmt.items[vi];
+            vi += 1;
+            if (!item) continue;
+            if (field.type === 'A') {
+              if (item.kind === 'var') setVar(item.name, raw, stmt);
+            } else {
+              const v = Number(raw.replace(/\s+/g, '') || 0);
+              if (item.kind === 'var') setVar(item.name, v, stmt);
+              else if (item.kind === 'array') setArray(item, v, stmt);
+            }
           }
         }
         break;
