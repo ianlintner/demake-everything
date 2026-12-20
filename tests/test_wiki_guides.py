@@ -51,7 +51,7 @@ def _roadmap_ids() -> list[str]:
 
 class CatalogTests(unittest.TestCase):
     def test_stage_and_roadmap_ids(self) -> None:
-        self.assertEqual(WIKI_STAGE, 4)
+        self.assertEqual(WIKI_STAGE, 5)
         expected = _roadmap_ids()
         self.assertEqual(len(expected), 82)
         self.assertEqual(len(set(expected)), 82)
@@ -173,8 +173,8 @@ class GeneratedSiteTests(_Site):
         self.assertIn("not a live verification run", page)
         for target in re.findall(r'href="([^"]+)"', page):
             self.assertTrue((self.site / "wiki" / target).is_file(), target)
-        for ticket_five in ("search-index.json", "wiki-search.js"):
-            self.assertNotIn(ticket_five, (self.site / "wiki" / "index.html").read_text(
+        for ticket_five in ("search-index.json", "../wiki-search.js"):
+            self.assertIn(ticket_five, (self.site / "wiki" / "index.html").read_text(
                 encoding="utf-8"))
 
     def test_listed_pack_without_showcase_and_stale_status(self) -> None:

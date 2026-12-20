@@ -101,6 +101,82 @@ a:hover {
   gap: 10px;
 }
 
+#hub-wiki-search, #wiki-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 210px;
+}
+
+#hub-wiki-search label, #wiki-search label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+#hub-wiki-search input, #wiki-search input {
+  width: 190px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+#hub-wiki-search input:focus-visible, #wiki-search input:focus-visible,
+#hub-wiki-search a:focus-visible, #wiki-search a:focus-visible,
+#gb-canvas:focus-visible, #snes-canvas:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+#hub-wiki-search [role=status], #wiki-search [role=status] {
+  flex-basis: 100%;
+  min-height: 1em;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#hub-wiki-search ul, #wiki-search ul {
+  position: absolute;
+  z-index: 30;
+  top: 100%;
+  left: 0;
+  min-width: 300px;
+  max-width: min(420px, 90vw);
+  max-height: 340px;
+  overflow: auto;
+  margin: 4px 0 0;
+  padding: 6px;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.45);
+}
+
+#hub-wiki-search ul:empty, #wiki-search ul:empty { display: none; }
+#hub-wiki-search li, #wiki-search li { margin: 0; padding: 2px 0; }
+#hub-wiki-search li a, #wiki-search li a {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+#hub-wiki-search li a:hover, #wiki-search li a:hover { background: var(--amber-soft); }
+#hub-wiki-search li small, #wiki-search li small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -973,7 +1049,7 @@ kbd {
   }
   .topbar, .app-shell, .workspace, .footer, .emu-toolbar, .kbd-bar,
   .cartridge-bar, .help-card-nav, .search-container, #hub-wiki-search,
-  .tab-btn, .tool-btn { display: none !important; }
+  #wiki-search, .tab-btn, .tool-btn { display: none !important; }
   .wiki-main {
     display: block !important;
     max-width: none !important;

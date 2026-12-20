@@ -33,6 +33,20 @@
     ShiftRight: BIT.SELECT,
   };
 
+  const EXCLUDED_CONTROL = 'input, textarea, select, button, a[href], [contenteditable], [role="button"], [role="tab"], [tabindex]:not(#gb-canvas):not(#snes-canvas)';
+
+  function inExcludedControl(target) {
+    if (!target) return false;
+    // The game canvas(es) are game inputs, never excluded controls. `closest`
+    // tests the element itself first, so a `tabindex`ed canvas must be exempted
+    // explicitly instead of relying solely on the selector's `:not(...)`.
+    if (target.tagName === "CANVAS") return false;
+    // The Node unit mock supplies only { tagName }, without .closest().
+    return typeof target.closest === "function"
+      ? Boolean(target.closest(EXCLUDED_CONTROL))
+      : ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A"].includes(target.tagName);
+  }
+
   // Standard-mapping gamepad: button index -> joypad bit (south=B, east=A, west=Y, north=X).
   const PAD_TO_BIT = {
     0: BIT.B, 1: BIT.A, 2: BIT.Y, 3: BIT.X, 4: BIT.L, 5: BIT.R,
@@ -100,9 +114,13 @@
       this.sramSaved = null;
       this.sramTick = 0;
 
-      this.onKeyDown = (ev) => this.key(ev, true);
-      this.onKeyUp = (ev) => this.key(ev, false);
+      this.onKeyDown = (ev) => this.handleKeys(ev, true);
+      this.onKeyUp = (ev) => this.handleKeys(ev, false);
       this.onBlur = () => { this.keyMask = 0; };
+      this.onCanvasBlur = () => { this.keyMask = 0; };
+      this.onCanvasPointerDown = () => {
+        if (typeof this.canvas.focus === "function") this.canvas.focus();
+      };
       this.onVisibility = () => this.syncRunning();
       this.onPageHide = () => this.flushSram();
       this.onResize = () => this.fit();
@@ -112,6 +130,10 @@
       window.addEventListener("pagehide", this.onPageHide);
       window.addEventListener("resize", this.onResize);
       document.addEventListener("visibilitychange", this.onVisibility);
+      if (typeof this.canvas.addEventListener === "function") {
+        this.canvas.addEventListener("pointerdown", this.onCanvasPointerDown);
+        this.canvas.addEventListener("blur", this.onCanvasBlur);
+      }
     }
 
     load(romBuffer) {
@@ -185,9 +207,18 @@
         return;
       }
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-      if (ev.target && ["INPUT", "TEXTAREA", "SELECT"].includes(ev.target.tagName)) return;
+      if (inExcludedControl(ev.target)) return;
       ev.preventDefault();
       this.keyMask |= 1 << bit;
+    }
+
+    handleKeys(ev, down) {
+      if (ev.code === "Escape" && document.activeElement === this.canvas) {
+        if (typeof this.canvas.blur === "function") this.canvas.blur();
+        this.keyMask = 0;
+        return;
+      }
+      this.key(ev, down);
     }
 
     pollPad() {
@@ -334,6 +365,10 @@
       window.removeEventListener("pagehide", this.onPageHide);
       window.removeEventListener("resize", this.onResize);
       document.removeEventListener("visibilitychange", this.onVisibility);
+      if (typeof this.canvas.removeEventListener === "function") {
+        this.canvas.removeEventListener("pointerdown", this.onCanvasPointerDown);
+        this.canvas.removeEventListener("blur", this.onCanvasBlur);
+      }
       if (activePlayer === this) {
         activePlayer = null;
         this.m._ls_destroy();
