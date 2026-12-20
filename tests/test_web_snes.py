@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 
 from dmk.validator import REPO_ROOT
@@ -24,6 +25,107 @@ def _repo_files():
     for path in REPO_ROOT.rglob("*"):
         if path.is_file() and not (set(path.relative_to(REPO_ROOT).parts) & SKIP_DIRS):
             yield path
+
+
+_BROWSER_NAMES = ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable")
+
+
+def _is_executable_file(path: Path) -> bool:
+    """True only for a readable, executable regular file (broken symlinks fail)."""
+    try:
+        resolved = path.resolve()
+        return resolved.is_file() and os.access(resolved, os.R_OK | os.X_OK)
+    except (OSError, RuntimeError):
+        # ELOOP (broken symlink loop) or other filesystem error: skip gracefully.
+        return False
+
+
+def _find_chromium(env: Mapping[str, str] | None = None) -> str | None:
+    """Find an executable Chromium/Chrome binary, most explicit source first.
+
+    Priority: DMK_CHROMIUM, then PATH browser names, then a Playwright browser
+    directory (PLAYWRIGHT_BROWSERS_PATH or /opt/playwright, newest revision wins).
+    """
+    if env is None:
+        env = os.environ
+    path_env = env.get("PATH", "")
+
+    explicit = env.get("DMK_CHROMIUM")
+    if explicit:
+        direct = Path(explicit)
+        if _is_executable_file(direct):
+            return str(direct)
+        found = shutil.which(explicit, path=path_env)
+        if found and _is_executable_file(Path(found)):
+            return found
+
+    for name in _BROWSER_NAMES:
+        found = shutil.which(name, path=path_env)
+        if found and _is_executable_file(Path(found)):
+            return found
+
+    pw_root = Path(env.get("PLAYWRIGHT_BROWSERS_PATH") or "/opt/playwright")
+    if pw_root.is_dir():
+        patterns = (
+            "chromium-*/chrome-linux64/chrome",
+            "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell",
+        )
+        for pattern in patterns:
+            for p in sorted(pw_root.glob(pattern), key=lambda x: x.parent.parent.name, reverse=True):
+                if _is_executable_file(p):
+                    return str(p)
+    return None
+
+
+CHROMIUM = _find_chromium()
+
+
+class TestChromiumDiscovery(unittest.TestCase):
+    """Ungated unit tests for browser discovery; no real browser is needed."""
+
+    def _exe(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n", encoding="utf-8")
+        path.chmod(0o755)
+
+    def test_dmk_chromium_takes_precedence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            explicit = root / "explicit" / "chrome"
+            self._exe(explicit)
+            on_path = root / "bin" / "chromium"
+            self._exe(on_path)
+            pw = root / "pw" / "chromium-9999" / "chrome-linux64" / "chrome"
+            self._exe(pw)
+            env = {"DMK_CHROMIUM": str(explicit), "PATH": str(root / "bin"),
+                   "PLAYWRIGHT_BROWSERS_PATH": str(root / "pw")}
+            self.assertEqual(_find_chromium(env), str(explicit))
+
+    def test_path_lookup_finds_executable_chromium(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            on_path = root / "bin" / "chromium"
+            self._exe(on_path)
+            env = {"PATH": str(root / "bin"),
+                   "PLAYWRIGHT_BROWSERS_PATH": str(root / "empty-pw")}
+            self.assertEqual(_find_chromium(env), str(on_path))
+
+    def test_playwright_discovery_picks_highest_revision(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pw = root / "pw"
+            for rev in ("chromium-1255", "chromium-1256"):
+                self._exe(pw / rev / "chrome-linux64" / "chrome")
+            env = {"PATH": "", "PLAYWRIGHT_BROWSERS_PATH": str(pw)}
+            self.assertEqual(
+                _find_chromium(env), str(pw / "chromium-1256" / "chrome-linux64" / "chrome")
+            )
+
+    def test_returns_none_when_no_browser_exists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = Path(tmp) / "empty-pw"
+            empty.mkdir()
+            self.assertIsNone(_find_chromium({"PATH": "", "PLAYWRIGHT_BROWSERS_PATH": str(empty)}))
 
 
 class TestNoThirdPartyPlayer(unittest.TestCase):
@@ -91,8 +193,8 @@ class TestSnesCanvasWiring(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("DMK_BROWSER_TESTS") == "1" and shutil.which("chromium") and shutil.which("node"),
-    "set DMK_BROWSER_TESTS=1 with chromium and node installed",
+    os.environ.get("DMK_BROWSER_TESTS") == "1" and CHROMIUM and shutil.which("node"),
+    "set DMK_BROWSER_TESTS=1 with chromium (or DMK_CHROMIUM / PLAYWRIGHT_BROWSERS_PATH) and node installed",
 )
 class TestHeadlessVerify(unittest.TestCase):
     def test_verify_script_passes(self) -> None:
@@ -101,7 +203,7 @@ class TestHeadlessVerify(unittest.TestCase):
             build_web_showcase(site)
             res = subprocess.run(
                 ["node", str(REPO_ROOT / "tools" / "verify_web_snes.mjs"), "--site", str(site),
-                 "--out", str(Path(tmp) / "shots"), "--all"],
+                 "--out", str(Path(tmp) / "shots"), "--all", "--chromium", CHROMIUM],
                 capture_output=True, text=True, timeout=300,
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
@@ -111,7 +213,8 @@ class TestHeadlessVerify(unittest.TestCase):
             site = Path(tmp) / "site"
             build_web_showcase(site)
             res = subprocess.run(
-                ["node", str(REPO_ROOT / "tests" / "browser" / "hub_regressions.mjs"), "--site", str(site)],
+                ["node", str(REPO_ROOT / "tests" / "browser" / "hub_regressions.mjs"), "--site", str(site),
+                 "--chromium", CHROMIUM],
                 capture_output=True, text=True, timeout=300,
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
@@ -125,7 +228,7 @@ class TestHeadlessVerify(unittest.TestCase):
                 build_web_showcase(site, targets_dir=targets_dir, showcases_dir=showcases_dir)
                 res = subprocess.run(
                     ["node", str(REPO_ROOT / "tests" / "browser" / "test_wiki.mjs"),
-                     "--site", str(site)],
+                     "--site", str(site), "--chromium", CHROMIUM],
                     capture_output=True, text=True, timeout=600,
                 )
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)

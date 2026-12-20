@@ -4,15 +4,44 @@
 // Usage: node tests/browser/test_wiki.mjs --site <dir> [--chromium <path>]
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve, normalize, sep } from 'node:path';
+
+// Resolve a browser from an explicit flag, the environment/PATH, or a Playwright
+// browser directory. Built-in node:fs only; no third-party packages.
+function findChromium() {
+  const existsAndIsFile = (p) => {
+    if (!p || !existsSync(p)) return false;
+    try { realpathSync(p); } catch { return false; } // broken symlink / ELOOP
+    try { return statSync(p).isFile(); } catch { return false; }
+  };
+  const explicit = process.env.DMK_CHROMIUM;
+  if (explicit && existsAndIsFile(explicit)) return explicit;
+  const names = ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable'];
+  const dirs = [...(process.env.PATH ? process.env.PATH.split(':') : []), '/usr/bin', '/usr/sbin', '/usr/local/bin'];
+  for (const name of names) {
+    for (const dir of dirs) {
+      const p = join(dir, name);
+      if (existsAndIsFile(p)) return p;
+    }
+  }
+  const pwRoot = process.env.PLAYWRIGHT_BROWSERS_PATH || '/opt/playwright';
+  try {
+    if (!statSync(pwRoot).isDirectory()) return null;
+  } catch { return null; }
+  const subdirs = readdirSync(pwRoot).filter((d) => d.startsWith('chromium-')).sort().reverse();
+  for (const sub of subdirs) {
+    const p = join(pwRoot, sub, 'chrome-linux64', 'chrome');
+    if (existsAndIsFile(p)) return p;
+  }
+  return null;
+}
 
 const args = process.argv.slice(2);
 const arg = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
 const site = resolve(arg('--site', 'site'));
-const chromiumPath = arg('--chromium') ?? ['chromium', 'chromium-browser', 'google-chrome']
-  .map((n) => ['/usr/bin', '/usr/sbin', '/usr/local/bin'].map((d) => join(d, n)).find(existsSync)).find(Boolean);
+const chromiumPath = arg('--chromium') ?? findChromium();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 if (!chromiumPath || !existsSync(join(site, 'index.html'))) {
