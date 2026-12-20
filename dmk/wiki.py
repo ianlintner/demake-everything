@@ -86,9 +86,16 @@ _WIKI_DEATH_DIR = (Path(__file__).resolve().parent.parent / "docs" / "wiki"
                    / "feature-deaths")
 
 
+# Rank per slug; ties break by slug, so gb sorts before gbc and the order is gb, gbc, snes, nes.
+SHOWCASE_ORDER = {"blockcraft-gb": 0, "blockcraft-gbc": 0, "blockcraft-snes": 1, "blockcraft-nes": 2}
+
+
 def _showcase_sort_key(slug: str) -> tuple[int, str]:
-    """Playable Game Boy first, SNES second, everything else by slug."""
-    return (0 if slug == "blockcraft-gb" else 1 if slug == "blockcraft-snes" else 9, slug)
+    """The BlockCraft family first (GB, GBC, SNES, NES), everything else by slug.
+
+    The hub manifest and the wiki share this order; `check_wiki` compares them.
+    """
+    return (SHOWCASE_ORDER.get(slug, 9), slug)
 
 
 def _safe_slug(value: Any) -> bool:

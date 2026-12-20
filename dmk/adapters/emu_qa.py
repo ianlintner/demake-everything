@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -64,6 +65,41 @@ def resolve_symbols(steps: list[dict[str, Any]], symbols: dict[str, int]) -> lis
     return out
 
 
+CLIP_NAME = "qa-clip.mp4"
+
+
+def is_valid_mp4(data: bytes) -> bool:
+    """True for a non-empty ISO BMFF file: an `ftyp` box right after the 4-byte size.
+
+    emu-qa answers 1-capture runs with a ~2.6 KB stub that has no `ftyp` box.
+    """
+    return len(data) > 12 and b"ftyp" in data[4:12]
+
+
+def _save_clip(clip_url: str, dest: Path, result: dict[str, Any]) -> None:
+    """Download the `record_mp4` clip; keep it only when it is a real MP4.
+
+    A bad clip never leaves a `qa-clip.mp4` behind (a stale one is removed too);
+    the reason goes to `result["clip_warning"]`.
+    """
+    try:
+        with urllib.request.urlopen(clip_url, timeout=60) as r:
+            data = r.read()
+    except OSError as exc:  # URLError/HTTPError/timeouts are all OSError
+        if isinstance(exc, urllib.error.HTTPError):
+            exc.close()
+        dest.unlink(missing_ok=True)
+        result["clip_warning"] = f"clip download failed: {exc}"
+        return
+    if not is_valid_mp4(data):
+        dest.unlink(missing_ok=True)
+        result["clip_warning"] = (f"downloaded clip is not a valid MP4 ({len(data)} bytes, "
+                                  "no ISO BMFF ftyp box); not saved")
+        return
+    dest.write_bytes(data)
+    result["local_clip"] = dest.name
+
+
 def run_emu_qa(
     rom_path: Path,
     steps: list[dict[str, Any]],
@@ -95,6 +131,9 @@ def run_emu_qa(
         with urllib.request.urlopen(sheet_url, timeout=30) as r:
             sheet_local.write_bytes(r.read())
         result["local_contact_sheet"] = sheet_local.name
+
+    if record_mp4 and result.get("mp4_url"):
+        _save_clip(f"{emu_qa_url}{result['mp4_url']}", out_dir / CLIP_NAME, result)
 
     report_path = out_dir / "qa-report.json"
     report_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

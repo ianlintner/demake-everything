@@ -33,6 +33,34 @@ How browser simulators ("rooms") are laid out and tested in the hub. The first o
 - Browser checks (a page in headless Chromium) are opt-in: they run only with `DMK_BROWSER_TESTS=1` and
   skip when Chromium or Node is missing. Keep them few; logic belongs in the core, where Node can test it.
 
+## Showcase player dispatch
+
+The hub (`web/showcase.js`) picks a browser player per showcase from the `player` field that `dmk web`
+writes into each `manifest.json` entry (`TARGET_PLAYERS` in `dmk/web.py`; a target absent from the table
+gets `"none"`):
+
+| `player` | Targets | Stage |
+|---|---|---|
+| `binjgb` | `gameboy`, `gbc` | `#gb-canvas`. Game Boy Color ROMs hide the DMG palette button and never call `setPalette`. |
+| `lakesnes` | `snes` | `#snes-canvas` |
+| `none` | everything else (for example `nes`) | `#clip-stage`: ROM download, plus the recorded QA clip |
+
+Other manifest fields the stage reads: `rom_ext` (ROM suffix, for the `Download <rom_ext>` button) and
+`clip_url` (`qa/<slug>/qa-clip.mp4`, or `null`). `dmk/adapters/emu_qa.py` produces the clip: with
+`record_mp4=True` it downloads the server's `mp4_url`, keeps it as `qa-clip.mp4` only when it is a real MP4
+(an ISO BMFF `ftyp` box; `emu-qa` answers 1-capture runs with an invalid stub) and records
+`local_clip` in `qa-report.json`; a bad clip leaves a `clip_warning` instead of a file.
+
+On the `none` stage the hub stops any running emulator, hides both canvases and the emulator-only buttons
+(sound, palette, pause, reset), shows `#clip-video` (or the contact sheet when no clip exists) and a note
+pointing at `docs/LICENCES.md`, and reports `__dmkShowcase.state.backend === "none"`. Reset and the `R`
+key do nothing there.
+
+To register a new browser core: add the target to `TARGET_PLAYERS`, add a stage and a `bootX` path to the
+hub, bundle the core under `web/vendor/` with its licence (permissive only, rule 6 below) and record it in
+`docs/licences.yaml`, then extend `tools/verify_web_snes.mjs` with its check. Until then the target stays
+on `"none"`.
+
 ## Licence rule
 
 Roadmap ground rules 5 and 6 apply to everything under `web/` and to the built `site/`:
