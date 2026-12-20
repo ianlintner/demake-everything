@@ -140,6 +140,74 @@ test('submit formatting is defensive about missing diagnostics and lines', () =>
   assert.match(formatPrinterPreview({ lines: [{ text: 'HI' }], returnCode: 0, cardsRead: 1 }), /^HI\n\nRC=0000  CARDS READ: 1$/);
 });
 
+test('loadText renumbers scrap cards too so deck and scrap never share a card id', () => {
+  // Deleting deck cards parks them in the scrap hopper with live (high) ids.
+  // loadText must renumber them alongside the fresh deck, or a later restore()
+  // can bring back the wrong card because restore() matches scrap by id.
+  const model = createRoomModel();
+  model.loadText(sampleDeckText('HELLO'), 'HELLO');
+  model.deck().select(0);
+  model.deck().delete(0); // scrape the first card (id 1)
+  model.deck().delete(0); // scrape the new first card (id 2)
+  const scrapped = model.deck().scrapCards().map((c) => c.text.trim());
+  assert.equal(scrapped.length, 2);
+
+  model.loadText(sampleDeckText('FIZZBUZZ'), 'FIZZBUZZ');
+
+  const deckIds = model.deck().deckCards().map((c) => c.id);
+  const scrapIds = model.deck().scrapCards().map((c) => c.id);
+  // No id appears in both the deck and the scrap hopper.
+  const overlap = deckIds.filter((id) => scrapIds.includes(id));
+  assert.deepEqual(overlap, []);
+  // Ids are the union of {1..n active} + scrap, all unique and positive.
+  const all = [...deckIds, ...scrapIds];
+  assert.equal(new Set(all).size, all.length);
+  assert.ok(all.every((id) => Number.isInteger(id) && id >= 1));
+  // nextId never collides with any existing id.
+  assert.ok(!all.includes(model.deck().state().nextId), String(model.deck().state().nextId));
+});
+
+test('loadText restores the exact scrapped card, not an id-matched lookalike', () => {
+  const model = createRoomModel();
+  model.loadText(sampleDeckText('HELLO'), 'HELLO');
+  const firstText = model.deck().deckCards()[0].text;
+  model.deck().select(0);
+  model.deck().delete(0); // 'PROGRAM HELLO...'
+  model.loadText(sampleDeckText('FIBONACCI'), 'FIBONACCI');
+  // Fetch the scrapped card from the live hopper (the model renumbers it); a
+  // stale pre-load snapshot intentionally does not name the new deck's ids.
+  const scrapAfter = model.deck().scrapCards();
+  assert.equal(scrapAfter.length, 1);
+  const scrapped = scrapAfter[0];
+  assert.equal(scrapped.text, firstText);
+  const deckLen = model.deck().deckCards().length;
+  // Scrap ids never collide with deck ids, so restore() cannot grab a lookalike.
+  assert.ok(!model.deck().deckCards().some((c) => c.id === scrapped.id));
+  const restored = model.deck().restore(scrapped, deckLen);
+  assert.equal(restored.text, scrapped.text);
+  assert.equal(restored.id, scrapped.id);
+  // The scrapped card is the one removed from the hopper, and none is lost.
+  assert.equal(model.deck().scrapCards().length, 0, 'the deleted card must leave the scrap hopper');
+  assert.ok(!model.deck().scrapCards().some((c) => c.text === firstText));
+  // The restored card is unique across deck and scrap.
+  const deckIds = model.deck().deckCards().map((c) => c.id);
+  const scrapIds = model.deck().scrapCards().map((c) => c.id);
+  assert.equal(new Set([...deckIds, ...scrapIds]).size, deckIds.length + scrapIds.length);
+});
+
+test('loadText renumbers the forwarded active card so sequences stay unique', () => {
+  const model = createRoomModel();
+  model.action('feed'); // active card id/seq assigned by the session
+  model.pressKey('A');
+  model.loadText(sampleDeckText('FIZZBUZZ'), 'FIZZBUZZ');
+  model.action('release'); // pushes the active card into the deck
+  const sequences = model.deck().deckCards().map((c) => c.sequence);
+  assert.equal(new Set(sequences).size, sequences.length,
+    `duplicate sequence after feed->loadText->release: ${sequences.join(',')}`);
+  const ids = model.deck().deckCards().map((c) => c.id);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
 test('setMode and loadSample drive the same model state', () => {
   const model = createRoomModel();
   model.setMode('editor');

@@ -11,22 +11,42 @@ import { runJob } from './batch.js';
  * contiguous, independent of the source line numbers used by parseDeckText.
  * Without this, a blank source line (ids 1, 3) lets the next freshly fed card
  * collide with an existing card id on release().
+ *
+ * The scrap hopper and the in-progress card are part of the same session and
+ * share one id/sequence namespace: they are renumbered too so that no id (or
+ * sequence) ever names both a deck card and a scrap card. Otherwise a
+ * restore() would match a scrap card by an ambiguous id and hand back the
+ * wrong card.
  */
 export function deckFromText(text, options = {}) {
-  const cards = parseDeckText(text, options).map((card, index) => createCard({
+  const { active: activeIn, scrap: scrapIn, ...rest } = options;
+  const cards = parseDeckText(text, rest).map((card, index) => createCard({
     ...card,
     id: index + 1,
     sequence: String(index + 1).padStart(5, '0'),
   }));
   if (cards.length === 0) throw new Error('no cards in that deck');
-  const { active, scrap, ...rest } = options;
+  // Deck cards and scrap cards each restart at 1 by design, so their ids only
+  // coexist if we keep them in separate namespaces. A single monotonically
+  // increasing id space removes the ambiguity restore() relies on matching by
+  // id: scrap ids continue after the deck ids, leaving no overlap.
+  const scrapOffset = cards.length;
+  const scrapRenumbered = (scrapIn ?? []).map((card, index) => createCard({
+    ...card,
+    id: scrapOffset + index + 1,
+    sequence: String(scrapOffset + index + 1).padStart(5, '0'),
+  }));
+  const activeId = scrapOffset + scrapRenumbered.length + 1;
+  const active = activeIn
+    ? createCard({ ...activeIn, id: activeId, sequence: String(activeId).padStart(5, '0') })
+    : undefined;
   return createDeck({
     cards,
-    scrap,
-    nextId: cards.length + (active ? 2 : 1),
+    scrap: scrapRenumbered,
+    nextId: (active ? activeId : scrapOffset + scrapRenumbered.length) + 1,
     seq: cards.length,
     selected: 0,
-    active: active ? { ...active, id: cards.length + 1 } : undefined,
+    active,
     ...rest,
   });
 }
