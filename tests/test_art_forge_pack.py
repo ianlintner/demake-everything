@@ -1,0 +1,381 @@
+"""ART-FORGE ticket 2: hardware packers, tile dedup and budget gates."""
+from __future__ import annotations
+
+import unittest
+
+from dmk.art import (
+    BudgetError,
+    DMG_PALETTE,
+    GBC_PALETTE,
+    SNES_COMPOUND_16,
+    DOS_EGA16_PALETTE,
+    PaletteSpec,
+    PackBudgets,
+    RenderBuffers,
+    deduplicate_tiles,
+    encode_tile_2bpp,
+    encode_tile_4bpp,
+    pack_render,
+    resolve_pack_format,
+)
+
+
+def make_buffers(width=16, height=16, *, dither="none", fg=None):
+    """A deterministic 2-tone frame with a simple foreground block."""
+    if fg is None:
+        fg = lambda x, y: 0 <= x < width // 2 and 0 <= y < height // 2
+    def shade(x, y):
+        return (60, 70, 90) if (x + y) % 2 else (200, 190, 160)
+    return RenderBuffers(
+        width=width, height=height,
+        rgb=[[shade(x, y) if fg(x, y) else (5, 6, 7) for x in range(width)]
+             for y in range(height)],
+        normals=[[None for _ in range(width)] for _ in range(height)],
+        depth=[[None for _ in range(width)] for _ in range(height)],
+        materials=[[("stone" if fg(x, y) else None) for x in range(width)]
+                   for y in range(height)],
+        steps=[[0 for _ in range(width)] for _ in range(height)],
+        grayscale=[[120 if fg(x, y) else 6 for x in range(width)]
+                   for y in range(height)],
+        foreground_count=sum(fg(x, y) for y in range(height) for x in range(width)),
+        dither_mode=dither, bg_color=(5, 6, 7),
+    )
+
+
+def platform(pid="gameboy", *, width=160, height=144, ui="tilemap",
+             art="gb-dmg", **extra):
+    return {"id": pid, "profile": pid,
+            "display": {"width": width, "height": height,
+                        "max_colors": 16, "ui_paradigm": ui},
+            "artifacts": [{"format": art}], **extra}
+
+
+class EncoderTests(unittest.TestCase):
+    def test_2bpp_exact_bytes(self):
+        tile = [[(x + y) % 4 for x in range(8)] for y in range(8)]
+        data = encode_tile_2bpp(tile)
+        self.assertEqual(len(data), 16)
+        for y in range(8):
+            self.assertEqual(data[2 * y], sum(((x + y) & 1) << (7 - x)
+                                              for x in range(8)))
+            self.assertEqual(data[2 * y + 1], sum((((x + y) >> 1) & 1) << (7 - x)
+                                                  for x in range(8)))
+
+    def test_4bpp_exact_bytes(self):
+        tile = [[(x * 2 + y) % 16 for x in range(8)] for y in range(8)]
+        data = encode_tile_4bpp(tile)
+        self.assertEqual(len(data), 32)
+        for y in range(8):
+            for x in range(8):
+                v = (x * 2 + y) % 16
+                bit = 7 - x
+                self.assertEqual((data[2 * y] >> bit) & 1, v & 1)
+                self.assertEqual((data[2 * y + 1] >> bit) & 1, (v >> 1) & 1)
+                self.assertEqual((data[16 + 2 * y] >> bit) & 1, (v >> 2) & 1)
+                self.assertEqual((data[16 + 2 * y + 1] >> bit) & 1, (v >> 3) & 1)
+
+    def test_encoder_validation(self):
+        for enc, bad in ((encode_tile_2bpp, 4), (encode_tile_4bpp, 16)):
+            with self.subTest(enc=enc.__name__):
+                with self.assertRaises(ValueError):
+                    enc([[0] * 8 for _ in range(8)] + [[0] * 8])
+                tile = [[0] * 8 for _ in range(8)]
+                tile[3][2] = bad
+                with self.assertRaises(ValueError):
+                    enc(tile)
+
+
+class DedupTests(unittest.TestCase):
+    def test_8x8_dedup_row_major(self):
+        a = tuple([0] * 8 for _ in range(8))
+        b = tuple([1] * 8 for _ in range(8))
+        width, height = 16, 16
+        indexed = [[0 if x < 8 else 1 for x in range(width)]
+                   for _ in range(height)]
+        tiles, indices, cols, rows = deduplicate_tiles(indexed)
+        self.assertEqual(len(tiles), 2)
+        self.assertEqual(indices, [0, 1, 0, 1])
+        self.assertEqual((cols, rows), (2, 2))
+
+    def test_16x16_tl_tr_bl_br_order(self):
+        grid = [[0] * 32 for _ in range(32)]
+        tl = tuple(0 for _ in range(64))
+        other = tuple(1 for _ in range(64))
+        # top-left 8x8 = 1, top-right = 2, bottom-left = 3, bottom-right = 0
+        for y in range(8):
+            for x in range(8):
+                grid[y][x] = 1
+                grid[y][8 + x] = 2
+            for x in range(8):
+                grid[8 + y][x] = 3
+                grid[8 + y][8 + x] = 0
+        tiles, indices, cols, rows = deduplicate_tiles(grid, 16)
+        self.assertEqual((cols, rows), (2, 2))
+        self.assertEqual(len(indices), 4 * cols * rows)
+        # Verify exact subtiles in [TL, TR, BL, BR] order.
+        sub = lambda v: tuple(v for _ in range(64))
+        self.assertEqual(tiles[indices[0]], sub(1))
+        self.assertEqual(tiles[indices[1]], sub(2))
+        self.assertEqual(tiles[indices[2]], sub(3))
+        self.assertEqual(tiles[indices[3]], sub(0))
+        self.assertEqual(len(tiles), 4)
+
+    def test_subpalette_agnostic_reuse(self):
+        # Same 8x8 local indices appearing twice are one CHR slot.
+        grid = [[0] * 16 for _ in range(8)]
+        for row in grid:
+            row[8:] = [0] * 8
+        tiles, indices, _c, _r = deduplicate_tiles(grid)
+        self.assertEqual(len(tiles), 1)
+        self.assertEqual(indices, [0, 0])
+
+    def test_bad_dimensions(self):
+        for grid, ts in ((([0] * 8 for _ in range(8)) and [[0] * 8], 3),
+                         ([], 8), ([[0] * 9], 8), ([[0] * 8] * 3, 8)):
+            with self.subTest(ts=ts), self.assertRaises(ValueError):
+                deduplicate_tiles(grid, ts)
+
+
+class FormatTests(unittest.TestCase):
+    def test_all_formats(self):
+        cases = (
+            (platform(ui="tilemap", art="gb-dmg"), "gb-2bpp"),
+            (platform(ui="tilemap", art="gb-cgb"), "gbc-2bpp"),
+            (platform(ui="tilemap", art="snes-lorom"), "snes-4bpp"),
+            (platform(ui="bitmap"), "bitmap"),
+            (platform(ui="text_grid"), "text_grid"),
+            (platform(ui="block_form"), "text_grid"),
+        )
+        for pf, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertEqual(resolve_pack_format(pf), expected)
+        self.assertEqual(resolve_pack_format({}, "bitmap"), "bitmap")
+        with self.assertRaises(ValueError):
+            resolve_pack_format({}, "nope")
+
+    def test_unsupported_ui(self):
+        for ui in ("window_gui", "line_printer", "vector", "segment_lcd",
+                   "mystery"):
+            with self.subTest(ui=ui), self.assertRaises(ValueError):
+                resolve_pack_format(platform(ui=ui))
+
+
+class PackTests(unittest.TestCase):
+    def assert_report_keys(self, artifact):
+        self.assertEqual(set(artifact.report), {
+            "target_id", "profile", "format", "encoding", "width", "height",
+            "tile_size", "unique_tiles", "total_cells", "subpalette_count",
+            "chr_bytes", "tilemap_bytes", "palette_bytes", "used_color_count",
+            "warnings"})
+
+    def test_gb_bayer_and_plain_background(self):
+        pf = platform()
+        plain = pack_render(make_buffers(dither="none"), pf)
+        dithered = pack_render(make_buffers(dither="bayer2x2"), pf)
+        self.assertEqual(plain.palette_bytes, b"\xe4")
+        self.assertIn("#define ART_BGP 0xE4U", plain.c_header)
+        self.assertIn("#ifndef ART_ASSETS_H", plain.c_header)
+        self.assertIn("#endif /* ART_ASSETS_H */", plain.c_header)
+        self.assertEqual(plain.format, "gb-2bpp")
+        self.assertEqual(plain.encoding, None)
+        self.assertEqual(len(plain.tilemap_indices), 4)
+        self.assertEqual(plain.subpalette_count, 1)
+        self.assertEqual(len(plain.indexed_pixels), 16)
+        for x in range(16):
+            self.assertEqual(plain.indexed_pixels[15][x], 0)
+            self.assertEqual(plain.quantized_rgb[15][x], DMG_PALETTE.colors[0])
+        self.assertIn(DMG_PALETTE.colors[0], plain.used_colors)
+        # Dither toggling changes some foreground indices but never background.
+        self.assertTrue(any(plain.indexed_pixels[y][x] != dithered.indexed_pixels[y][x]
+                            for y in range(8) for x in range(8)))
+        self.assert_report_keys(plain)
+
+    def test_gb_custom_palette_legality(self):
+        pf = platform(palette={
+            "source": "measured", "max_on_screen": 4, "tolerance": 0,
+            "colors": ["#000000", "#555555", "#aaaaaa", "#ffffff"],
+        })
+        buffers = make_buffers(fg=lambda x, y: True)
+        buffers.rgb = [[(0, 0, 0) if x % 2 else (85, 85, 85)
+                        for x in range(16)] for _ in range(16)]
+        art = pack_render(buffers, pf)
+        self.assertEqual(len(art.quantized_rgb), 16)
+        self.assertEqual(len(art.quantized_rgb[0]), 16)
+        self.assertLessEqual(len(art.used_colors), 4)
+
+    def test_gbc_16px_subpalette_alignment(self):
+        pf = platform(ui="tilemap", art="gb-cgb")
+        buffers = make_buffers(32, 32, fg=lambda x, y: x % 16 < 8)
+        art = pack_render(buffers, pf, tile_size=16)
+        self.assertEqual(art.format, "gbc-2bpp")
+        self.assertEqual(art.tile_size, 16)
+        self.assertEqual(art.total_cells, 4)
+        self.assertEqual(len(art.tilemap_indices), 16)
+        self.assertEqual(len(art.tile_subpalettes), len(art.tilemap_indices))
+        self.assertEqual(len(art.palette_bytes), 2 * len(GBC_PALETTE.colors))
+        self.assertIn("static const uint8_t ART_ATTR[]", art.c_header)
+        self.assertIn("static const uint16_t ART_PAL[]", art.c_header)
+        self.assert_report_keys(art)
+
+    def test_snes_4bpp_16px(self):
+        pf = platform(ui="tilemap", art="snes-lorom")
+        buffers = make_buffers(32, 32)
+        art = pack_render(buffers, pf, tile_size=16)
+        self.assertEqual(art.format, "snes-4bpp")
+        self.assertEqual(len(art.tilemap_indices), 16)
+        self.assertTrue(all(sp < 8 for sp in art.tile_subpalettes))
+        self.assertEqual(len(art.tilemap_bytes), 2 * 16)
+        self.assertEqual(len(art.palette_bytes), 2 * len(SNES_COMPOUND_16.colors))
+        self.assertIn("static const uint16_t ART_MAP[]", art.c_header)
+        self.assert_report_keys(art)
+
+    def test_bitmap_rgb24(self):
+        pf = platform(ui="bitmap")
+        art = pack_render(make_buffers(8, 8), pf)
+        self.assertEqual(art.format, "bitmap")
+        self.assertEqual(art.tile_size, 1)
+        self.assertEqual(art.total_cells, 64)
+        self.assertEqual(art.unique_tiles, 0)
+        self.assertEqual(art.subpalette_count, 1)
+        self.assertEqual(len(art.chr_bytes), 64)
+        self.assertEqual(art.palette_bytes, bytes(
+            c for rgb in DOS_EGA16_PALETTE.colors for c in rgb))
+        self.assertTrue(art.used_colors)
+        self.assertIn("static const uint8_t ART_PIXELS[]", art.c_header)
+
+    def test_text_grid_ascii_cp437(self):
+        for charset, encoding in (("ascii", "ascii"),
+                                  ("ascii-upper", "ascii"),
+                                  ("cp437", "cp437")):
+            pf = platform(ui="text_grid")
+            pf["display"].update(columns=8, rows=4, charset=charset)
+            with self.subTest(charset=charset):
+                art = pack_render(make_buffers(8, 8), pf)
+                self.assertEqual(art.encoding, encoding)
+                self.assertEqual(len(art.chr_bytes), 32)
+                self.assertIsNotNone(art.text_grid)
+                assert art.text_grid is not None
+                self.assertEqual(len(art.text_grid.splitlines()), 4)
+                self.assertEqual(art.width, 8)
+                self.assertEqual(art.height, 4)
+                self.assertEqual(art.total_cells, 32)
+                self.assertEqual(art.indexed_pixels, [])
+                self.assertEqual(art.report["encoding"], encoding)
+                self.assertEqual(art.tilemap_bytes, b"")
+                self.assertIn("#define ART_COLS 8U", art.c_header)
+                self.assertIn("static const uint8_t ART_SCREEN[]", art.c_header)
+                self.assert_report_keys(art)
+
+    def test_text_grid_unsupported_charset(self):
+        pf = platform(ui="text_grid")
+        pf["display"].update(columns=8, rows=4)
+        for charset in ("petscii", "atascii", "zx81", "teletext", "other"):
+            with self.subTest(charset=charset), self.assertRaises(ValueError):
+                bad = dict(pf)
+                bad["display"] = {**pf["display"], "charset": charset}
+                pack_render(make_buffers(8, 8), bad)
+
+    def test_bad_dimensions_valueerror_not_indexerror(self):
+        pf = platform()
+        buffers = make_buffers(17, 16, fg=lambda x, y: x < 4)
+        with self.assertRaises(ValueError):
+            pack_render(buffers, pf)
+
+    def test_missing_display_keys(self):
+        with self.assertRaises(ValueError):
+            pack_render(make_buffers(8, 8), {"id": "x", "display": {},
+                                             "artifacts": [{"format": "gb-dmg"}]})
+
+
+class BudgetTests(unittest.TestCase):
+    def test_empty_palette(self):
+        with self.assertRaises(ValueError):
+            pack_render(make_buffers(8, 8), platform(),
+                        palette=PaletteSpec("empty", ()))
+
+    def test_each_budget(self):
+        pf = platform()
+        b = make_buffers(8, 8)
+        for limit in (PackBudgets(max_tiles=0),
+                      PackBudgets(max_subpalettes=0),
+                      PackBudgets(max_colors=0),
+                      PackBudgets(max_bytes=1)):
+            with self.subTest(limit=limit), self.assertRaises(BudgetError):
+                pack_render(b, pf, budgets=limit)
+
+    def test_text_grid_max_bytes(self):
+        pf = platform(ui="text_grid")
+        pf["display"].update(columns=8, rows=4)
+        with self.assertRaises(BudgetError):
+            pack_render(make_buffers(8, 8), pf, budgets=PackBudgets(max_bytes=4))
+
+    def test_oversize(self):
+        pf = platform(width=8, height=8)
+        b = make_buffers(16, 16)
+        with self.assertRaises(BudgetError):
+            pack_render(b, pf)
+        art = pack_render(b, pf, allow_oversize=True)
+        self.assertEqual(len(art.warnings), 1)
+        self.assertEqual(art.report["warnings"], art.warnings)
+
+    def test_bitmap_too_many_colors(self):
+        colors = tuple((i, 0, 0) for i in range(257))
+        with self.assertRaises(BudgetError):
+            pack_render(make_buffers(8, 8), platform(ui="bitmap"),
+                        palette=PaletteSpec("big", colors))
+
+    def test_gb_subpalette_count(self):
+        with self.assertRaises(BudgetError):
+            pack_render(make_buffers(8, 8), platform(),
+                        palette=PaletteSpec("eight", ((0, 0, 0),) * 8))
+
+    def test_snes_tile_limit(self):
+        pf = platform(ui="tilemap", art="snes-lorom")
+        # Force >1024 unique tiles via a big frame; use a huge budget for other gates.
+        b = make_buffers(288, 288, fg=lambda x, y: (x * 31 + y * 17) % 7 == 0)
+        with self.assertRaises(BudgetError):
+            pack_render(b, pf, budgets=PackBudgets(max_colors=1000))
+
+    def test_frame_colours_legal_pass_and_fail(self):
+        pf = platform(palette={
+            "source": "measured", "max_on_screen": 1, "tolerance": 0,
+            "colors": ["#000000", "#555555", "#aaaaaa", "#ffffff"],
+        })
+        # A fully-foreground frame quantizes two distinct colours, but the
+        # profile's max_on_screen is 1, so frame_colours_legal must reject it.
+        b3 = make_buffers(8, 8, fg=lambda x, y: True)
+        b3.rgb = [[(0, 0, 0) if x < 4 else (255, 255, 255)
+                   for x in range(8)] for _ in range(8)]
+        with self.assertRaises(BudgetError):
+            pack_render(b3, pf)
+        b = make_buffers(8, 8, fg=lambda x, y: True)
+        b.rgb = [[(0, 0, 0) for _ in range(8)] for _ in range(8)]
+        art = pack_render(b, pf)
+        self.assertGreaterEqual(len(art.used_colors), 1)
+        pf_bad = dict(pf)
+        pf_bad["palette"] = {**pf["palette"], "max_on_screen": 2,
+                              "sets": [{"colors": ["#000000", "#ffffff"]}],
+                              "free": 0}
+        b2 = make_buffers(8, 8, fg=lambda x, y: True)
+        b2.rgb = [[(0, 0, 0) if x < 4 else (255, 255, 255)
+                   for x in range(8)] for _ in range(8)]
+        # Both palette colours fit one set with max_on_screen == 2.
+        pack_render(b2, pf_bad)
+
+    def test_active_area_palette(self):
+        pf = platform(palette={
+            "source": "measured", "max_on_screen": 1, "tolerance": 0,
+            "active_area": {"x": 0, "y": 0, "w": 8, "h": 8},
+            "colors": ["#000000", "#555555", "#aaaaaa", "#ffffff"],
+        })
+        b = make_buffers(8, 8, fg=lambda x, y: True)
+        b.rgb = [[(0, 0, 0) for _ in range(8)] for _ in range(8)]
+        pack_render(b, pf)
+
+    def test_invalid_symbol_prefix(self):
+        with self.assertRaises(ValueError):
+            pack_render(make_buffers(8, 8), platform(), symbol_prefix="1bad")
+
+
+if __name__ == "__main__":
+    unittest.main()
