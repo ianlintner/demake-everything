@@ -57,6 +57,8 @@ class TestCompilerRequiredUnderHome(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         expected = {
             "gameboy": "bin/lcc",
+            "gbc": "bin/lcc",
+            "nes": "bin/lcc",
             "snes": "devkitsnes/bin/816-tcc",
         }
         for pid, compiler in expected.items():
@@ -79,7 +81,9 @@ class TestCompilerRequiredUnderHome(unittest.TestCase):
                 rc, out, err = run_cli("doctor", "--targets-dir", str(target_root), "--json")
             self.assertEqual(rc, 2, err)
             data = json.loads(out)
-            self.assertEqual([p["status"] for p in data["packs"]], ["missing", "missing", "missing"])  # gameboy, gbc, snes
+            by_id = {p["target"]: p["status"] for p in data["packs"]}
+            for pid in ("gameboy", "gbc", "nes", "snes"):
+                self.assertEqual(by_id[pid], "missing", pid)
 
 
 class TestBuildGateHomeResolution(unittest.TestCase):

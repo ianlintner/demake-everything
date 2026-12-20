@@ -1,0 +1,68 @@
+schema_version: "2.0"
+id: nes
+name: "Nintendo Entertainment System (NES / Famicom, NTSC)"
+era: "1983-1994 Home Console 8-bit"
+hardware:
+  cpu: "Ricoh RP2A03 (6502 core, no decimal mode) @ 1.79 MHz"
+  ram_kb: 2
+  vram_kb: 2
+  audio_channels: 5
+display:
+  width: 256
+  height: 240
+  tile_cols: 32
+  tile_rows: 30
+  max_colors: 25
+  ui_paradigm: tilemap
+input:
+  buttons:
+    - UP
+    - DOWN
+    - LEFT
+    - RIGHT
+    - A
+    - B
+    - START
+    - SELECT
+capabilities:
+  network: none
+  auth: none
+  pointer: none
+  keyboard_full: none
+  filesystem: none
+  database: none
+  realtime_clock: none
+  gpu_3d: none
+  high_res_text: none
+  audio_voice: none
+  multitasking: none
+  browser_dom: none
+timing:
+  frame_rate_hz: 60.10
+artifacts:
+  - {kind: rom, format: nes-ines, ext: .nes, verifier: nes_ines, limits: {max_kb: 64}}
+toolchain:
+  name: "GBDK-2020 (lcc / SDCC)"
+  build_script: "build.sh"
+  version: "4.6.0"
+  home_env: GBDK_HOME
+  probe:
+    command: ["cat", "ChangeLog"]
+    file: "ChangeLog"
+    requires: ["bin/lcc"]
+    version_regex: "gbdk-([0-9]+\\.[0-9]+\\.[0-9]+)"
+  source:
+    url: "https://github.com/gbdk-2020/gbdk-2020/releases/download/4.6.0/gbdk-linux64.tar.gz"
+    sha256: "c033dac026b99c080f07c2a659eb25976f65ca114cb15d1570bbb23c99c27e35"
+    licence_spdx: "GPL-2.0-or-later AND MIT AND Zlib"
+emulator:
+  adapter: "emu_qa"
+  core: "Mesen2 (NES)"
+guidelines:
+  - "Keep every screen within 32x30 8x8 tiles (256x240 pixels). Use at most 4 background palettes and 4 sprite palettes of 3 colours plus one shared backdrop colour: 25 colours on screen."
+  - "Never rely on live network, cloud APIs, or external databases; substitute deterministic on-cartridge logic or drop cleanly."
+  - "There is no battery RAM in the default GBDK cartridge layout: keep state in the 2 KB of CPU RAM, and derive progress from a short code or deterministic seed instead of a save file."
+  - "Replace freeform typing with D-Pad + A/B menus or compact pickers."
+  - "The GBDK nes build is one single-screen nametable (32x30 tiles): scroll by wrapping the view and rewriting the column or row that just left it. There is no window layer, so draw the HUD in fixed rows and keep it still with a sprite-0 split."
+  - "Use the APU pulse channels ($4000-$4007) for crisp feedback chimes; write $4015 first to enable the channel."
+  - "Keep default cartridge builds at 32 KB PRG (two 16 KB banks) with CHR-RAM; the .nes file is then 32,784 bytes with its 16-byte iNES header."

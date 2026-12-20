@@ -75,7 +75,7 @@ class TestProbeUnderHome(unittest.TestCase):
 
     def test_real_pack_probes_declare_a_file_under_home(self) -> None:
         root = Path(__file__).resolve().parent.parent
-        for pid in ("gameboy", "snes"):
+        for pid in ("gameboy", "gbc", "nes", "snes"):
             with self.subTest(pack=pid):
                 platform = yaml.safe_load((root / "targets" / pid / "platform.yaml").read_text())
                 probe = platform["toolchain"]["probe"]
@@ -95,7 +95,9 @@ class TestProbeUnderHome(unittest.TestCase):
                                        "--json")
             self.assertEqual(rc, 2, err)
             data = json.loads(out)
-            self.assertEqual([p["status"] for p in data["packs"]], ["missing", "missing", "missing"])  # gameboy, gbc, snes
+            by_id = {p["target"]: p["status"] for p in data["packs"]}
+            for pid in ("gameboy", "gbc", "nes", "snes"):
+                self.assertEqual(by_id[pid], "missing", pid)
 
 
 class TestDoctorNetworkAndMalformedInput(unittest.TestCase):
