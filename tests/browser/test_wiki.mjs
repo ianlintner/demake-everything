@@ -14,7 +14,7 @@ function findChromium() {
   const existsAndIsFile = (p) => {
     if (!p || !existsSync(p)) return false;
     try { realpathSync(p); } catch { return false; } // broken symlink / ELOOP
-    try { return statSync(p).isFile(); } catch { return false; }
+    try { const st = statSync(p); return st.isFile() && (st.mode & 0o111) !== 0; } catch { return false; }
   };
   const explicit = process.env.DMK_CHROMIUM;
   if (explicit && existsAndIsFile(explicit)) return explicit;
@@ -30,18 +30,25 @@ function findChromium() {
   try {
     if (!statSync(pwRoot).isDirectory()) return null;
   } catch { return null; }
-  const subdirs = readdirSync(pwRoot).filter((d) => d.startsWith('chromium-')).sort().reverse();
-  for (const sub of subdirs) {
-    const p = join(pwRoot, sub, 'chrome-linux64', 'chrome');
-    if (existsAndIsFile(p)) return p;
-  }
+  const subdirs = readdirSync(pwRoot)
+    .filter((d) => /^chromium(?:_headless_shell)?-\d+$/.test(d))
+    .sort((a, b) => Number(b.split('-').pop()) - Number(a.split('-').pop()) || b.localeCompare(a));
+  const candidates = subdirs.flatMap((sub) => [
+    join(pwRoot, sub, 'chrome-linux64', 'chrome'),
+    join(pwRoot, sub, 'chrome-headless-shell-linux64', 'chrome-headless-shell'),
+  ]);
+  for (const p of candidates) if (existsAndIsFile(p)) return p;
   return null;
 }
 
 const args = process.argv.slice(2);
 const arg = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
 const site = resolve(arg('--site', 'site'));
-const chromiumPath = arg('--chromium') ?? findChromium();
+const explicitChromium = arg('--chromium');
+if (args.includes('--chromium') && (!explicitChromium || explicitChromium.startsWith('--'))) {
+  console.log('--chromium needs a browser path'); process.exit(2);
+}
+const chromiumPath = explicitChromium ?? findChromium();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 if (!chromiumPath || !existsSync(join(site, 'index.html'))) {

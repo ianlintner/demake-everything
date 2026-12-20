@@ -40,6 +40,13 @@ def _is_executable_file(path: Path) -> bool:
         return False
 
 
+def _playwright_revision(path: Path) -> tuple[int, str]:
+    """Numeric revision of a Playwright chromium-* directory, with name tie-break."""
+    name = path.parent.parent.name
+    suffix = name.rsplit("-", 1)[-1]
+    return (int(suffix), name) if suffix.isdigit() else (0, name)
+
+
 def _find_chromium(env: Mapping[str, str] | None = None) -> str | None:
     """Find an executable Chromium/Chrome binary, most explicit source first.
 
@@ -71,7 +78,7 @@ def _find_chromium(env: Mapping[str, str] | None = None) -> str | None:
             "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell",
         )
         for pattern in patterns:
-            for p in sorted(pw_root.glob(pattern), key=lambda x: x.parent.parent.name, reverse=True):
+            for p in sorted(pw_root.glob(pattern), key=_playwright_revision, reverse=True):
                 if _is_executable_file(p):
                     return str(p)
     return None
@@ -114,12 +121,29 @@ class TestChromiumDiscovery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             pw = root / "pw"
-            for rev in ("chromium-1255", "chromium-1256"):
+            for rev in ("chromium-999", "chromium-1000"):
                 self._exe(pw / rev / "chrome-linux64" / "chrome")
             env = {"PATH": "", "PLAYWRIGHT_BROWSERS_PATH": str(pw)}
             self.assertEqual(
-                _find_chromium(env), str(pw / "chromium-1256" / "chrome-linux64" / "chrome")
+                _find_chromium(env), str(pw / "chromium-1000" / "chrome-linux64" / "chrome")
             )
+
+    def test_broken_symlink_on_path_falls_through_to_next_candidate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            broken = bin_dir / "chromium"
+            broken.symlink_to(bin_dir / "missing")  # valid symlink, broken target
+            loop = bin_dir / "chromium-browser"
+            loop.symlink_to(loop)  # ELOOP
+            good = root / "second" / "chromium"
+            self._exe(good)
+            pw = root / "pw" / "chromium-1" / "chrome-linux64" / "chrome"
+            self._exe(pw)
+            env = {"PATH": os.pathsep.join([str(bin_dir), str(good.parent)]),
+                   "PLAYWRIGHT_BROWSERS_PATH": str(root / "pw")}
+            self.assertEqual(_find_chromium(env), str(good))
 
     def test_returns_none_when_no_browser_exists(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
