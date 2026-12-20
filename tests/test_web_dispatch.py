@@ -357,15 +357,17 @@ class TestDispatchInChromium(unittest.TestCase):
             manifest = build_web_showcase(site)
             base = next(s for s in manifest["showcases"] if s["slug"] == "blockcraft-gb")
             rom_rel = "roms/blockcraft-nes/blockcraft-98.nes"
-            (site / rom_rel).parent.mkdir(parents=True)
+            (site / rom_rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(site / base["rom_url"], site / rom_rel)
             clip_rel = "qa/blockcraft-nes/qa-clip.mp4"
-            (site / clip_rel).parent.mkdir(parents=True)
+            (site / clip_rel).parent.mkdir(parents=True, exist_ok=True)
             _make_clip(site / clip_rel)
             nes = {**base, "slug": "blockcraft-nes", "id": "blockcraft-nes", "title": "BlockCraft (NES)",
                    "target_id": "nes", "target_name": "NES", "player": "none", "rom_ext": ".nes",
                    "rom_url": rom_rel, "rom_filename": "blockcraft-98.nes", "clip_url": clip_rel,
                    "contact_sheet_url": None, "help_cards_url": None}
+            # The real blockcraft-nes showcase may already be bundled; the synthetic entry replaces it.
+            manifest["showcases"] = [s for s in manifest["showcases"] if s["slug"] != "blockcraft-nes"]
             manifest["showcases"].append(nes)
             (site / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             res = self._node("tools/verify_web_snes.mjs", "--site", str(site), "--out", str(Path(tmp) / "shots"),
