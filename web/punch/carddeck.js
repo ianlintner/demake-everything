@@ -2,7 +2,7 @@
 // Cards cannot be un-punched: typing over a punched column or backspacing
 // marks the card spoiled (dirty), as on a real IBM 029.
 
-import { CARD_COLUMNS, encodeChar, encodeCard, decodeCard } from './hollerith.js';
+import { CARD_COLUMNS, CARD_ROWS, encodeChar, encodeCard, decodeCard } from './hollerith.js';
 
 const LAST_COLUMN = CARD_COLUMNS - 1;
 
@@ -13,6 +13,9 @@ export function createCard({ id = 1, text = '', sequence, createdAtSeq = 0, dirt
   const body = text.padEnd(CARD_COLUMNS, ' ').slice(0, CARD_COLUMNS);
   if (punches !== undefined && (!Array.isArray(punches) || punches.length !== CARD_COLUMNS)) {
     throw new Error(`a card needs ${CARD_COLUMNS} columns of punches`);
+  }
+  if (punches && punches.some((rows) => !Array.isArray(rows) || rows.some((row) => !Number.isInteger(row) || !CARD_ROWS.includes(row)))) {
+    throw new Error(`a card needs ${CARD_COLUMNS} columns of valid punch rows`);
   }
   const cells = punches ? punches.map((rows) => [...rows]) : encodeCard(body);
   return {
@@ -47,6 +50,12 @@ export function createDeck(snapshot = null) {
   let selected = snapshot?.selected ?? 0;
   const cards = (snapshot?.cards ?? []).map((card) => createCard(card));
   const scrap = (snapshot?.scrap ?? []).map((card) => createCard(card));
+  // A snapshot is an untrusted input: a negative, fractional or out-of-range
+  // selection would make replace() fail later with a confusing splice error.
+  if (!Number.isInteger(selected) || selected < 0 ||
+      selected >= Math.max(1, cards.length)) {
+    throw new Error(`invalid selected card index ${selected}`);
+  }
 
   const fresh = () => {
     seq += 1;
@@ -72,14 +81,31 @@ export function createDeck(snapshot = null) {
     return cards[index];
   };
 
+  const oneKey = (ch) => {
+    // One key depression punches exactly one column. Reject non-single-char
+    // inputs before any branch that might otherwise skip this rule.
+    if (typeof ch !== 'string' || ch.length !== 1) {
+      throw new TypeError('a key press must be exactly one character');
+    }
+    return ch === '\n' ? ' ' : ch;
+  };
+
   function punchAt(card, col, ch) {
-    // One key depression punches exactly one column. Reject strings that are
-    // not one character instead of silently taking their first character.
     const rows = encodeChar(ch);
-    if (card.punches[col].length > 0 && card.text[col] !== ' ') card.dirty = true;
+    if (card.punches[col].length > 0) {
+      // A card cannot be un-punched: a strike over an existing hole spoils
+      // it, and a blank DUP never silently clears the column.
+      card.dirty = true;
+      if (rows.length === 0) return;
+    }
     card.punches[col] = rows;
     card.text = decodeCard(card.punches);
   }
+
+  const pileUp = (card) => {
+    // Pile-up at the last column: no room left, the extra strike spoils it.
+    card.dirty = true;
+  };
 
   return {
     state() {
@@ -100,13 +126,13 @@ export function createDeck(snapshot = null) {
 
     typeChar(ch) {
       const card = needActive();
+      const key = oneKey(ch);
       if (column > LAST_COLUMN) throw new Error('card is full');
       if (column >= LAST_COLUMN && card.punches[column].length > 0) {
-        // Pile-up at the last column: no room left, the extra strike spoils it.
-        card.dirty = true;
+        pileUp(card);
         return card;
       }
-      punchAt(card, column, typeof ch === 'string' && ch === '\n' ? ' ' : ch);
+      punchAt(card, column, key);
       if (column < LAST_COLUMN) column += 1;
       return card;
     },
@@ -131,7 +157,14 @@ export function createDeck(snapshot = null) {
       const card = needActive();
       const source = fromPrevCard ?? cards[cards.length - 1];
       if (!source) throw new Error('no previous card to duplicate from');
-      punchAt(card, column, source.text[column] ?? ' ');
+      // DUP is one key depression too: it obeys the same single-character and
+      // pile-up rules as typeChar, including over an already-punched column.
+      const key = oneKey(source.text[column] ?? ' ');
+      if (column >= LAST_COLUMN && card.punches[column].length > 0) {
+        pileUp(card);
+        return card;
+      }
+      punchAt(card, column, key);
       if (column < LAST_COLUMN) column += 1;
       return card;
     },
@@ -270,15 +303,20 @@ export function exportDeckText(cardList, options = {}) {
 export function parseDeckText(text, options = {}) {
   if (typeof text !== 'string') throw new TypeError('parseDeckText expects a string');
   const body = text.replace(/\r\n/g, '\n');
-  const rawLines = body.split('\n').filter((line) => line !== '');
+  // Keep blank lines: filtering them would shift the reported line numbers
+  // and card ids relative to the source text.
+  const rawLines = body.split('\n');
   const diagnostics = [];
   const cards = [];
   rawLines.forEach((line, index) => {
-    const found = diagnosticsForLine(line, index + 1, options);
+    const lineNo = index + 1;
+    // Blank lines are not cards, but they still occupy a source line number.
+    if (line === '') return;
+    const found = diagnosticsForLine(line, lineNo, options);
     diagnostics.push(...found);
     if (found.length) {
       if (!options.dryRun && !options.skipInvalid) {
-        const err = new Error(`line ${index + 1}: ${found[0].message}`);
+        const err = new Error(`line ${lineNo}: ${found[0].message}`);
         err.diagnostics = found;
         throw err;
       }
@@ -286,7 +324,7 @@ export function parseDeckText(text, options = {}) {
       return;
     }
     const bodyLine = line.replace(/\r$/, '').slice(0, CARD_COLUMNS).padEnd(CARD_COLUMNS, ' ');
-    cards.push(createCard({ id: index + 1, text: bodyLine, createdAtSeq: index + 1 }));
+    cards.push(createCard({ id: lineNo, text: bodyLine, createdAtSeq: lineNo }));
   });
   Object.defineProperty(cards, 'diagnostics', { value: diagnostics, enumerable: false });
   return cards;

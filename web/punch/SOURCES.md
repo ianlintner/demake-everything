@@ -74,7 +74,16 @@ prose in `hollerith.js`, `carddeck.js` and this file were written from those pub
   **not verified** room options, not hardware behaviour.
 - Index validation and single-character key presses: **not verified** room rules. `delete`
   and `restore` reject negative, fractional and out-of-range indexes instead of letting
-  `splice()` wrap or clamp them; `typeChar` rejects anything but a one-character string.
+  `splice()` wrap or clamp them; snapshot imports likewise reject an out-of-range `selected`,
+  and `createCard` validates every supplied punch column before copying it. `typeChar` and
+  `dup` reject anything but a one-character key press before any other branch, so a full
+  column cannot bypass the rule; DUP over an already-punched column spoils the card and
+  never silently clears the holes.
+- Blank lines in a `.deck` are skipped as cards but still occupy their source line number,
+  so diagnostics and card ids refer to the original text. **Not verified** room rule.
+- JavaScript tests run under CI through `tests/test_web_punch.py`, which invokes
+  `node --test` with explicit file paths. **Not verified** room convention; CI cannot
+  discover `.mjs` tests with `unittest` alone.
 - Keypunch lifecycle: typing advances one column and stops at column 80; overpunching an
   already-punched column or backing up spoils the card; SKIP moves without punching; DUP copies
   the next column from the preceding card; RELEASE commits the card. Read: IBM 29 manual,

@@ -279,6 +279,64 @@ test('typeChar and dup punch exactly one character per key depression', () => {
   assert.equal(deck.current().text[0], 'A');
 });
 
+test('DUP obeys the one-key-depression rule and spoils a card over a punched column', () => {
+  const deck = createDeck();
+  deck.feed();
+  assert.throws(() => deck.dup({ text: ['AB'] }), /one character/);
+  deck.typeChar('A');
+  // DUP from blank source over an already-punched column is an overpunch:
+  // it must spoil the card and never silently clear the existing holes.
+  const before = deck.current().punches[0].slice();
+  deck.skip(0);
+  deck.dup(createCard({ id: 10 }));
+  assert.equal(deck.current().dirty, true);
+  assert.deepEqual(deck.current().punches[0], before);
+  deck.skip(79);
+  deck.dup(createCard({ id: 11 }));
+  deck.skip(79);
+  deck.dup(createCard({ id: 12 }));
+  assert.equal(deck.current().dirty, true);
+});
+
+test('typeChar validates keys even when the card is already at column 80', () => {
+  const deck = createDeck();
+  deck.feed();
+  deck.skip(79);
+  deck.typeChar('Z');
+  for (const bad of ['AB', '', 7, null]) {
+    assert.throws(() => deck.typeChar(bad), /one character/);
+  }
+  assert.equal(deck.current().text[79], 'Z');
+  assert.equal(deck.state().column, 79);
+});
+
+test('parseDeckText reports the source line number across blank lines', () => {
+  const parsed = parseDeckText('GOOD\n\nA~Z\n', { dryRun: true });
+  assert.equal(parsed.diagnostics.length, 1);
+  assert.equal(parsed.diagnostics[0].line, 3);
+  assert.equal(parsed.diagnostics[0].column, 2);
+  const cards = parseDeckText('GOOD\n\nBETTER\n', { skipInvalid: true });
+  assert.equal(cards[1].id, 3);
+  assert.equal(cards[1].text[0], 'B');
+});
+
+test('snapshots reject an out-of-range selected index', () => {
+  for (const selected of [-5, 99, 1.5]) {
+    const snapshot = { version: 1, selected, cards: [createCard({ id: 1, text: 'A' })], scrap: [], seq: 0, nextId: 2 };
+    assert.throws(() => importDeckJson(JSON.stringify(snapshot)), /selected/i);
+  }
+  const deck = createDeck();
+  deck.insert(createCard({ id: 1, text: 'A' }));
+  deck.insert(createCard({ id: 2, text: 'B' }));
+  assert.equal(importDeckJson(exportDeckJson(deck)).state().selected, 1);
+});
+
+test('createCard validates every column of supplied punches', () => {
+  assert.throws(() => createCard({ id: 1, punches: Array(80).fill(null) }), /valid punch rows/i);
+  assert.throws(() => createCard({ id: 1, punches: Array(80).fill([13]) }), /valid punch rows/i);
+  assert.equal(createCard({ id: 1, text: 'A' }).text[0], 'A');
+});
+
 test('JSON snapshot round-trips cards, scrap and sequence counters', () => {
   const deck = createDeck();
   deck.feed();
