@@ -86,8 +86,8 @@ _WIKI_DEATH_DIR = (Path(__file__).resolve().parent.parent / "docs" / "wiki"
                    / "feature-deaths")
 
 
-# Rank per slug; ties break by slug, so gb sorts before gbc and the order is gb, gbc, snes, nes.
-SHOWCASE_ORDER = {"blockcraft-gb": 0, "blockcraft-gbc": 0, "blockcraft-snes": 1, "blockcraft-nes": 2}
+# Explicit rank per slug (GB, GBC, SNES, NES); unlisted slugs follow, alphabetical.
+SHOWCASE_ORDER = {"blockcraft-gb": 0, "blockcraft-gbc": 1, "blockcraft-snes": 2, "blockcraft-nes": 3}
 
 
 def _showcase_sort_key(slug: str) -> tuple[int, str]:
@@ -278,7 +278,7 @@ def _showcase_containment_errors(showcase_dir: Path, targets_dir: Path) -> list[
     if not _safe_slug(showcase.name):
         return [f"{label}: unsafe showcase slug {showcase.name!r}"]
     for rel in ("source-spec.yaml", "demake-plan.yaml", "qa/qa-contact-sheet.png",
-                "qa/qa-report.json"):
+                "qa/qa-clip.mp4", "qa/qa-report.json"):
         try:
             _join_inside(showcase, rel, f"{label} {rel}")
         except ValueError as exc:

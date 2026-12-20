@@ -1,6 +1,7 @@
 """Hub player dispatch: manifest `player`/`rom_ext`/`clip_url`, adapter clip download, no-player stage.
 
-The Chromium tests are opt-in (DMK_BROWSER_TESTS=1, needs chromium, node and ffmpeg).
+The Chromium tests run whenever chromium and node are installed (CI included); set
+DMK_BROWSER_TESTS=0 to skip them. ffmpeg is optional (a stub clip is used without it).
 """
 from __future__ import annotations
 
@@ -16,13 +17,14 @@ from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from dmk.adapters.emu_qa import run_emu_qa
+from dmk.adapters.emu_qa import _server_url, is_valid_mp4, run_emu_qa
 from dmk.validator import REPO_ROOT
 from dmk import web as dmk_web
 from dmk.web import build_web_showcase
 
 _REAL_URLOPEN = urllib.request.urlopen  # captured at import, before any test can patch it
-CHROMIUM = os.environ.get("DMK_CHROMIUM") or shutil.which("chromium")
+CHROMIUM = os.environ.get("DMK_CHROMIUM") or next(
+    (p for p in map(shutil.which, ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable")) if p), None)
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
 GOOD_MP4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2" + b"\0" * 4096
 STUB_MP4 = b"\x00" * 2600  # what emu-qa returns for a 1-capture run: no ftyp box
@@ -106,6 +108,7 @@ class TestAdapterClipDownload(unittest.TestCase):
         result, out, _ = self._run(STUB_MP4, True)
         self.assertFalse((out / "qa-clip.mp4").exists())
         self.assertNotIn("local_clip", result)
+        self.assertIn("not a valid MP4", result["clip_warning"])
         self.assertIn("ftyp", result["clip_warning"])
         self.assertIn("clip_warning", json.loads((out / "qa-report.json").read_text()))
 
@@ -117,7 +120,7 @@ class TestAdapterClipDownload(unittest.TestCase):
     def test_download_failure_is_a_warning_not_a_crash(self) -> None:
         result, out, _ = self._run(None, True)  # clip URL answers 404
         self.assertFalse((out / "qa-clip.mp4").exists())
-        self.assertIn("clip_warning", result)
+        self.assertIn("clip download failed", result["clip_warning"])
         self.assertEqual(result["local_contact_sheet"], "qa-contact-sheet.png")
 
     def test_invalid_clip_removes_a_stale_good_one(self) -> None:
@@ -144,6 +147,66 @@ class TestAdapterClipDownload(unittest.TestCase):
         result, out, _ = self._run(GOOD_MP4, True, with_mp4_url=False)
         self.assertFalse((out / "qa-clip.mp4").exists())
         self.assertNotIn("local_clip", result)
+
+
+class TestServerUrlContainment(unittest.TestCase):
+    BASE = "http://emu-qa.example:8095"
+
+    def test_absolute_path_is_joined(self) -> None:
+        self.assertEqual(_server_url(self.BASE, "/a/clip.mp4"), self.BASE + "/a/clip.mp4")
+
+    def test_everything_else_is_refused(self) -> None:
+        for bad in ("file:///etc/passwd", "http://evil.example/x.mp4", "//evil.example/x", "a/b.mp4",
+                    "/a\\..\\b", "/a\nb", "", None, 7, ["/a"]):
+            self.assertIsNone(_server_url(self.BASE, bad), repr(bad))
+
+    def test_ftyp_must_be_the_first_box(self) -> None:
+        self.assertTrue(is_valid_mp4(GOOD_MP4))
+        self.assertFalse(is_valid_mp4(b"\0" * 8 + b"ftyp" + b"\0" * 2))  # tag too late and tiny
+        self.assertFalse(is_valid_mp4(b"\x00\x00\x00\x18junkisom" + b"\0" * 64))
+        self.assertFalse(is_valid_mp4(b""))
+
+
+class TestHostileServerResponse(unittest.TestCase):
+    def setUp(self) -> None:
+        patcher = mock.patch("urllib.request.urlopen", _REAL_URLOPEN)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _run_with(self, body: dict) -> tuple[dict, Path]:
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *a: object) -> None:
+                pass
+
+            def do_POST(self) -> None:
+                self.rfile.read(int(self.headers.get("content-length") or 0))
+                raw = json.dumps(body).encode()
+                self.send_response(200)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        rom = tmp / "g.gb"
+        rom.write_bytes(b"\0" * 64)
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        return run_emu_qa(rom, [], tmp / "qa", record_mp4=True, emu_qa_url=url), tmp / "qa"
+
+    def test_file_and_foreign_urls_are_warnings_not_crashes(self) -> None:
+        for bad in ("file:///etc/hostname", "http://evil.example/c.mp4", "//evil.example/c.mp4"):
+            result, out = self._run_with({"ok": True, "mp4_url": bad, "contact_sheet_url": bad})
+            self.assertIn("same-origin", result["clip_warning"], bad)
+            self.assertIn("same-origin", result["sheet_warning"], bad)
+            self.assertNotIn("local_clip", result)
+            self.assertNotIn("local_contact_sheet", result)
+            self.assertFalse((out / "qa-clip.mp4").exists())
+            self.assertFalse((out / "qa-contact-sheet.png").exists())
 
 
 class TestManifestDispatchFields(unittest.TestCase):
@@ -187,6 +250,25 @@ class TestManifestDispatchFields(unittest.TestCase):
         self.assertIsNone(self.by_slug["blockcraft-gbc"]["clip_url"])
         self.assertIn("clip_url", self.by_slug["blockcraft-gbc"])
 
+    def test_none_player_with_clip_copies_the_clip(self) -> None:
+        """The `none` + `clip_url` combination, built for real (no browser needed)."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        showcases = tmp / "showcases"
+        shutil.copytree(REPO_ROOT / "showcases", showcases)
+        plan_path = showcases / "blockcraft-gb" / "demake-plan.yaml"
+        self.assertIn("target_id: gameboy", plan_path.read_text(encoding="utf-8"))
+        # A target without a browser core must come out as player "none"; the table is the contract.
+        with mock.patch.dict(dmk_web.TARGET_PLAYERS, {"gameboy": "none"}):
+            (showcases / "blockcraft-gb" / "qa" / "qa-clip.mp4").write_bytes(GOOD_MP4)
+            manifest = build_web_showcase(tmp / "site", showcases_dir=showcases)
+        sc = next(s for s in manifest["showcases"] if s["slug"] == "blockcraft-gb")
+        self.assertEqual((sc["player"], sc["clip_url"]), ("none", "qa/blockcraft-gb/qa-clip.mp4"))
+        self.assertEqual((tmp / "site" / sc["clip_url"]).read_bytes(), GOOD_MP4)
+
+    def test_unlisted_target_defaults_to_none(self) -> None:
+        self.assertEqual(dmk_web.TARGET_PLAYERS.get("nes", "none"), "none")
+
     def test_sort_order(self) -> None:
         slugs = [s["slug"] for s in self.manifest["showcases"]]
         order = {"blockcraft-gb": 0, "blockcraft-gbc": 1, "blockcraft-snes": 2, "blockcraft-nes": 3}
@@ -225,9 +307,8 @@ class TestHubSources(unittest.TestCase):
 
 
 BROWSER = unittest.skipUnless(
-    os.environ.get("DMK_BROWSER_TESTS") == "1" and CHROMIUM and shutil.which("node")
-    ,
-    "set DMK_BROWSER_TESTS=1 with chromium (or DMK_CHROMIUM=path) and node installed",
+    os.environ.get("DMK_BROWSER_TESTS") != "0" and CHROMIUM and shutil.which("node"),
+    "needs chromium (or DMK_CHROMIUM=path) and node; DMK_BROWSER_TESTS=0 disables",
 )
 
 
