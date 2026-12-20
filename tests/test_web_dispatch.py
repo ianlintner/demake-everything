@@ -208,6 +208,16 @@ class TestHostileServerResponse(unittest.TestCase):
             self.assertFalse((out / "qa-clip.mp4").exists())
             self.assertFalse((out / "qa-contact-sheet.png").exists())
 
+    def test_same_origin_download_failure_is_a_warning_not_a_crash(self) -> None:
+        # The stub server only answers POST, so every GET is an HTTPError (501).
+        result, out = self._run_with({"ok": True, "mp4_url": "/a/c.mp4", "contact_sheet_url": "/a/sheet.png"})
+        self.assertIn("download failed", result["sheet_warning"])
+        self.assertIn("download failed", result["clip_warning"])
+        self.assertNotIn("local_contact_sheet", result)
+        self.assertNotIn("local_clip", result)
+        self.assertFalse((out / "qa-contact-sheet.png").exists())
+        self.assertFalse((out / "qa-clip.mp4").exists())
+
 
 class TestManifestDispatchFields(unittest.TestCase):
     @classmethod

@@ -162,9 +162,16 @@ def run_emu_qa(
         if sheet_url is None:
             result["sheet_warning"] = "contact sheet url from emu-qa is not a same-origin absolute path; not downloaded"
         else:
-            with urllib.request.urlopen(sheet_url, timeout=30) as r:
-                _write_local(sheet_local, r.read())
-            result["local_contact_sheet"] = sheet_local.name
+            try:
+                with urllib.request.urlopen(sheet_url, timeout=30) as r:
+                    sheet_bytes = r.read()
+            except (OSError, ValueError) as exc:
+                if isinstance(exc, urllib.error.HTTPError):
+                    exc.close()
+                result["sheet_warning"] = f"contact sheet download failed: {exc}"
+            else:
+                _write_local(sheet_local, sheet_bytes)
+                result["local_contact_sheet"] = sheet_local.name
 
     if record_mp4 and result.get("mp4_url"):
         _save_clip(_server_url(emu_qa_url, result["mp4_url"]), out_dir / CLIP_NAME, result)
