@@ -39,9 +39,11 @@ export function perforationLines(sheets) {
   let count = 0;
   let lastPage = null;
   for (const sheet of sheets ?? []) {
+    const sheetPage = sheet && !Array.isArray(sheet) && sheet.rows ? sheet.page : undefined;
     for (const row of sheet.rows ?? sheet ?? []) {
-      if (lastPage !== null && row.page !== lastPage) out.push(count);
-      lastPage = row.page;
+      const page = row?.page ?? sheetPage;
+      if (page !== undefined && lastPage !== null && page !== lastPage) out.push(count);
+      if (page !== undefined) lastPage = page;
       count += 1;
     }
   }
@@ -92,9 +94,9 @@ export function drawFanfold({ canvas, sheets, lines, firstLine = 0, inkAt: ink =
     ctx.fillStyle = bandColor(firstLine + row);
     ctx.fillRect(0, BAND_PX + row * LINE_PX, width, LINE_PX);
   });
-  if (perforate && sheets) {
+  if (perforate && perforations.length) {
     ctx.fillStyle = PERF_COLOR;
-    perforationLines(sheets).forEach((line) => {
+    perforations.forEach((line) => {
       ctx.fillRect(0, BAND_PX + line * LINE_PX - 1, width, 2);
     });
   }

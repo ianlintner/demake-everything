@@ -24,7 +24,8 @@ function isPage(item) {
 }
 function normalize(input) {
   if (typeof input === 'string') return input.split('\f').map((page) => page.split('\n'));
-  if (input?.pages) return input.pages.map((page) => page.rows ?? []);
+  if (input && Array.isArray(input.pages)) return input.pages.map((page) => page.rows ?? []);
+  if (input && typeof input === 'object' && Array.isArray(input.rows)) return [input.rows];
   if (!Array.isArray(input)) return [];
   if (input.length > 0 && input.every(isPage)) return input.map((page) => page.rows);
   const isPages = input.every((item) => Array.isArray(item) && item.every(
@@ -67,20 +68,41 @@ function lineObject(cells, row) {
   return ops.length ? `BT\n/F1 ${FONT_PT} Tf\n${ops.join('\n')}\nET` : '';
 }
 
-function stacksOf(row, prior) {
+function stacksOf(row) {
   if (Array.isArray(row)) return row;
+  if (row?.stacks) return row.stacks;
   const text = String(row?.text ?? row ?? '');
-  const cells = Array.from({ length: 132 }, (_, column) =>
+  return Array.from({ length: 132 }, (_, column) =>
     (column < text.length ? [text[column]] : []));
-  if (row?.overprint && prior) {
-    // Carriage control '+': non-blank columns strike over the previous line.
-    const previous = stacksOf(prior, null);
-    previous.forEach((stack, column) => {
-      if (cells[column].length) cells[column] = [...stack, ...cells[column]];
-      else cells[column] = stack.slice();
+}
+
+// Print rows are grouped by physical line: ASA '+' (or a repeated `row`) re-strikes the
+// previous line, so those passes share a baseline and darken the same cells.
+function physicalRows(rows) {
+  const out = [];
+  let last = null;
+  for (const row of rows) {
+    const shares = row?.overprint === true || row?.control === '+'
+      || (Number.isInteger(row?.row) && row.row === last?.row?.row);
+    if (shares && last) {
+      last.passes.push(row);
+      continue;
+    }
+    last = { row, passes: [row] };
+    out.push(last);
+  }
+  return out;
+}
+
+function mergedStacks(group) {
+  const [base, ...rest] = group.passes.map(stacksOf);
+  for (const over of rest) {
+    over.forEach((stack, column) => {
+      if (!stack.length) return;
+      base[column] = [...(base[column] ?? []), ...stack];
     });
   }
-  return cells;
+  return base;
 }
 
 export function buildPdf(input) {
@@ -97,10 +119,8 @@ export function buildPdf(input) {
   objects[2] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pages.length} >>`;
   objects[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>';
   pages.forEach((rows, i) => {
-    const content = rows.map((row, index) => {
-      const prior = row?.overprint && index > 0 ? rows[index - 1] : null;
-      return lineObject(stacksOf(row, prior), index);
-    }).filter(Boolean).join('\n');
+    const content = physicalRows(rows).map((group, index) =>
+      lineObject(mergedStacks(group), index)).filter(Boolean).join('\n');
     objects[4 + i * 2] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] `
       + `/Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>`;
     objects[5 + i * 2] = `<< /Length ${content.length} >>\nstream\n${content}\nendstream`;

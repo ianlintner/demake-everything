@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  COLUMNS, LINES_PER_BAND, CELL_PX, LINE_PX, MARGIN_X, SPROCKET_W,
+  COLUMNS, LINES_PER_BAND, CELL_PX, LINE_PX, BAND_PX, MARGIN_X, SPROCKET_W,
   FONT, PAPER_W, paperSize, bandForRow, bandColor, perforationLines, cellStacks,
   drawFanfold, createLinePacer, LINES_PER_SECOND, SPEEDS,
 } from '../../../web/punch/fanfold.js';
@@ -87,6 +87,32 @@ test('perforation dividers appear between form-feed pages', () => {
   const cells = cellStacks(sheets[1].rows[0]);
   assert.equal(cells.length, COLUMNS);
   assert.equal(cells[0][0], 's');
+});
+
+test('bare {page, rows} sheets keep page boundaries and paint perforations', () => {
+  const sheets = [
+    { page: 1, rows: ['first line', 'second line'] },
+    { page: 2, rows: ['third line', 'fourth line'] },
+  ];
+  assert.deepEqual(perforationLines(sheets), [2]);
+  const canvas = fakeCanvas();
+  drawFanfold({ canvas, sheets, firstLine: 0, inkAt });
+  const perfY = BAND_PX + 2 * LINE_PX - 1;
+  assert.ok(canvas.calls.rect.some((r) => r[1] === perfY), 'perforation at the flattened page boundary');
+  const third = canvas.calls.text.find((c) => c[0] === 't' && c[1] === MARGIN_X + CELL_PX / 2);
+  assert.ok(third, 'second page text drawn');
+  assert.ok(third[2] > BAND_PX + 2 * LINE_PX, 'second page starts below the first');
+});
+
+test('perforations also track page changes inside one sheet', () => {
+  const sheets = [{ page: 1, rows: [
+    { page: 1, row: 1, control: ' ', text: 'one' },
+    { page: 2, row: 1, control: '1', text: 'two' },
+  ] }];
+  assert.deepEqual(perforationLines(sheets), [1]);
+  const canvas = fakeCanvas();
+  drawFanfold({ canvas, sheets, inkAt });
+  assert.ok(canvas.calls.rect.some((r) => r[1] === BAND_PX + LINE_PX - 1));
 });
 
 test('pacer prints 1x at the chosen LPM and 3x three times faster', () => {

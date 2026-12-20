@@ -97,6 +97,22 @@ test('bare resolveCarriageControl pages render their text, not stringified objec
   checkXref(pdf);
 });
 
+test('bare pages overprint merges onto the prior line at the same baseline', () => {
+  // Real report rows: '+' re-strikes the previous row's columns without advancing paper.
+  const pages = [{ page: 1, rows: [
+    { page: 1, row: 1, control: '1', text: 'AAAA' },
+    { page: 1, row: 2, control: ' ', text: 'BBBB' },
+    { page: 1, row: 2, control: '+', text: '  BB' },
+  ] }];
+  const s = text(buildPdf(pages));
+  // The '+' pass re-strikes columns 2-3 over BBBB: the merged line reads BB, not a new row.
+  assert.ok(s.includes('(BBBB) Tj'), `base line present: ${s.slice(0, 800)}`);
+  assert.ok(s.includes('(  BB) Tj'), `overprint pass present: ${s.slice(0, 800)}`);
+  const tm = [...s.matchAll(/1 0 0 1 [\d.]+ ([\d.]+) Tm/g)].map((m) => m[1]);
+  assert.equal(tm[1], tm[2], 'overprint pass shares the preceding line baseline');
+  checkXref(buildPdf(pages));
+});
+
 test('bare pages from a real job also render their printed lines', () => {
   const model = createRoomModel();
   model.loadText(sampleDeckText('HELLO'), 'HELLO');
@@ -108,6 +124,21 @@ test('bare pages from a real job also render their printed lines', () => {
   assert.ok(s.includes('FORTRAN IV BATCH'));
   assert.ok(s.includes('RC=0000'));
   checkXref(buildPdf(model.printoutSheets()));
+});
+
+test('overprint groups text records even without row numbers, and {pages} is defensive', () => {
+  const pages = [{ page: 1, rows: [
+    { control: ' ', text: 'ABCDEF' },
+    { control: '+', text: '  CD  ' },
+  ] }];
+  const s = text(buildPdf(pages));
+  assert.ok(s.includes('(ABCDEF) Tj'));
+  assert.ok(s.includes('(  CD  ) Tj'));
+  const ys = [...s.matchAll(/1 0 0 1 [\d.]+ ([\d.]+) Tm/g)].map((m) => m[1]);
+  assert.equal(new Set(ys).size, 1, `both passes share one baseline: ${ys}`);
+  const pdf = buildPdf({ pages: null });
+  assert.ok(text(pdf).includes('/Type /Page '));
+  checkXref(pdf);
 });
 
 test('lines per page is bounded and long listings paginate', () => {
