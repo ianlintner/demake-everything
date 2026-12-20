@@ -136,6 +136,30 @@ textarea { width: 100%; font-size: 13px; line-height: 1.35; padding: 8px; resize
 .submit-btn { background: linear-gradient(180deg, #bb6a42, var(--accent)); color: var(--accent-ink); font-weight: bold; }
 
 .output-panel { margin-top: 16px; }
+.output-actions, .speed-switch, .tear-off { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.debug-btn, .speed-btn, .tear-off button {
+  font: inherit; cursor: pointer; border: 1px solid #2b302b; border-radius: 5px;
+  min-height: 44px; min-width: 44px; padding: 8px 12px; font-size: 12px;
+  background: linear-gradient(180deg, #eee2c8, #c6b894); color: var(--ink);
+  box-shadow: inset 0 1px 0 #fff8e3, 0 2px 0 #232722;
+}
+.debug-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.speed-btn[aria-pressed="true"] { background: linear-gradient(180deg, var(--accent), #823d21); color: var(--accent-ink); }
+.printer-status { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; font-size: 12px; }
+.printer-status span:not(.feed-indicator) { padding: 5px 8px; background: #f5ecd5; border: 1px solid #a99a7d; border-radius: 4px; }
+.feed-indicator { width: 14px; height: 14px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.feed-indicator.is-feeding { animation: feed-pulse 400ms ease-in-out infinite alternate; }
+@keyframes feed-pulse { from { opacity: 0.25; transform: scale(0.8); } to { opacity: 1; transform: scale(1.15); } }
+.fanfold-viewport {
+  position: relative; overflow: hidden; max-height: 360px; touch-action: pan-y;
+  background: #313734; border: 2px solid #666f66; border-radius: 6px;
+  box-shadow: inset 0 3px 12px #0008; padding: 8px;
+}
+.fanfold-canvas { display: block; width: 100%; max-width: 848px; height: auto; image-rendering: auto; }
+.variable-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+.variable-table th, .variable-table td { border: 1px solid #a99a7d; padding: 4px 6px; text-align: left; }
+.variable-table th { background: #efe3c8; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .output-body { display: grid; grid-template-columns: minmax(240px, 0.8fr) minmax(0, 1.4fr); gap: 14px; margin-top: 12px; }
 @media (max-width: 860px) { .output-body { grid-template-columns: minmax(0, 1fr); } }
 .diagnostics-wrap, .printer-wrap { min-width: 0; }

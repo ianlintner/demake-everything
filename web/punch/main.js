@@ -6,7 +6,15 @@ import { createDeck } from './carddeck.js';
 import { createRoom } from './room.js';
 
 const deck = createDeck();
-const room = createRoom({ deck });
+const room = createRoom({ deck, now: () => performance.now() });
+
+// The printer pacer is clocked by the page; the core itself reads no clock.
+// requestAnimationFrame keeps 1x at the chosen 600 LPM and drains instantly at that speed.
+function frame() {
+  if (room.nextDelay() !== null) room.tick();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
 
 // Physical typing goes straight to the active card. Typing in the source
 // editor or any form control belongs to that control, not to the keypunch.

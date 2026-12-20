@@ -4,7 +4,8 @@
 
 import { createDeck, createCard, exportDeckText, parseDeckText } from './carddeck.js';
 import { SAMPLES, sampleDeckText } from './samples.js';
-import { runJob } from './batch.js';
+import { createLinePacer } from './fanfold.js';
+import { createDebugger } from './debugger.js';
 
 /**
  * Turn .deck text into a deck whose card ids and sequence numbers are
@@ -63,13 +64,27 @@ export function formatPrinterPreview(result) {
     + `\n\nRC=${String(result?.returnCode ?? 0).padStart(4, '0')}  CARDS READ: ${result?.cardsRead ?? 0}`;
 }
 
-export function createRoomModel({ deck = createDeck() } = {}) {
+export function createRoomModel({ deck = createDeck(), now = () => 0 } = {}) {
   let mode = 'keypunch';
   let editorText = '';
   let message = '';
   let messageError = false;
   let diagnostics = 'No job submitted.';
   let printerPreview = 'Submit a deck to see the printout here.';
+  let debuggerJob = null;
+  let jobStatus = 'idle';
+  let returnCode = 0;
+  let steps = 0;
+  let currentCard = 0;
+  let scrollOffset = 0;
+  let emitted = [];
+  let report = null;
+  let queued = 0;
+  const printed = [];
+  const pacer = createLinePacer({
+    now,
+    emit: (line) => { printed.push(line); emitted.push(line); },
+  });
 
   const say = (text, error = false) => { message = text; messageError = error; };
 
@@ -181,21 +196,90 @@ export function createRoomModel({ deck = createDeck() } = {}) {
     }),
   };
 
+  function queueNewLines() {
+    const state = debuggerJob?.state();
+    if (!state || !state.result) return;
+    const all = state.result.lines ?? [];
+    if (all.length > queued) {
+      const fresh = all.slice(queued).map((line) => ({ ...line }));
+      pacer.enqueuePages([{ rows: fresh }]);
+      queued = all.length;
+    }
+    report = state.result;
+  }
+
+  function present(state) {
+    steps = state.steps;
+    currentCard = state.currentCard;
+    returnCode = state.returnCode;
+    diagnostics = formatDiagnostics(state.result?.diagnostics ?? { status: state.status });
+    printerPreview = formatPrinterPreview(state.result ?? {
+      lines: [], returnCode: state.returnCode, cardsRead: state.sourceCards.length,
+    });
+  }
+
   function submit() {
     try {
       const text = deckText();
       if (!text.trim()) { say('Nothing to submit: the deck is empty.', true); return false; }
-      const result = runJob(text);
-      diagnostics = formatDiagnostics(result);
-      printerPreview = formatPrinterPreview(result);
-      say(`Job submitted: ${result.status}, RC=${result.returnCode}.`);
-      return result;
+      debuggerJob = createDebugger(text);
+      printed.length = 0;
+      emitted = [];
+      report = null;
+      queued = 0;
+      const state = debuggerJob.state();
+      present(state);
+      jobStatus = state.failure ? 'error' : 'paused';
+      if (state.failure) { queueNewLines(); jobStatus = 'error'; }
+      say(state.failure ? `Job failed: RC=${state.returnCodeText}.`
+        : `Job submitted: ${state.sourceCards.length} FORTRAN cards loaded. Step or Run to print.`);
+      return state;
     } catch (err) {
       diagnostics = `JOB ABORTED: ${err.message}`;
       printerPreview = '';
       say(err.message, true);
       return false;
     }
+  }
+
+  function step() {
+    if (!debuggerJob) { say('Submit a deck before stepping.', true); return null; }
+    const state = debuggerJob.step();
+    present(state);
+    queueNewLines();
+    if (state.done) jobStatus = state.status === 'error' ? 'error' : 'done';
+    say(`Stepped: ${state.steps} statements, card ${state.currentCard}.`);
+    return state;
+  }
+
+  function run() {
+    if (!debuggerJob) { say('Submit a deck before running.', true); return null; }
+    const state = debuggerJob.run();
+    present(state);
+    queueNewLines();
+    jobStatus = state.status === 'error' ? 'error' : 'done';
+    say(`Job submitted: ${state.status}, RC=${state.returnCodeText}.`);
+    return state;
+  }
+
+  function resetPrinter() {
+    pacer.reset();
+    printed.length = 0;
+    emitted = [];
+    report = null;
+    queued = 0;
+    debuggerJob = null;
+    jobStatus = 'idle';
+    returnCode = 0;
+    steps = 0;
+    currentCard = 0;
+    scrollOffset = 0;
+    say('Printer reset; roll cleared.');
+  }
+
+  function sourceCard() {
+    const card = debuggerJob?.state().sourceCards?.[currentCard - 1];
+    return card ? { number: currentCard, text: card } : null;
   }
 
   function state() {
@@ -220,6 +304,19 @@ export function createRoomModel({ deck = createDeck() } = {}) {
       messageError,
       diagnostics,
       printerPreview,
+      // Line-printer state (CARD-ROOM:4). All reads are snapshots; no view can mutate the core.
+      speed: pacer.speed(),
+      printerLines: emitted.length,
+      printerPages: new Set(emitted.map((line) => line.page)).size || (report?.pages?.length ?? 0),
+      jobStatus,
+      returnCode,
+      returnCodeText: `RC=${String(returnCode).padStart(4, '0')}`,
+      steps,
+      currentCard,
+      sourceCard: sourceCard(),
+      variables: { ...(debuggerJob?.state().variables ?? {}) },
+      scrollOffset,
+      printout: printed.map((line) => ({ ...line })),
     };
   }
 
@@ -239,6 +336,16 @@ export function createRoomModel({ deck = createDeck() } = {}) {
     },
     samples: SAMPLES,
     submit,
+    step,
+    run: run,
+    resetPrinter,
+    tick: () => pacer.tick(),
+    nextDelay: () => pacer.nextDelay(),
+    pending: () => pacer.pending(),
+    setSpeed: (name) => { pacer.setSpeed(name); },
+    setScrollOffset: (px) => { scrollOffset = Math.max(0, Math.round(px)); },
+    printoutText: () => report?.text ?? printed.map((line) => line.text).join('\n'),
+    printoutSheets: () => report?.pages ?? [],
     deckText,
   };
 }

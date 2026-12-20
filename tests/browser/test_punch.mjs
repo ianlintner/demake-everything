@@ -97,6 +97,30 @@ await evalJs('document.querySelector("#submit-job").click()');
 await sleep(120);
 s = await state();
 ok(/RC=\d+/.test(s.printerPreview) && s.diagnostics.length > 0, 'job produced no output or diagnostics');
+ok(s.jobStatus === 'paused' && s.speed === '1x', 'submit did not prepare a paced job');
+
+// CARD-ROOM:4 printer controls: instant speed drains the queue and paints green-bar ink.
+await evalJs('document.querySelector("[data-speed=\'instant\']").click(); document.querySelector("#job-run").click()');
+await sleep(150);
+s = await state();
+ok(s.jobStatus === 'done' && s.printerLines > 0 && s.printerPages >= 1, 'printer did not receive lines');
+ok(s.speed === 'instant' && /RC=0000/.test(s.returnCodeText), 'speed / return code not published');
+const painted = await evalJs('(() => { const c = document.querySelector("#fanfold-canvas"); const d = c.getContext("2d").getImageData(0, 0, c.width, Math.min(c.height, 64)).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] !== d[0] || d[i+1] !== d[1] || d[i+2] !== d[2]) n++; return { w: c.width, h: c.height, varied: n }; })()');
+ok(painted.w === 848 && painted.varied > 100, 'fanfold canvas is blank or the wrong width');
+await evalJs('document.querySelector("#job-reset").click()');
+ok((await state()).printerLines === 0, 'Reset did not clear the roll');
+
+// Tear-off exports: Blob downloads stay client-side and produce real file bytes.
+await evalJs('document.querySelector("#sample-load").click(); document.querySelector("#submit-job").click(); document.querySelector("[data-speed=\'instant\']").click(); document.querySelector("#job-run").click()');
+await sleep(100);
+await evalJs(`window.__tear = []; const old = URL.createObjectURL.bind(URL); URL.createObjectURL = (b) => { window.__tear.push(b); return old(b); };`);
+for (const kind of ['txt', 'png', 'pdf']) await evalJs(`document.querySelector("#export-${kind}").click()`);
+const tears = await evalJs(`Promise.all(window.__tear.map(async (b) => ({ type: b.type, size: b.size, head: Array.from(new Uint8Array(await b.slice(0, 8).arrayBuffer())) })))`);
+ok(tears.length === 3, 'three tear-off downloads not offered');
+ok(tears[0].type.startsWith('text/plain') && tears[0].size > 20, '.txt blob empty');
+ok(tears[1].type === 'image/png' && tears[1].head.slice(0, 4).join(',') === '137,80,78,71', '.png blob is not a PNG');
+ok(tears[2].type === 'application/pdf' && new TextDecoder().decode(Uint8Array.from(tears[2].head)).startsWith('%PDF-1.4'), '.pdf blob is not a PDF');
+await evalJs('document.querySelector("#job-reset").click()');
 
 // Click a keypunch button, then switch to editor mode and edit the source.
 await evalJs('document.querySelector("[data-action=\'feed\']").click()');

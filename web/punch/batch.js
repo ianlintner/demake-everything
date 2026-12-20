@@ -1,7 +1,6 @@
-// Batch job splitting and fanfold printout assembly. DOM-free and clockless.
+// Batch job preparation shared by runJob (one shot) and the step debugger. DOM-free and clockless.
 // Job framing follows the simple card-deck convention documented in SOURCES.md:
-// //JOB / //EXEC at the head, $DATA or //SYSIN DD * before data cards, /* at
-// the end. None of the framing cards is a FORTRAN statement.
+// //JOB / //EXEC at the head, $DATA or //SYSIN DD * before data cards, /* at the end.
 
 import { compile, createExecution, resolveCarriageControl as resolveRecords } from './fortran.js';
 
@@ -17,8 +16,8 @@ export function splitDeck(text) {
   const data = [];
   let jobName = '';
   let execName = '';
-  let inData = false;
   const framing = [];
+  let inData = false;
   for (const raw of lines) {
     // JCL cards may be longer than 80 columns; FORTRAN/data cards may not.
     const line = raw.slice(0, CARD_WIDTH);
@@ -50,8 +49,10 @@ export function splitDeck(text) {
   return { program, data, jobName, execName, framing, cardsRead: program.length + data.length + framing.filter((f) => f.trim()).length };
 }
 
-/** Run a submitted deck: compile, execute, and resolve the fanfold printout. */
-export function runJob(text, options = {}) {
+const errorRecord = (message) => ({ control: ' ', text: `ERROR: ${message}` });
+
+/** Compile and create a resumable execution, with the printout framing shared by both drivers. */
+export function prepareJob(text, options = {}) {
   const opts = options && typeof options === 'object' ? options : {};
   const split = splitDeck(text);
   const built = compile(split.program);
@@ -59,45 +60,61 @@ export function runJob(text, options = {}) {
     { control: '1', text: `JOB ${split.jobName || 'UNNAMED'}  FORTRAN IV BATCH` },
     { control: ' ', text: `CARDS READ: ${split.cardsRead}` },
   ];
-  const fatal = (messages, diagnostics) => {
-    const errorRecords = [...header, ...messages.map((m) => ({ control: ' ', text: `ERROR: ${m}` })),
-      { control: ' ', text: 'RC=0008' }];
-    const resolved = resolveRecords(errorRecords, opts);
-    return {
-      status: 'error', returnCode: 8, diagnostics: diagnostics ?? built.diagnostics,
-      cardsRead: split.cardsRead, linesPrinted: 0,
-      records: errorRecords, ...resolved,
-    };
-  };
   const formatDiagnostics = (list) => list.map((d) =>
     `CARD ${d.cardNumber} COL ${d.column}: ${d.message}`);
-  if (split.program.length === 0) {
-    return fatal(['no program cards in submitted deck'], [{
-      severity: 'error', cardIndex: -1, cardNumber: 0, column: 0,
-      message: 'no program cards in submitted deck',
-    }]);
+
+  function failure(messages, diagnostics) {
+    const errorRecords = [...header, ...messages.map(errorRecord), { control: ' ', text: 'RC=0008' }];
+    return {
+      result: {
+        status: 'error', returnCode: 8, diagnostics: diagnostics ?? built.diagnostics,
+        cardsRead: split.cardsRead, linesPrinted: 0,
+        records: errorRecords, ...resolveRecords(errorRecords, opts),
+      },
+    };
   }
-  if (!built.ok) return fatal(formatDiagnostics(built.diagnostics));
-  const exec = createExecution(built.program, { dataCards: split.data, ...opts });
-  const result = exec.run();
-  const errors = result.status === 'error' ? formatDiagnostics(result.diagnostics) : [];
-  const failed = result.status === 'error' || errors.length > 0;
-  const trailerControl = failed ? ' ' : '0';
-  const records = [
-    ...header,
-    ...result.lines.map((l) => ({ control: l.control, text: l.text, cardNumber: l.cardNumber })),
-    ...errors.map((m) => ({ control: ' ', text: `ERROR: ${m}` })),
-    { control: trailerControl, text: `RC=${failed ? '0008' : '0000'}` },
-    { control: ' ', text: `LINES PRINTED: ${result.lines.length}` },
-  ];
-  const resolved = resolveRecords(records, opts);
-  return {
-    status: failed ? 'error' : 'done',
-    returnCode: failed ? 8 : 0,
-    diagnostics: result.diagnostics,
-    cardsRead: split.cardsRead,
-    linesPrinted: result.lines.length,
-    variables: result.variables,
-    records, ...resolved,
-  };
+
+  function start() {
+    if (split.program.length === 0) {
+      return failure(['no program cards in submitted deck'], [{
+        severity: 'error', cardIndex: -1, cardNumber: 0, column: 0,
+        message: 'no program cards in submitted deck',
+      }]);
+    }
+    if (!built.ok) return failure(formatDiagnostics(built.diagnostics));
+    return { exec: createExecution(built.program, { dataCards: split.data, ...opts }) };
+  }
+
+  // Assemble the final report from an execution snapshot (shared by run and step drivers).
+  function finish(execResult) {
+    const errors = execResult.status === 'error'
+      ? formatDiagnostics(execResult.diagnostics ?? []) : [];
+    const failed = execResult.status === 'error' || errors.length > 0;
+    const records = [
+      ...header,
+      ...execResult.lines.map((l) => ({ control: l.control, text: l.text, cardNumber: l.cardNumber })),
+      ...errors.map(errorRecord),
+      { control: failed ? ' ' : '0', text: `RC=${failed ? '0008' : '0000'}` },
+      { control: ' ', text: `LINES PRINTED: ${execResult.lines.length}` },
+    ];
+    return {
+      status: failed ? 'error' : 'done',
+      returnCode: failed ? 8 : 0,
+      diagnostics: execResult.diagnostics ?? [],
+      cardsRead: split.cardsRead,
+      linesPrinted: execResult.lines.length,
+      variables: execResult.variables,
+      records, ...resolveRecords(records, opts),
+    };
+  }
+
+  return { split, built, header, start, finish };
+}
+
+/** Run a submitted deck: compile, execute, and resolve the fanfold printout. */
+export function runJob(text, options = {}) {
+  const job = prepareJob(text, options);
+  const started = job.start();
+  if (started.result) return started.result;
+  return job.finish(started.exec.run());
 }

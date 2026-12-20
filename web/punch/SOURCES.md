@@ -146,3 +146,27 @@ The physical facts below are already cited above; the rest are this cut's own ch
   `carddeck.js`); the ruler marks field coverage, not values.
 - 44 px minimum button hit targets and reduced-motion transition off: **not verified** accessibility
   choices following current web practice, not period hardware.
+
+## 132-column green-bar fanfold line printer (CARD-ROOM:4)
+
+No figure below is copied from a period manual; the physical width and carriage-control
+convention are already cited above. Everything else is this room's own choice.
+
+- 132 columns of 6 px monospace ink across an 848 px canvas (132 * 6 + 2 * 28), with 18 px tractor-feed
+  margins and 10 px of white paper between the margin and the first ink column: **not verified** room
+  geometry, chosen so the full line is legible on a laptop and a phone. Tested in
+  `tests/js/punch/fanfold.test.mjs`.
+- Three lines to a green-bar band, alternating pale green and white, one tractor hole pair per line,
+  and a two-pixel perforation line above each form-feed sheet: **not verified**, an original drawing of
+  the continuous-form look; tested in the same file.
+- 600 printed lines per minute at 1x (one line every 100 ms; 10 lines/second), 3x divides that slot by
+  three, and instant drains the queue without a tick: **not verified** room-chosen pacing, not a cited
+  hardware rating. The chain-printer rate is recorded here so the number is visible to readers.
+- Landscape US Letter 792 x 612 pt, 9 pt Courier, 5.4 pt per cell (132 columns = 712.8 pt, centred in
+  39.6 pt side margins), 11 pt line pitch: **not verified** room-chosen PDF layout. No font or image is
+  embedded; the PDF uses the standard `/Courier` font and ASCII-only text; tested for byte-exact xref
+  offsets in `tests/js/punch/pdf.test.mjs`.
+- Step debugger: one FORTRAN statement per Step, live variable inspector and highlighted source card,
+  RC=0000 / RC=0008: **not verified** room UI convention built on the clean-room FORTRAN interpreter.
+- Card-reader feed lamp, wheel/drag scrollback that snaps to the print line on new output, and the three
+  client-side tear-off downloads are **not verified** original UI choices; reduced motion is honoured.
