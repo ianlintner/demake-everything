@@ -105,16 +105,51 @@
     <section class="output-panel" aria-labelledby="output-title">
       <div class="output-head">
         <h2 id="output-title">Batch job output</h2>
-        <button type="button" id="submit-job" class="submit-btn">Submit Job</button>
+        <div class="output-actions" role="group" aria-label="Job controls">
+          <button type="button" id="submit-job" class="submit-btn">Submit Job</button>
+          <button type="button" id="job-step" class="debug-btn" disabled>Step</button>
+          <button type="button" id="job-run" class="debug-btn" disabled>Run</button>
+          <button type="button" id="job-reset" class="debug-btn" disabled>Reset</button>
+          <div class="speed-switch" role="group" aria-label="Printer speed">
+            <button type="button" data-speed="1x" class="speed-btn" aria-pressed="true">1x</button>
+            <button type="button" data-speed="3x" class="speed-btn" aria-pressed="false">3x</button>
+            <button type="button" data-speed="instant" class="speed-btn" aria-pressed="false">instant</button>
+          </div>
+        </div>
+      </div>
+      <div class="printer-status" aria-live="polite">
+        <span id="feed-indicator" class="feed-indicator" hidden aria-label="Card reader feeding"></span>
+        <span id="job-status">JOB IDLE</span>
+        <span id="step-counter">STEP 0000</span>
+        <span id="rc-readout">RC=0000</span>
+        <span id="debug-card-readout">CARD --</span>
+        <span id="lines-readout">LINES 0 / PAGES 0</span>
       </div>
       <div class="output-body">
         <div class="diagnostics-wrap">
           <h3>Compiler diagnostics</h3>
           <pre id="diagnostics" aria-live="polite">No job submitted.</pre>
+          <h3>Current FORTRAN card</h3>
+          <pre id="source-highlight" aria-live="polite">No card highlighted.</pre>
+          <h3>Variable inspector</h3>
+          <table id="variable-table" class="variable-table">
+            <thead><tr><th>NAME</th><th>TYPE</th><th>VALUE</th></tr></thead>
+            <tbody><tr><td colspan="3">No job loaded.</td></tr></tbody>
+          </table>
         </div>
         <div class="printer-wrap">
-          <h3>Plain-text listing / output</h3>
-          <pre id="printer-preview">Submit a deck to see the printout here.</pre>
+          <h3>132-column green-bar fanfold printout</h3>
+          <p class="stage-hint">Wheel up or drag the paper down to read back; new output snaps to the print line.</p>
+          <div id="fanfold-viewport" class="fanfold-viewport" tabindex="0" aria-label="Fanfold printout scrollback">
+            <canvas id="fanfold-canvas" class="fanfold-canvas" width="848" height="128"></canvas>
+          </div>
+          <div class="tear-off" role="group" aria-label="Tear-off export">
+            <button type="button" id="export-txt">Download .txt</button>
+            <button type="button" id="export-png">Download .png</button>
+            <button type="button" id="export-pdf">Download .pdf</button>
+            <span id="export-message" class="message" role="status" aria-live="polite"></span>
+          </div>
+          <pre id="printer-preview" class="sr-only" aria-live="polite">Submit a deck to see the printout here.</pre>
         </div>
       </div>
     </section>
