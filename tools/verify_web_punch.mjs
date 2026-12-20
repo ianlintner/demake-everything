@@ -2,8 +2,11 @@
 // Headless-Chromium check of the punch-card room in the built static site (CDP, no packages).
 //
 //   python3 -m dmk web -o site
-//   node tools/verify_web_punch.mjs [--site site] [--out DIR] [--chromium PATH]
+//   node tools/verify_web_punch.mjs [--site site] [--out DIR] [--chromium PATH] [--self-check]
 //
+// --self-check also serves deliberately broken copies of the room (in memory)
+// and asserts each check reports the matching problem, so vacuous matchers fail.
+// DMK_CHROMIUM selects the browser when --chromium is omitted.
 // Opens punch/ from a local static server. It fails on any console error, uncaught
 // exception, failed/4xx/5xx load or request to a foreign host, and on a broken
 // keypunch, batch run, syntax diagnostic, step debugger, export or mobile layout.
@@ -18,8 +21,12 @@ const args = process.argv.slice(2);
 const values = (n) => args.flatMap((a, i) => (a === n ? [args[i + 1]] : []));
 const site = resolve(values('--site')[0] ?? 'site');
 const outDir = resolve(values('--out')[0] ?? join(tmpdir(), 'dmk-verify-punch'));
-const chromiumPath = values('--chromium')[0] ?? ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable']
+const chromiumPath = values('--chromium')[0] ?? process.env.DMK_CHROMIUM ?? ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable']
   .map((n) => ['/usr/bin', '/usr/sbin', '/usr/local/bin'].map((d) => join(d, n)).find(existsSync)).find(Boolean);
+// Self-check mode serves deliberately broken copies of the room and asserts that
+// each corresponding check reports a problem. Without this, a vacuous matcher
+// (e.g. a threshold that never fires) would pass silently.
+const selfCheck = args.includes('--self-check');
 
 const PAPER_W = 848;          // 2*28 + 132*6, from fanfold.js
 const LINE_PX = 16;
@@ -33,6 +40,8 @@ if (!existsSync(join(site, 'punch', 'index.html'))) fail(`no built room at ${joi
 if (!chromiumPath) fail('chromium not found; pass --chromium PATH');
 
 // ---- local static server ----
+// Optional in-memory overrides for --self-check: path (relative to site) -> new body.
+const overrides = new Map();
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/markdown' };
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -40,8 +49,10 @@ const server = createServer((req, res) => {
   if (p.endsWith('/')) p += 'index.html';
   const file = join(site, p);
   if (!file.startsWith(site + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404); res.end('not found'); return; }
+  const key = p.replace(/^[/\\]+/, '');
+  const body = overrides.get(key) ?? readFileSync(file);
   res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
-  res.end(readFileSync(file));
+  res.end(body);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const origin = `127.0.0.1:${server.address().port}`;
@@ -51,7 +62,12 @@ const profile = mkdtempSync(join(tmpdir(), 'dmk-chromium-punch-'));
 const chrome = spawn(chromiumPath, ['--headless=new', '--no-sandbox', '--disable-gpu', '--no-first-run', '--mute-audio',
   '--disable-extensions', '--disable-sync', '--disable-background-networking', '--remote-debugging-port=0',
   `--user-data-dir=${profile}`, '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' });
-const cleanup = () => { try { chrome.kill('SIGKILL'); } catch {} try { server.close(); } catch {} try { rmSync(profile, { recursive: true, force: true }); } catch {} };
+const cleanup = () => { try { chrome.kill('SIGKILL'); } catch {} try { server.close(); } catch {} };
+async function finish() {
+  cleanup();
+  if (chrome.exitCode === null) await Promise.race([new Promise((r) => chrome.once('exit', r)), sleep(2000)]);
+  try { rmSync(profile, { recursive: true, force: true }); } catch {}
+}
 process.on('exit', cleanup);
 
 async function debuggerPort() {
@@ -152,6 +168,7 @@ const PAGE = `(() => {
     },
     transitions: () => [...document.querySelectorAll('#card-view svg, #fanfold-canvas, .feed-indicator, .keyboard button')]
       .flatMap((e) => e.getAnimations()).map((a) => a.constructor.name),
+    liveTransition: () => getComputedStyle(document.querySelector('.keyboard button')).transitionDuration,
     overflow: () => {
       const de = document.documentElement;
       const wide = [...document.querySelectorAll('body *')].filter((e) => {
@@ -379,6 +396,10 @@ async function checkLayout(browserPort, info, problems) {
   await sleep(200);
   info.mobile = await cdp.eval('__v.overflow()');
   info.mobile_shot = await shot(cdp, 'mobile');
+  // Control: with motion allowed the keyboard must have a real CSS transition,
+  // otherwise the reduced-motion assertion below proves nothing.
+  info.liveTransition = await cdp.eval('__v.liveTransition()');
+  if (info.liveTransition === '0s') problems.push('control: no CSS transition with motion allowed');
   if (info.mobile.scrollWidth > info.mobile.clientWidth + 1)
     problems.push(`narrow viewport overflows horizontally: ${info.mobile.scrollWidth} > ${info.mobile.clientWidth}`);
   if (info.mobile.wide.length) problems.push(`narrow viewport overflow outside scrollable stages: ${JSON.stringify(info.mobile.wide.slice(0, 4))}`);
@@ -389,13 +410,62 @@ async function checkLayout(browserPort, info, problems) {
   info.reduced = {
     matches: await reduced.cdp.eval("matchMedia('(prefers-reduced-motion: reduce)').matches"),
     animations: await reduced.cdp.eval('__v.transitions()'),
-    cardTransition: await reduced.cdp.eval("getComputedStyle(document.querySelector('#card-view svg') ?? document.body).transitionDuration"),
+    cardTransition: await reduced.cdp.eval('__v.liveTransition()'),
   };
   if (!info.reduced.matches) problems.push('prefers-reduced-motion did not emulate');
   if (info.reduced.animations.length) problems.push(`reduced motion still ran animations: ${JSON.stringify(info.reduced.animations)}`);
   if (info.reduced.cardTransition !== '0s') problems.push(`reduced motion card transition is ${info.reduced.cardTransition}`);
   await closeRoom(browserPort, reduced.cdp, reduced.target);
 }
+
+// ---- negative controls: prove each assertion class actually bites ----
+// Every mutation MUST change the served file (asserted) and MUST make the
+// matching check report a problem whose text contains the marker.
+function mutated(file, pairs) {
+  let text = readFileSync(join(site, file), 'utf8');
+  for (const [from, to] of pairs) {
+    if (!text.includes(from)) fail(`self-check mutation for ${file} did not match: ${from}`);
+    text = text.replace(from, to);
+  }
+  return text;
+}
+const MUTATIONS = [
+  { name: 'keypunch typing', file: 'punch/room.js', check: 'keypunch', marker: 'COL 06/80',
+    body: () => mutated('punch/room.js', [['  function pressKey(ch) {', '  function pressKey(ch) { return; // SELF-CHECK']]) },
+  { name: 'batch return code', file: 'punch/room-model.js', check: 'keypunch', marker: 'expected RC=0000',
+    body: () => mutated('punch/room-model.js', [['    returnCode = state.returnCode;', '    returnCode = 8; // SELF-CHECK']]) },
+  { name: 'syntax diagnostics', file: 'punch/room-model.js', check: 'keypunch', marker: 'structured CARD/COL diagnostics',
+    body: () => mutated('punch/room-model.js', [["  const notes = (result?.diagnostics ?? []).map((d) =>", "  return 'No diagnostics.'; // SELF-CHECK\n  const notes = (result?.diagnostics ?? []).map((d) =>"]]) },
+  { name: 'step debugger', file: 'punch/room-model.js', check: 'keypunch', marker: 'Step did not advance steps',
+    body: () => mutated('punch/room-model.js', [["  function step() {\n    if (!debuggerJob)", "  function step() {\n    if (debuggerJob) return debuggerJob.state(); // SELF-CHECK\n    if (!debuggerJob)"]]) },
+  { name: 'exports', file: 'punch/room.js', check: 'exports', marker: 'a download was not offered',
+    body: () => mutated('punch/room.js', [["$(`export-${kind}`).addEventListener('click', () => exportPrintout(kind));", "$(`export-${kind}`).addEventListener('click', () => {}); // SELF-CHECK"]]) },
+  { name: 'mobile overflow', file: 'punch/punch.css', check: 'layout', marker: 'overflows horizontally',
+    body: () => mutated('punch/punch.css', [['@media (prefers-reduced-motion: reduce)', "body { min-width: 900px !important; } /* SELF-CHECK */\n@media (prefers-reduced-motion: reduce)"]]) },
+  { name: 'reduced motion', file: 'punch/punch.css', check: 'layout', marker: 'reduced motion card transition',
+    body: () => mutated('punch/punch.css', [['@media (prefers-reduced-motion: reduce) {\n  *, *::before, *::after { transition: none !important; animation: none !important; }\n}', '/* SELF-CHECK: reduced-motion rule removed */']]) },
+];
+
+async function runSelfChecks(browserPort) {
+  const results = [];
+  for (const m of MUTATIONS) {
+    const problems = [];
+    overrides.set(m.file, m.body());
+    const info = {};
+    try {
+      if (m.check === 'exports') await checkExports(browserPort, info, problems);
+      else if (m.check === 'keypunch') await checkKeypunch(browserPort, info, problems);
+      else await checkLayout(browserPort, info, problems);
+    } finally { overrides.delete(m.file); }
+    const hit = problems.some((p) => p.includes(m.marker));
+    results.push({ name: m.name, detected: hit, marker: m.marker, problems: problems.slice(0, 3),
+      observed: { diagnostics: info.syntax?.diagnostics, col: info.typed?.col, exports: info.exports?.kinds,
+        mobile: info.mobile?.scrollWidth, cardTransition: info.reduced?.cardTransition } });
+    if (!hit) fail(`self-check: ${m.name} mutation was not detected (expected ${JSON.stringify(m.marker)}, saw ${JSON.stringify(problems.slice(0, 3))}; observed ${JSON.stringify(results.at(-1).observed)})`);
+  }
+  infoSelfCheck.push(...results);
+}
+const infoSelfCheck = [];
 
 mkdirSync(outDir, { recursive: true });
 let failed = false;
@@ -410,10 +480,16 @@ try {
   console.log('== punch/');
   console.log('  ' + JSON.stringify(info));
   if (problems.length) { failed = true; for (const p of problems) console.log('  FAIL: ' + p); } else console.log('  PASS');
+  if (selfCheck) {
+    await Promise.race([runSelfChecks(port), sleep(180000).then(() => fail('self-check timed out'))]);
+    console.log('== punch/ negative controls');
+    for (const r of infoSelfCheck) console.log(`  ${r.detected ? 'BITES' : 'VACUOUS'} ${r.name}`);
+    console.log(`  ${infoSelfCheck.length} mutations, all detected`);
+  }
 } catch (err) {
   failed = true;
   console.log('FAIL: ' + err.message);
 }
-cleanup();
+await finish();
 console.log(failed ? 'verify_web_punch: FAILED' : 'verify_web_punch: all checks passed');
 process.exit(failed ? 1 : 0);

@@ -258,7 +258,7 @@ export function createRoomModel({ deck = createDeck(), now = () => 0 } = {}) {
     present(state);
     queueNewLines();
     jobStatus = state.status === 'error' ? 'error' : 'done';
-    say(`Job submitted: ${state.status}, RC=${state.returnCodeText}.`);
+    say(`Job submitted: ${state.status}, ${state.returnCodeText}.`);
     return state;
   }
 

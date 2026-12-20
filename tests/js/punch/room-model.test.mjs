@@ -230,8 +230,45 @@ test('submitting a good deck leaves the step debugger ready', () => {
   assert.equal(model.loadText(lines.join('\n') + '\n', 'small'), true);
   model.submit();
   assert.equal(model.state().jobStatus, 'paused');
-  assert.equal(model.step().steps, 1);
-  assert.ok(model.state().currentCard >= 1);
+  // submit() selects the first source card but has not executed a statement;
+  // stepping must advance both the statement count and the highlighted card.
+  const afterSubmit = model.state();
+  assert.equal(afterSubmit.steps, 0);
+  assert.equal(afterSubmit.currentCard, 1);
+  assert.ok(afterSubmit.sourceCard?.text.includes('I=1'),
+    `submitted card highlight is the first source card: ${afterSubmit.sourceCard?.text}`);
+  const s1 = model.step();
+  assert.equal(s1.steps, 1);
+  assert.equal(model.state().currentCard, 1);
+  model.step();
+  const stepped = model.state();
+  assert.equal(stepped.steps, 2);
+  assert.equal(stepped.currentCard, 2);
+  assert.ok(stepped.sourceCard?.text, 'the next source card is highlighted after stepping');
+  assert.equal(stepped.sourceCard.number, 2);
+  assert.ok(stepped.sourceCard.text.includes('J=2'),
+    `highlighted card is the second source card: ${stepped.sourceCard.text}`);
+  model.step();
+  const third = model.state();
+  assert.equal(third.steps, 3);
+  assert.equal(third.jobStatus, 'done');
+  assert.equal(third.currentCard, 0, 'the finished job clears the card highlight');
+});
+
+test('a run failure reports the return code once, without an RC= prefix', () => {
+  const model = createRoomModel();
+  const lines = [
+    '      XNOT A STATEMENT'.padEnd(72, ' ') + '00000001',
+    '      END'.padEnd(72, ' ') + '00000002',
+  ];
+  assert.equal(model.loadText(lines.join('\n') + '\n', 'broken'), true);
+  model.submit();
+  assert.equal(model.state().message, 'Job failed: RC=0008.');
+  model.run();
+  assert.equal(model.state().message, 'Job submitted: error, RC=0008.',
+    'the run message must not invent a second "RC=" (regression: "RC=RC=0008")');
+  assert.equal((model.state().message.match(/RC=/g) ?? []).length, 1);
+  assert.equal(model.state().returnCodeText, 'RC=0008');
 });
 
 test('setMode and loadSample drive the same model state', () => {
