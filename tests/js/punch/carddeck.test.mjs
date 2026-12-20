@@ -205,17 +205,78 @@ test('parseDeckText accepts LF and CRLF, pads short lines and round-trips', () =
   assert.deepEqual(parseDeckText('\n'), []);
 });
 
-test('parseDeckText reports line/column for unsupported chars and long lines', () => {
-  const bad = parseDeckText('AB\x00C\n');
+test('parseDeckText reports structured line/column diagnostics and rejects invalid decks', () => {
+  const bad = parseDeckText('AB\x00C\n', { dryRun: true });
   assert.equal(bad.diagnostics.length, 1);
   assert.deepEqual(
-    { line: bad.diagnostics[0].line, column: bad.diagnostics[0].column, char: bad.diagnostics[0].char },
-    { line: 1, column: 3, char: '\x00' },
+    {
+      code: bad.diagnostics[0].code,
+      line: bad.diagnostics[0].line,
+      column: bad.diagnostics[0].column,
+      char: bad.diagnostics[0].char,
+    },
+    { code: 'unsupported-char', line: 1, column: 3, char: '\x00' },
   );
-  assert.throws(() => parseDeckText('X'.repeat(81)), /81|80|column/i);
+  // The safe default mirrors exportDeckText: never drop a bad line silently.
+  assert.throws(() => parseDeckText('A~Z\n'), (err) => {
+    assert.match(err.message, /line 1/i);
+    assert.equal(err.diagnostics[0].code, 'unsupported-char');
+    assert.equal(err.diagnostics[0].column, 2);
+    return true;
+  });
+  assert.throws(() => parseDeckText('AB~C\n', { truncate: true }), /unsupported|line 1/i);
+  assert.throws(() => parseDeckText('X'.repeat(81)), (err) => {
+    assert.equal(err.diagnostics[0].code, 'line-too-long');
+    assert.match(err.message, /81|80|column/i);
+    return true;
+  });
   assert.equal(parseDeckText('X'.repeat(81), { truncate: true })[0].text, 'X'.repeat(80));
   assert.equal(parseDeckText('ab\n')[0].text[0], 'A');
-  assert.equal(parseDeckText('ab\n', { strict: true }).diagnostics.length, 2);
+  assert.equal(parseDeckText('ab\n', { strict: true, dryRun: true }).diagnostics.length, 2);
+  // Explicit opt-in still allows a caller to skip bad lines.
+  assert.deepEqual(parseDeckText('GOOD\nA~Z\n', { skipInvalid: true }).map((c) => c.text[0]), ['G']);
+});
+
+test('deck indexes are validated before splice: delete rejects negative and fractional indexes', () => {
+  const deck = createDeck();
+  deck.insert(createCard({ id: 1, text: 'A' }));
+  deck.insert(createCard({ id: 2, text: 'B' }));
+  deck.insert(createCard({ id: 3, text: 'C' }));
+  assert.throws(() => deck.delete(-1), /no card at index -1/);
+  assert.throws(() => deck.delete(1.5), /no card at index 1.5/);
+  assert.deepEqual(deck.deckCards().map((c) => c.text[0]), ['A', 'B', 'C']);
+  assert.equal(deck.delete(2).text[0], 'C');
+  assert.deepEqual(deck.deckCards().map((c) => c.text[0]), ['A', 'B']);
+});
+
+test('restore rejects negative, fractional and out-of-range insertion slots', () => {
+  const deck = createDeck();
+  deck.insert(createCard({ id: 1, text: 'A' }));
+  const card = createCard({ id: 9, text: 'B' });
+  assert.throws(() => deck.restore(card, -1), /no card slot/);
+  assert.throws(() => deck.restore(card, 1.5), /no card slot/);
+  assert.throws(() => deck.restore(card, 50), /no card slot/);
+  assert.deepEqual(deck.deckCards().map((c) => c.text[0]), ['A']);
+  assert.equal(deck.restore(card, 1).text[0], 'B');
+  assert.deepEqual(deck.deckCards().map((c) => c.text[0]), ['A', 'B']);
+});
+
+test('createCard rejects a partial punch array instead of ignoring it', () => {
+  assert.throws(() => createCard({ id: 1, text: 'A', punches: [[12, 1]] }), /80 columns/);
+  assert.equal(createCard({ id: 1, text: 'A' }).text[0], 'A');
+});
+
+test('typeChar and dup punch exactly one character per key depression', () => {
+  const deck = createDeck();
+  deck.feed();
+  assert.throws(() => deck.typeChar('AB'), /one character/);
+  assert.throws(() => deck.typeChar(''), /one character/);
+  assert.equal(deck.state().column, 0);
+  assert.equal(deck.current().text.trim(), '');
+  deck.typeChar('A');
+  assert.equal(deck.state().column, 1);
+  assert.throws(() => deck.typeChar(7), /one character/);
+  assert.equal(deck.current().text[0], 'A');
 });
 
 test('JSON snapshot round-trips cards, scrap and sequence counters', () => {

@@ -11,9 +11,10 @@ export { CARD_COLUMNS };
 /** A fresh 80-column card. `sequence` defaults to its id, zero padded. */
 export function createCard({ id = 1, text = '', sequence, createdAtSeq = 0, dirty = false, punches } = {}) {
   const body = text.padEnd(CARD_COLUMNS, ' ').slice(0, CARD_COLUMNS);
-  const cells = punches && punches.length === CARD_COLUMNS
-    ? punches.map((rows) => [...rows])
-    : encodeCard(body);
+  if (punches !== undefined && (!Array.isArray(punches) || punches.length !== CARD_COLUMNS)) {
+    throw new Error(`a card needs ${CARD_COLUMNS} columns of punches`);
+  }
+  const cells = punches ? punches.map((rows) => [...rows]) : encodeCard(body);
   return {
     id,
     text: decodeCard(cells),
@@ -61,16 +62,22 @@ export function createDeck(snapshot = null) {
     return active;
   };
 
+  const validIndex = (index, allowEnd = false) =>
+    Number.isInteger(index) && index >= 0 && index <= (allowEnd ? cards.length : cards.length - 1);
+
   const needCard = (index) => {
-    if (!Number.isInteger(index) || index < 0 || index >= cards.length) {
+    if (!validIndex(index)) {
       throw new Error(`no card at index ${index}`);
     }
     return cards[index];
   };
 
   function punchAt(card, col, ch) {
+    // One key depression punches exactly one column. Reject strings that are
+    // not one character instead of silently taking their first character.
+    const rows = encodeChar(ch);
     if (card.punches[col].length > 0 && card.text[col] !== ' ') card.dirty = true;
-    card.punches[col] = encodeCard(ch)[0];
+    card.punches[col] = rows;
     card.text = decodeCard(card.punches);
   }
 
@@ -174,15 +181,19 @@ export function createDeck(snapshot = null) {
       return card;
     },
     delete(index = selected) {
+      // splice() treats -1 as "last element", so validate before calling it.
+      needCard(index);
       const [card] = cards.splice(index, 1);
-      if (!card) throw new Error(`no card at index ${index}`);
       scrap.push(card);
       if (selected >= cards.length) selected = Math.max(0, cards.length - 1);
       return card;
     },
     restore(card, index) {
-      const restored = createCard(card);
       const at = index === undefined ? cards.length : index;
+      // Insertion may target one slot past the end, but never a negative,
+      // fractional or far-out index: splice() would silently misplace it.
+      if (!validIndex(at, true)) throw new Error(`no card slot at index ${at}`);
+      const restored = createCard(card);
       cards.splice(at, 0, restored);
       const scrapIndex = scrap.findIndex((c) => c.id === restored.id);
       if (scrapIndex !== -1) scrap.splice(scrapIndex, 1);
@@ -206,6 +217,7 @@ function diagnosticsForLine(line, lineNo, options) {
   if (text.length > CARD_COLUMNS) {
     if (!options.truncate) {
       return [{
+        code: 'line-too-long',
         line: lineNo,
         column: CARD_COLUMNS + 1,
         char: text[CARD_COLUMNS],
@@ -218,7 +230,13 @@ function diagnosticsForLine(line, lineNo, options) {
     try {
       encodeChar(text[i], options);
     } catch {
-      diagnostics.push({ line: lineNo, column: i + 1, char: text[i], message: `unsupported IBM 029 character: ${text[i]}` });
+      diagnostics.push({
+        code: 'unsupported-char',
+        line: lineNo,
+        column: i + 1,
+        char: text[i],
+        message: `unsupported IBM 029 character: ${text[i]}`,
+      });
     }
   }
   return diagnostics;
@@ -242,7 +260,13 @@ export function exportDeckText(cardList, options = {}) {
   return lines.length ? `${lines.join('\n')}\n` : '';
 }
 
-/** Parse a .deck (`cards-80`) text. Returns cards plus `diagnostics`. */
+/**
+ * Parse a .deck (`cards-80`) text. Returns cards with a non-enumerable
+ * `diagnostics` array. By default an invalid line throws with those
+ * diagnostics attached, matching `exportDeckText`: silently dropping a line
+ * would import a partial deck. `dryRun` collects diagnostics without throwing
+ * (and without returning cards); `skipInvalid` explicitly drops bad lines.
+ */
 export function parseDeckText(text, options = {}) {
   if (typeof text !== 'string') throw new TypeError('parseDeckText expects a string');
   const body = text.replace(/\r\n/g, '\n');
@@ -252,10 +276,15 @@ export function parseDeckText(text, options = {}) {
   rawLines.forEach((line, index) => {
     const found = diagnosticsForLine(line, index + 1, options);
     diagnostics.push(...found);
-    if (found.some((d) => /^line has/.test(d.message)) && !options.truncate) {
-      throw new Error(`line ${index + 1}: ${found[0].message}`);
+    if (found.length) {
+      if (!options.dryRun && !options.skipInvalid) {
+        const err = new Error(`line ${index + 1}: ${found[0].message}`);
+        err.diagnostics = found;
+        throw err;
+      }
+      // dryRun and skipInvalid both leave the offending line out of the deck.
+      return;
     }
-    if (found.length && !options.dryRun) return;
     const bodyLine = line.replace(/\r$/, '').slice(0, CARD_COLUMNS).padEnd(CARD_COLUMNS, ' ');
     cards.push(createCard({ id: index + 1, text: bodyLine, createdAtSeq: index + 1 }));
   });

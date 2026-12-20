@@ -69,7 +69,12 @@ prose in `hollerith.js`, `carddeck.js` and this file were written from those pub
   CRLF is accepted on import, short lines pad with spaces. **Not verified:** this is the room's
   plain-text interchange format, not a IBM card format. `dmk` lists `cards-80` as a
   `source_deck` format in `docs/SPEC-V2.md` section 9; the exact line ending and padding rules
-  here are this cut's choice.
+  here are this cut's choice. Import rejects an invalid line by default rather than silently
+  dropping it; `dryRun` (collect diagnostics) and `skipInvalid` (explicitly drop bad lines) are
+  **not verified** room options, not hardware behaviour.
+- Index validation and single-character key presses: **not verified** room rules. `delete`
+  and `restore` reject negative, fractional and out-of-range indexes instead of letting
+  `splice()` wrap or clamp them; `typeChar` rejects anything but a one-character string.
 - Keypunch lifecycle: typing advances one column and stops at column 80; overpunching an
   already-punched column or backing up spoils the card; SKIP moves without punching; DUP copies
   the next column from the preceding card; RELEASE commits the card. Read: IBM 29 manual,
