@@ -141,6 +141,8 @@ The physical facts below are already cited above; the rest are this cut's own ch
   keyboard/operation sections described above ("Skipping", "Duplication", "Error Correction-Normal").
   REG is used here as carriage-return-to-column-1; the exact modern label is **not verified**.
 - Source editor ruler `1-5 LABEL | 6 CONT | 7-72 STATEMENT | 73-80 SEQ`: the fixed-form field positions
-  cited above; the glyphs `L`, `|`, `S` and sequence digits are **not verified** room notation.
+  cited above; the glyphs `L`, `|`, `S` are **not verified** room notation. The eight digits in columns 73-80 are
+  position markers across the sequence field, not the five-digit sequence numbers the deck emits (`00001` in
+  `carddeck.js`); the ruler marks field coverage, not values.
 - 44 px minimum button hit targets and reduced-motion transition off: **not verified** accessibility
   choices following current web practice, not period hardware.

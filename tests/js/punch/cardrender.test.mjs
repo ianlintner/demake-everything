@@ -79,6 +79,21 @@ test('view model marks holes, pointer, dirty stamp and the corner cut', () => {
   assert.equal(spoiled.stamp, 'SPOILED');
 });
 
+test('the renderer validates ids and pointer columns before writing SVG attributes', () => {
+  const card = createCard({ id: 7, text: 'OK' });
+  const svg = renderCardSvg(card, { columnOneBased: 1 }, { ariaLabel: 'card "7" <ok>' });
+  assert.match(svg, /aria-label="card &quot;7&quot; &lt;ok&gt;"/);
+  assert.doesNotMatch(svg, /<script|onload=/);
+  for (const column of [0, 81, 1.5, '1" onload="evil()', NaN]) {
+    assert.throws(() => buildCardViewModel(card, { columnOneBased: column }), /column/, String(column));
+  }
+  for (const id of [0, -1, 1.5, '1"', NaN]) {
+    assert.throws(() => buildCardViewModel({ ...card, id }), /card id/, String(id));
+  }
+  // A missing pointer is allowed (null means no card in the punch).
+  assert.doesNotMatch(renderCardSvg(card), /punch-pointer/);
+});
+
 test('the source editor ruler names the fixed Fortran fields', () => {
   const ruler = sourceEditorRuler();
   assert.equal(ruler.length, 80);
@@ -97,7 +112,8 @@ test('the SVG has a cut corner, crisp holes, pointer, stamp and no external asse
   deck.backspace();
   const svg = renderCardSvg(deck.current(), deck.state());
   assert.match(svg, /^<svg class="punch-card-svg is-dirty"/);
-  assert.match(svg, /class="punch-stock" d="M2,0/); // corner cut starts 26px inside the left inset
+  // The corner cut starts at CARD_INSET - CARD_CORNER_CUT, not a magic "2".
+  assert.match(svg, new RegExp(`class="punch-stock" d="M${CARD_INSET - CARD_CORNER_CUT},0`));
   assert.match(svg, /data-row="12" data-col="1"/);
   assert.match(svg, /class="punch-pointer dirty" data-col="1"/);
   assert.match(svg, /class="punch-stamp"[^>]*>SPOILED<\/text>/);

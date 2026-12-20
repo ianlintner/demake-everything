@@ -1,16 +1,15 @@
 // Punch room view: the only module (with main.js) allowed to touch the DOM.
-// It owns no clock; every action is a direct event handler. Core state lives
-// in carddeck.js; card pixels come from the pure cardrender.js view model.
+// All decisions live in the DOM-free room-model.js; this file just paints its
+// state and forwards events, so both input modes feed the same deck.
 
-import { createDeck, createCard, exportDeckText, parseDeckText } from './carddeck.js';
+import { createDeck } from './carddeck.js';
+import { createRoomModel } from './room-model.js';
 import { renderCardSvg, sourceEditorRuler } from './cardrender.js';
-import { SAMPLES, sampleDeckText } from './samples.js';
-import { runJob } from './batch.js';
 
 const $ = (id) => document.getElementById(id);
 const trimPreview = (text) => (text ?? '').trim().slice(0, 46) || '(blank card)';
 
-export function createRoom({ doc = document, deck = createDeck() } = {}) {
+export function createRoom({ doc = document, deck = createDeck(), model = createRoomModel({ deck }) } = {}) {
   const el = {
     cardView: $('card-view'), stageEmpty: $('stage-empty'), stage: $('card-stage'),
     col: $('col-readout'), condition: $('condition-readout'), cardNo: $('card-readout'),
@@ -21,19 +20,13 @@ export function createRoom({ doc = document, deck = createDeck() } = {}) {
     modeKey: $('mode-keypunch'), modeEditor: $('mode-editor'),
     keyboard: $('keyboard'),
   };
-  let mode = 'keypunch';
   let syncing = false;
-  let lastSample = SAMPLES[0].id;
 
-  const say = (text, error = false) => {
-    el.message.textContent = text;
-    el.message.classList.toggle('is-error', error);
-  };
-
+  // The renderer validates and escapes every value it interpolates into SVG;
+  // no deck text is ever inserted raw into this div.
   function refreshCard(fed = false) {
-    const card = deck.current();
-    const state = deck.state();
-    if (!card) {
+    const s = model.state();
+    if (!s.activeCard || !s.hasCard) {
       el.cardView.replaceChildren();
       el.stageEmpty.hidden = false;
       el.col.textContent = 'COL --/80';
@@ -43,19 +36,17 @@ export function createRoom({ doc = document, deck = createDeck() } = {}) {
       return;
     }
     el.stageEmpty.hidden = true;
-    // renderCardSvg escapes every card character and label; no deck text is
-    // ever inserted raw, so this innerHTML is our own markup only.
-    el.cardView.innerHTML = renderCardSvg(card, state);
+    el.cardView.innerHTML = renderCardSvg(model.deck().current(), model.deck().state());
     if (fed) {
       el.cardView.classList.remove('is-fed');
       // Reading offsetWidth restarts the CSS feed animation.
       void el.cardView.offsetWidth;
       el.cardView.classList.add('is-fed');
     }
-    el.col.textContent = `COL ${String(state.columnOneBased).padStart(2, '0')}/80`;
-    el.cardNo.textContent = `CARD ${String(card.id).padStart(3, '0')}`;
-    el.condition.textContent = card.dirty ? 'SPOILED' : 'CLEAN';
-    el.condition.className = card.dirty ? 'condition-dirty' : 'condition-clean';
+    el.col.textContent = `COL ${String(s.columnOneBased).padStart(2, '0')}/80`;
+    el.cardNo.textContent = `CARD ${String(s.activeCard.id).padStart(3, '0')}`;
+    el.condition.textContent = s.activeCard.dirty ? 'SPOILED' : 'CLEAN';
+    el.condition.className = s.activeCard.dirty ? 'condition-dirty' : 'condition-clean';
   }
 
   function selectEditorLine(index) {
@@ -71,17 +62,15 @@ export function createRoom({ doc = document, deck = createDeck() } = {}) {
   }
 
   function refreshDeck() {
-    const cards = deck.deckCards();
-    const state = deck.state();
-    const stats = deck.stats();
-    el.statDeck.textContent = String(stats.cardsInDeck);
-    el.statPunched.textContent = String(stats.totalPunched);
-    el.statDisposed.textContent = String(stats.totalDisposed);
+    const s = model.state();
+    el.statDeck.textContent = String(s.stats.cardsInDeck);
+    el.statPunched.textContent = String(s.stats.totalPunched);
+    el.statDisposed.textContent = String(s.stats.totalDisposed);
     el.list.replaceChildren();
-    cards.forEach((card, index) => {
+    s.cards.forEach((card, index) => {
       const li = doc.createElement('li');
       li.dataset.index = String(index);
-      li.classList.toggle('is-selected', index === state.selected);
+      li.classList.toggle('is-selected', index === s.selected);
       const number = doc.createElement('span');
       number.className = 'card-no';
       number.textContent = String(index + 1).padStart(2, '0');
@@ -91,243 +80,146 @@ export function createRoom({ doc = document, deck = createDeck() } = {}) {
       preview.title = card.text;
       const seq = doc.createElement('span');
       seq.className = 'card-seq';
-      seq.textContent = card.sequence;
+      seq.textContent = model.deck().deckCards()[index].sequence;
       li.append(number, preview, seq);
       el.list.append(li);
     });
-    el.deckEmpty.hidden = cards.length > 0;
-    $('deck-up').disabled = cards.length === 0 || state.selected === 0;
-    $('deck-down').disabled = cards.length === 0 || state.selected >= cards.length - 1;
-    $('deck-delete').disabled = cards.length === 0;
-    $('deck-clear').disabled = cards.length === 0;
+    el.deckEmpty.hidden = s.cards.length > 0;
+    $('deck-up').disabled = s.cards.length === 0 || s.selected === 0;
+    $('deck-down').disabled = s.cards.length === 0 || s.selected >= s.cards.length - 1;
+    $('deck-delete').disabled = s.cards.length === 0;
+    $('deck-clear').disabled = s.cards.length === 0;
   }
 
-  // Source editor text is the whole deck, one 80-column line per card.
-  function deckText() {
-    return exportDeckText(deck.deckCards());
-  }
-
+  let lastPunchedText = null;
   function refreshEditor() {
     if (syncing) return;
+    const text = model.deckText();
+    // Do not overwrite the operator's in-progress editor text after a parse
+    // error; the editor is the source of truth while it has focus.
+    if (text === lastPunchedText || doc.activeElement === el.editor) return;
     syncing = true;
     try {
-      el.editor.value = deckText();
+      lastPunchedText = text;
+      el.editor.value = text;
+      model.setEditorText(text);
     } finally {
       syncing = false;
     }
   }
 
-  function refresh() {
-    refreshCard();
-    refreshDeck();
-    refreshEditor();
-  }
-
-  function modeTo(next) {
-    mode = next;
-    const keypunch = mode === 'keypunch';
-    el.modeKey.setAttribute('aria-pressed', String(keypunch));
-    el.modeEditor.setAttribute('aria-pressed', String(!keypunch));
-    el.editorPanel.hidden = keypunch;
-    if (!keypunch) refreshEditor();
-  }
-
-  function afterKeypunchChange(fed = false) {
+  function refresh(fed = false) {
     refreshCard(fed);
     refreshDeck();
     refreshEditor();
+    const s = model.state();
+    el.message.textContent = s.message;
+    el.message.classList.toggle('is-error', s.messageError);
+    el.diagnostics.textContent = s.diagnostics;
+    el.printer.textContent = s.printerPreview;
+    const keypunch = s.mode === 'keypunch';
+    el.modeKey.setAttribute('aria-pressed', String(keypunch));
+    el.modeEditor.setAttribute('aria-pressed', String(!keypunch));
+    el.editorPanel.hidden = keypunch;
   }
 
   function pressKey(ch) {
-    if (!deck.state().hasCard) deck.feed();
-    try {
-      deck.typeChar(ch);
-      const button = el.keyboard.querySelector(`button[data-key="${CSS.escape(ch)}"]`);
-      if (button) {
-        button.classList.add('is-struck');
-        setTimeout(() => button.classList.remove('is-struck'), 110);
-      }
-      afterKeypunchChange();
-    } catch (err) {
-      say(err.message, true);
+    const before = model.state().activeCard?.text;
+    if (!model.pressKey(ch)) { refresh(); return; }
+    refresh();
+    if (before === model.state().activeCard?.text) return;
+    const button = el.keyboard.querySelector(`button[data-key="${CSS.escape(ch)}"]`);
+    if (button) {
+      button.classList.add('is-struck');
+      setTimeout(() => button.classList.remove('is-struck'), 110);
     }
-  }
-
-  const actions = {
-    feed: () => { deck.feed(); afterKeypunchChange(true); say('Card fed into the punch.'); },
-    'new-card': () => { deck.newCard(); afterKeypunchChange(true); say('New card in the punch.'); },
-    release: () => {
-      if (!deck.state().hasCard) { say('No card in the punch.', true); return; }
-      const card = deck.release();
-      afterKeypunchChange(true);
-      say(card.dirty ? 'Spoiled card released to the scrap hopper.' : `Card ${card.id} released to the deck.`);
-    },
-    reg: () => {
-      // REG: register/reset the carriage to column 1 (a 029 carriage-return key).
-      if (!deck.state().hasCard) { say('No card in the punch.', true); return; }
-      deck.skip(0);
-      refreshCard();
-      say('Carriage registered to column 1.');
-    },
-    dup: () => {
-      try {
-        if (!deck.state().hasCard) deck.feed();
-        deck.dup();
-        afterKeypunchChange();
-      } catch (err) { say(err.message, true); }
-    },
-    skip: () => {
-      if (!deck.state().hasCard) { say('No card in the punch.', true); return; }
-      deck.skip();
-      refreshCard();
-      say('Skipped to column 80.');
-    },
-    backspace: () => {
-      if (!deck.state().hasCard) { say('No card in the punch.', true); return; }
-      deck.backspace();
-      afterKeypunchChange();
-    },
-  };
-
-  function loadText(text, label) {
-    try {
-      const cards = parseDeckText(text);
-      if (cards.length === 0) throw new Error('no cards in that deck');
-      const next = createDeck({ cards, nextId: cards.length + 1, seq: cards.length, selected: 0 });
-      // Swap the core instance in place so external holders see the new deck.
-      replaceDeck(next);
-      afterKeypunchChange(true);
-      say(`Loaded ${label}: ${cards.length} cards.`);
-      if (cards.diagnostics.length) say(`Loaded with ${cards.diagnostics.length} diagnostic(s).`, true);
-      return true;
-    } catch (err) {
-      say(err.message, true);
-      return false;
-    }
-  }
-
-  // Deck order, selection and card contents are moved onto the existing deck
-  // instance so callers holding it (window.__dmkPunch) keep the same object.
-  let replaceDeck = (next) => { deck = next; };
-
-  function editorChanged() {
-    if (syncing) return;
-    let cards;
-    try {
-      cards = parseDeckText(el.editor.value);
-    } catch (err) {
-      const detail = err.diagnostics?.[0];
-      say(detail ? `Line ${detail.line}, column ${detail.column}: ${detail.message}` : err.message, true);
-      return;
-    }
-    const next = createDeck({ cards, nextId: cards.length + 1, seq: cards.length, selected: 0 });
-    replaceDeck(next);
-    refreshCard();
-    refreshDeck();
-    say(`Re-punched ${cards.length} card(s) from the editor.`);
-  }
-
-  function submit() {
-    const text = deckText();
-    if (!text.trim()) { say('Nothing to submit: the deck is empty.', true); return; }
-    let result;
-    try {
-      result = runJob(text);
-    } catch (err) {
-      el.diagnostics.textContent = `JOB ABORTED: ${err.message}`;
-      el.printer.textContent = '';
-      return;
-    }
-    const notes = (result.diagnostics ?? []).map((d) =>
-      `${String(d.severity ?? 'note').toUpperCase()} CARD ${d.cardNumber ?? d.cardIndex ?? '-'} `
-      + `COL ${d.column ?? '-'}: ${d.message}`).join('\n');
-    el.diagnostics.textContent = notes || (result.status === 'error' ? 'Job failed.' : 'No diagnostics.');
-    el.printer.textContent = (result.lines ?? []).map((line) => line.text).join('\n')
-      + `\n\nRC=${String(result.returnCode).padStart(4, '0')}  CARDS READ: ${result.cardsRead}`;
-    say(`Job submitted: ${result.status}, RC=${result.returnCode}.`);
   }
 
   function wire() {
-    el.modeKey.addEventListener('click', () => modeTo('keypunch'));
-    el.modeEditor.addEventListener('click', () => modeTo('editor'));
+    el.modeKey.addEventListener('click', () => { model.setMode('keypunch'); refresh(); });
+    el.modeEditor.addEventListener('click', () => { model.setMode('editor'); refresh(); });
     el.keyboard.addEventListener('click', (event) => {
       const button = event.target.closest('button[data-key]');
       if (button) pressKey(button.dataset.key);
     });
-    for (const button of document.querySelectorAll('.action-bar button[data-action]')) {
-      button.addEventListener('click', () => actions[button.dataset.action]?.());
+    for (const button of doc.querySelectorAll('.action-bar button[data-action]')) {
+      button.addEventListener('click', () => {
+        model.action(button.dataset.action);
+        refresh(true);
+      });
     }
     el.list.addEventListener('click', (event) => {
       const li = event.target.closest('li[data-index]');
       if (!li) return;
       const index = Number(li.dataset.index);
-      deck.select(index);
-      refreshCard();
-      refreshDeck();
-      if (mode === 'editor' && index < deck.deckCards().length) selectEditorLine(index);
+      model.deck().select(index);
+      refresh();
+      if (model.state().mode === 'editor' && index < model.state().cards.length) selectEditorLine(index);
     });
     $('deck-up').addEventListener('click', () => {
-      const i = deck.state().selected;
-      if (i > 0) { deck.reorder(i, i - 1); refresh(); }
+      const i = model.state().selected;
+      if (i > 0) { model.deck().reorder(i, i - 1); refresh(); }
     });
     $('deck-down').addEventListener('click', () => {
-      const i = deck.state().selected;
-      if (i < deck.deckCards().length - 1) { deck.reorder(i, i + 1); refresh(); }
+      const i = model.state().selected;
+      if (i < model.state().cards.length - 1) { model.deck().reorder(i, i + 1); refresh(); }
     });
     $('deck-delete').addEventListener('click', () => {
-      if (deck.deckCards().length) { deck.delete(); afterKeypunchChange(); say('Card moved to the scrap bin.'); }
+      if (model.state().cards.length) { model.deck().delete(); refresh(); }
     });
     $('deck-clear').addEventListener('click', () => {
-      let n = deck.deckCards().length;
-      while (n > 0) { deck.delete(n - 1); n -= 1; }
-      afterKeypunchChange();
-      say('Deck cleared to the scrap bin.');
+      let n = model.state().cards.length;
+      while (n > 0) { model.deck().delete(n - 1); n -= 1; }
+      refresh();
     });
-    for (const sample of SAMPLES) {
+    for (const sample of model.samples) {
       const option = doc.createElement('option');
       option.value = sample.id;
       option.textContent = `${sample.name} - ${sample.title}`;
       el.sample.append(option);
     }
-    el.sample.value = lastSample;
+    el.sample.value = model.samples[0].id;
     $('sample-load').addEventListener('click', () => {
-      const id = el.sample.value;
-      lastSample = id;
-      loadText(sampleDeckText(id), id);
+      model.loadSample(el.sample.value);
+      refresh(true);
     });
     $('deck-import').addEventListener('change', async (event) => {
       const file = event.target.files?.[0];
       if (!file) return;
       try {
-        loadText(await file.text(), file.name);
-      } catch (err) { say(`Import failed: ${err.message}`, true); }
+        model.loadText(await file.text(), file.name);
+      } catch (err) { el.message.textContent = `Import failed: ${err.message}`; }
       event.target.value = '';
+      refresh(true);
     });
     $('deck-export').addEventListener('click', () => {
       try {
-        const text = deckText();
-        const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+        const url = URL.createObjectURL(new Blob([model.deckText()], { type: 'text/plain;charset=utf-8' }));
         const link = doc.createElement('a');
         link.href = url;
         link.download = 'deck.deck';
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        say('Exported deck.deck (local Blob, no network).');
-      } catch (err) { say(err.message, true); }
+        el.message.textContent = 'Exported deck.deck (local Blob, no network).';
+      } catch (err) { el.message.textContent = err.message; }
     });
-    el.editor.addEventListener('input', editorChanged);
+    el.editor.addEventListener('input', () => {
+      if (syncing) return;
+      model.setEditorText(el.editor.value);
+      model.editorChanged();
+      refresh();
+    });
     const syncSelection = () => {
-      if (mode !== 'editor' || syncing) return;
+      if (model.state().mode !== 'editor' || syncing) return;
       const line = editorLineAtSelection();
-      if (line >= 0 && line < deck.deckCards().length && line !== deck.state().selected) {
-        deck.select(line);
-        refreshCard();
-        refreshDeck();
+      if (line >= 0 && line < model.state().cards.length && line !== model.state().selected) {
+        model.deck().select(line);
+        refresh();
       }
     };
     el.editor.addEventListener('click', syncSelection);
     el.editor.addEventListener('keyup', syncSelection);
-    $('submit-job').addEventListener('click', submit);
+    $('submit-job').addEventListener('click', () => { model.submit(); refresh(); });
     // Build the keyboard once from compact row descriptions in the page.
     for (const row of el.keyboard.querySelectorAll('.keyrow')) {
       const keys = (row.dataset.keys ?? '').match(/&lt;|&gt;|[^]/g) ?? [];
@@ -344,41 +236,17 @@ export function createRoom({ doc = document, deck = createDeck() } = {}) {
     }
   }
 
-  function state() {
-    const s = deck.state();
-    const stats = deck.stats();
-    const card = deck.current();
-    return {
-      mode,
-      column: s.column,
-      columnOneBased: s.columnOneBased,
-      selected: s.selected,
-      hasCard: s.hasCard,
-      activeCard: card ? {
-        id: card.id, text: card.text, dirty: card.dirty,
-        sequence: card.sequence, punches: card.punches,
-      } : null,
-      cards: deck.deckCards().map((c) => ({ id: c.id, text: c.text, dirty: c.dirty })),
-      scrap: deck.scrapCards().length,
-      stats,
-      diagnostics: el.diagnostics.textContent,
-      printerPreview: el.printer.textContent,
-    };
-  }
-
-  wire();
   el.ruler.textContent = sourceEditorRuler();
-  modeTo('keypunch');
+  wire();
   refresh();
 
   return {
-    state,
-    deck: () => deck,
-    replaceDeck: (next) => { replaceDeck = (value) => { deck = value; }; replaceDeck(next); refresh(); },
+    state: model.state,
+    deck: model.deck,
     pressKey,
-    action: (name) => actions[name]?.(),
-    loadSample: (id) => { el.sample.value = id; lastSample = id; return loadText(sampleDeckText(id), id); },
-    submit,
-    setMode: modeTo,
+    action: (name) => { model.action(name); refresh(true); },
+    loadSample: (id) => { el.sample.value = id; const ok = model.loadSample(id); refresh(true); return ok; },
+    submit: () => { model.submit(); refresh(); },
+    setMode: (next) => { model.setMode(next); refresh(); },
   };
 }

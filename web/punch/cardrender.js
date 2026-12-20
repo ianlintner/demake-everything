@@ -57,6 +57,13 @@ const checkColumn = (column) => {
   }
 };
 
+// Ids and pointer columns are interpolated into SVG attributes. Validate
+// their integer shape at the view-model boundary so callers cannot inject
+// markup or trigger a geometry exception deep inside the renderer.
+const checkCardId = (id) => {
+  if (!Number.isInteger(id) || id < 1) throw new Error(`invalid card id ${id}`);
+};
+
 /** Centre of a one-based column, in SVG user units. */
 export function columnX(column) {
   checkColumn(column);
@@ -108,12 +115,15 @@ export function buildCardViewModel(card, state = {}) {
     }
   }
   const dirty = card.dirty === true;
+  const column = state?.columnOneBased ?? null;
+  if (column !== null) checkColumn(column);
+  if (card.id !== null && card.id !== undefined) checkCardId(card.id);
   return Object.freeze({
     cardId: card.id ?? null,
     sequence: card.sequence ?? '',
     text,
     holes: Object.freeze(holes),
-    activeColumn: state.columnOneBased ?? null,
+    activeColumn: column,
     dirty,
     stamp: dirty ? SPOILED_STAMP : '',
     cornerCut: card.cornerCut ?? 'upper-left',

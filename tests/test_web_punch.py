@@ -42,6 +42,18 @@ class TestLayout(unittest.TestCase):
         for banned in ("http://", "https://", "cdn."):
             self.assertNotIn(banned, page, banned)
 
+    def test_room_wires_every_element_it_looks_up(self) -> None:
+        # A missing id gives null at createRoom() time and breaks the whole
+        # page; check every static lookup against the shipped markup.
+        view = (WEB_PUNCH / "room.js").read_text(encoding="utf-8")
+        page = (WEB_PUNCH / "index.html").read_text(encoding="utf-8")
+        ids = set(re.findall(r"\$\('([^']+)'\)", view))
+        self.assertGreater(len(ids), 15)
+        for name in sorted(ids):
+            self.assertIn(f'id="{name}"', page, name)
+        for group in ("action-bar", "keyrow"):
+            self.assertIn(group, page)
+
     def test_sources_cite_the_figures(self) -> None:
         text = (WEB_PUNCH / "SOURCES.md").read_text(encoding="utf-8")
         for figure in ("80", "12", "zone", "corner", "64-character", "1-5", "73-80",
