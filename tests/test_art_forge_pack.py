@@ -287,6 +287,115 @@ class PackTests(unittest.TestCase):
                                              "artifacts": [{"format": "gb-dmg"}]})
 
 
+    def test_malformed_platform_mappings(self):
+        with self.assertRaises(ValueError):
+            resolve_pack_format({"display": "tilemap"})
+        with self.assertRaises(ValueError):
+            resolve_pack_format({"display": {"ui_paradigm": "tilemap"},
+                                 "artifacts": [None]})
+        with self.assertRaises(ValueError):
+            resolve_pack_format({"display": {"ui_paradigm": "tilemap"},
+                                 "artifacts": "gb-dmg"})
+        with self.assertRaises(ValueError):
+            pack_render(make_buffers(8, 8), "not-a-mapping", fmt="bitmap")
+
+    def test_gbc_16px_attr_is_row_major(self):
+        pf = platform(ui="tilemap", art="gb-cgb")
+        buffers = make_buffers(32, 32, fg=lambda x, y: x % 16 < 8)
+        art = pack_render(buffers, pf, tile_size=16)
+        # SNES-style cell-major subpalette list stays in [TL,TR,BL,BR] order,
+        # but the emitted GBC ATTR array must be row-major 8x8 (hardware map).
+        attr_start = art.c_header.index("static const uint8_t ART_ATTR[]")
+        attr_end = art.c_header.index("static const uint16_t ART_PAL[]")
+        attr_values = [int(v.strip().rstrip("U"), 16) for line in
+                       art.c_header[attr_start:attr_end].splitlines()
+                       for v in line.split("{")[-1].split("}")[0].split(",")
+                       if v.strip().startswith("0x")]
+        self.assertEqual(len(attr_values), 16)
+        ts = art.tile_subpalettes
+        self.assertEqual(attr_values, [ts[0], ts[0], ts[4], ts[4],
+                                       ts[4], ts[4], ts[0], ts[0],
+                                       ts[8], ts[8], ts[12], ts[12],
+                                       ts[12], ts[12], ts[8], ts[8]])
+
+
+    def test_gbc_16px_attr_distinct_subpalettes(self):
+        pf = platform(ui="tilemap", art="gb-cgb")
+        colors = []
+        for sp in range(4):
+            colors.append((0, 0, 0))
+            colors += [(100 * sp + v, 100 * sp + v, 100 * sp + v)
+                       for v in (20, 60, 100)]
+        pal = PaletteSpec("four-subpalettes", tuple(colors), transparent_index=0)
+        b = make_buffers(32, 32, fg=lambda x, y: True)
+        for y in range(32):
+            for x in range(32):
+                sp = (2 if y >= 16 else 0) + (1 if x >= 16 else 0)
+                b.rgb[y][x] = colors[4 * sp + 1]
+                b.grayscale[y][x] = 20 * sp + 20
+        art = pack_render(b, pf, tile_size=16, palette=pal,
+                          budgets=PackBudgets(max_colors=1000))
+        self.assertEqual(art.tile_subpalettes,
+                         [0] * 4 + [1] * 4 + [2] * 4 + [3] * 4)
+        attr_start = art.c_header.index("static const uint8_t ART_ATTR[]")
+        attr_end = art.c_header.index("static const uint16_t ART_PAL[]")
+        attr_values = [int(v.strip().rstrip("U"), 16) for line in
+                       art.c_header[attr_start:attr_end].splitlines()
+                       for v in line.split("{")[-1].split("}")[0].split(",")
+                       if v.strip().startswith("0x")]
+        self.assertEqual(attr_values, [0, 0, 1, 1, 0, 0, 1, 1,
+                                       2, 2, 3, 3, 2, 2, 3, 3])
+
+
+    def test_map_entry_count_and_warning(self):
+        pf = platform()
+        art = pack_render(make_buffers(16, 16), pf, tile_size=16)
+        self.assertEqual(art.total_cells, 1)
+        self.assertEqual(art.map_entry_count, len(art.tilemap_indices))
+        self.assertEqual(art.map_entry_count, 4)
+        self.assertEqual(len(art.tilemap_bytes), 4)
+        self.assertTrue(any("map_entry_count" in w for w in art.warnings))
+        plain = pack_render(make_buffers(16, 16), pf)
+        self.assertEqual(plain.map_entry_count, plain.total_cells)
+        self.assertFalse(any("map_entry_count" in w for w in plain.warnings))
+
+    def test_empty_or_malformed_text_buffers(self):
+        pf = platform(ui="text_grid")
+        pf["display"].update(columns=8, rows=4)
+        empty = make_buffers(0, 0)
+        with self.assertRaises(ValueError):
+            pack_render(empty, pf)
+        ragged = make_buffers(8, 8)
+        ragged.grayscale[0] = ragged.grayscale[0][:-1]
+        with self.assertRaises(ValueError):
+            pack_render(ragged, pf)
+        pf["display"].update(columns=0, rows=4)
+        with self.assertRaises(ValueError):
+            pack_render(make_buffers(8, 8), pf)
+
+    def test_text_grid_ramp_full_range(self):
+        pf = platform(ui="text_grid")
+        pf["display"].update(columns=4, rows=1, charset="cp437")
+        b = make_buffers(4, 1, fg=lambda x, y: True)
+        b.grayscale = [[1, 128, 200, 255]]
+        art = pack_render(b, pf)
+        assert art.text_grid is not None
+        self.assertEqual(art.text_grid.splitlines()[0], "░▒▓█")
+
+    def test_budget_gates_across_formats(self):
+        b = make_buffers(8, 8)
+        limits = PackBudgets(max_tiles=0, max_subpalettes=0,
+                             max_colors=0, max_bytes=1)
+        with self.assertRaises(BudgetError):
+            pack_render(b, platform(), budgets=limits)
+        with self.assertRaises(BudgetError):
+            pack_render(b, platform(ui="bitmap"), budgets=limits)
+        pf = platform(ui="text_grid")
+        pf["display"].update(columns=8, rows=4)
+        with self.assertRaises(BudgetError):
+            pack_render(b, pf, budgets=limits)
+
+
 class BudgetTests(unittest.TestCase):
     def test_empty_palette(self):
         with self.assertRaises(ValueError):

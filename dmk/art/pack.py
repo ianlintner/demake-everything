@@ -71,6 +71,7 @@ class PackedArtifact:
     used_colors: list[RGB]
     warnings: list[str]
     report: dict[str, Any]
+    map_entry_count: int = 0
 
 
 def encode_tile_2bpp(tile_8x8: Sequence[Sequence[int]]) -> bytes:
@@ -157,9 +158,17 @@ def resolve_pack_format(platform: Mapping[str, Any],
         if fmt not in FORMATS:
             raise ValueError(f"unknown pack format: {fmt!r}")
         return fmt
-    ui = platform.get("display", {}).get("ui_paradigm")
+    display = platform.get("display", {})
+    if not isinstance(display, Mapping):
+        raise ValueError(f"platform display must be a mapping, got {type(display).__name__}")
+    ui = display.get("ui_paradigm")
     artifacts = platform.get("artifacts") or [{}]
-    art_fmt = artifacts[0].get("format")
+    if not isinstance(artifacts, Sequence) or isinstance(artifacts, (str, bytes)):
+        raise ValueError("platform artifacts must be a sequence of mappings")
+    first = artifacts[0] if artifacts else {}
+    if not isinstance(first, Mapping):
+        raise ValueError(f"first artifact must be a mapping, got {type(first).__name__}")
+    art_fmt = first.get("format")
     if ui == "tilemap":
         if art_fmt not in FORMAT_BY_ART:
             raise ValueError(f"unsupported tilemap artifact format: {art_fmt!r}")
@@ -179,6 +188,19 @@ def _display(platform: Mapping[str, Any], fmt: str) -> Mapping[str, Any]:
     for key in needed:
         if key not in display:
             raise ValueError(f"display is missing required key {key!r}")
+        try:
+            value = int(display[key])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"display {key!r} must be an integer") from exc
+        if value <= 0:
+            raise ValueError(f"display {key!r} must be positive, got {value}")
+    if display.get("max_colors") is not None:
+        try:
+            max_colors = int(display["max_colors"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("display 'max_colors' must be an integer") from exc
+        if max_colors < 0:
+            raise ValueError("display 'max_colors' must not be negative")
     return display
 
 
@@ -253,6 +275,20 @@ def _select_subpalettes(buffers: RenderBuffers, palette: PaletteSpec,
             row.append(best_idx)
         grid.append(row)
     return grid
+
+
+def _row_major_subpalettes(sp_grid: Sequence[Sequence[int]], width: int,
+                           height: int) -> list[int]:
+    """GBC attribute bytes: one entry per 8x8 tile in hardware row-major order.
+
+    The PackedArtifact.tile_subpalettes field intentionally stays in
+    [TL, TR, BL, BR] cell-major order (matching the SNES map's 16x16 layout),
+    but CGB attribute memory is indexed by 8x8 tile coordinate regardless of
+    the logical cell size, so the emitted ATTR array must be flattened in
+    plain row-major order.
+    """
+    return [sp_grid[ty][tx]
+            for ty in range(height // 8) for tx in range(width // 8)]
 
 
 def _bayer_indices(buffers: RenderBuffers, palette: PaletteSpec
@@ -338,6 +374,23 @@ def _text_header(prefix: str, width: int, height: int,
     return "\n".join(lines) + "\n"
 
 
+def _check_budgets(budgets: PackBudgets, *, unique_tiles: int,
+                   subpalette_count: int, used_color_count: int,
+                   total_bytes: int, color_limit: int | None = None) -> None:
+    """Apply the same budget gates to every packing format."""
+    limit = color_limit
+    if limit is not None and used_color_count > limit:
+        raise BudgetError(f"{used_color_count} colours exceed limit {limit}")
+    if budgets.max_tiles is not None and unique_tiles > budgets.max_tiles:
+        raise BudgetError(f"{unique_tiles} tiles exceed limit {budgets.max_tiles}")
+    if (budgets.max_subpalettes is not None
+            and subpalette_count > budgets.max_subpalettes):
+        raise BudgetError(
+            f"{subpalette_count} subpalettes exceed limit {budgets.max_subpalettes}")
+    if budgets.max_bytes is not None and total_bytes > budgets.max_bytes:
+        raise BudgetError(f"{total_bytes} bytes exceed limit {budgets.max_bytes}")
+
+
 def _finish(target_id: str, fmt: str, encoding: str | None,
             width: int, height: int, tile_size: int, unique_tiles: int,
             total_cells: int, subpalette_count: int, tilemap_indices: list[int],
@@ -345,7 +398,8 @@ def _finish(target_id: str, fmt: str, encoding: str | None,
             tilemap_bytes: bytes, palette_bytes: bytes, c_header: str,
             text_grid: str | None, indexed_pixels: list[list[int]],
             quantized_rgb: list[list[RGB]], used_colors: list[RGB],
-            warnings: list[str], profile: Any) -> PackedArtifact:
+            warnings: list[str], profile: Any,
+            map_entry_count: int = 0) -> PackedArtifact:
     report = {
         "target_id": target_id, "profile": profile, "format": fmt,
         "encoding": encoding, "width": width, "height": height,
@@ -365,6 +419,7 @@ def _finish(target_id: str, fmt: str, encoding: str | None,
         palette_bytes=palette_bytes, c_header=c_header, text_grid=text_grid,
         indexed_pixels=indexed_pixels, quantized_rgb=quantized_rgb,
         used_colors=used_colors, warnings=warnings, report=report,
+        map_entry_count=map_entry_count,
     )
 
 
@@ -375,12 +430,23 @@ def pack_render(buffers: RenderBuffers, platform: Mapping[str, Any], *,
                 allow_oversize: bool = False,
                 dither: bool | None = None) -> PackedArtifact:
     """Pack rendered buffers into the target's authentic hardware format."""
+    if not isinstance(platform, Mapping):
+        raise ValueError(f"platform must be a mapping, got {type(platform).__name__}")
     fmt = resolve_pack_format(platform, fmt)
     budgets = PackBudgets() if budgets is None else budgets
     target_id = str(platform.get("id", ""))
     profile = platform.get("profile")
     if not _SYMBOL.fullmatch(symbol_prefix):
         raise ValueError(f"invalid symbol_prefix: {symbol_prefix!r}")
+    if buffers.width <= 0 or buffers.height <= 0:
+        raise ValueError("render buffers must have positive dimensions")
+    if (len(buffers.materials) != buffers.height
+            or len(buffers.grayscale) != buffers.height
+            or len(buffers.rgb) != buffers.height
+            or any(len(row) != buffers.width for row in buffers.materials)
+            or any(len(row) != buffers.width for row in buffers.grayscale)
+            or any(len(row) != buffers.width for row in buffers.rgb)):
+        raise ValueError("render buffers must be rectangular and match dimensions")
     display = _display(platform, fmt)
     warnings: list[str] = []
 
@@ -447,6 +513,7 @@ def pack_render(buffers: RenderBuffers, platform: Mapping[str, Any], *,
     tilemap_indices: list[int] = []
     tile_subpalettes: list[int] = []
     unique_tiles = total_cells = subpalette_count = 0
+    map_entry_count = 0
     out_tile_size = 1
     c_header = ""
 
@@ -454,6 +521,12 @@ def pack_render(buffers: RenderBuffers, platform: Mapping[str, Any], *,
         unique, indices, _cols, _rows = deduplicate_tiles(indexed, tile_size)
         unique_tiles = len(unique)
         total_cells = (buffers.width // tile_size) * (buffers.height // tile_size)
+        map_entry_count = len(indices)
+        if map_entry_count != total_cells:
+            warnings.append(
+                f"tile_size={tile_size}: total_cells={total_cells} counts "
+                f"{tile_size}x{tile_size} cells, but the 8x8 CHR map has "
+                f"{map_entry_count} entries (see map_entry_count)")
         if tile_size == 8:
             tilemap_indices = indices
             tile_subpalettes = [sp_grid[ty][tx]
@@ -493,7 +566,9 @@ def pack_render(buffers: RenderBuffers, platform: Mapping[str, Any], *,
                                          for c in spec.colors)
         c_header = _tiles_to_header(
             symbol_prefix, fmt, buffers.width, buffers.height, unique_tiles,
-            chr_bytes, tilemap_bytes, tile_subpalettes, palette_bytes)
+            chr_bytes, tilemap_bytes,
+            _row_major_subpalettes(sp_grid, buffers.width, buffers.height)
+            if fmt == "gbc-2bpp" else tile_subpalettes, palette_bytes)
     else:
         total_cells = buffers.width * buffers.height
         subpalette_count = 1
@@ -508,17 +583,11 @@ def pack_render(buffers: RenderBuffers, platform: Mapping[str, Any], *,
     color_limit = min(int(display_max), budgets.max_colors) if (
         display_max is not None and budgets.max_colors is not None) else (
         int(display_max) if display_max is not None else budgets.max_colors)
-    if color_limit is not None and len(used_colors) > color_limit:
-        raise BudgetError(f"{len(used_colors)} colours exceed limit {color_limit}")
-    if budgets.max_tiles is not None and unique_tiles > budgets.max_tiles:
-        raise BudgetError(f"{unique_tiles} tiles exceed limit {budgets.max_tiles}")
-    if (budgets.max_subpalettes is not None
-            and subpalette_count > budgets.max_subpalettes):
-        raise BudgetError(
-            f"{subpalette_count} subpalettes exceed limit {budgets.max_subpalettes}")
     total_bytes = len(chr_bytes) + len(tilemap_bytes) + len(palette_bytes)
-    if budgets.max_bytes is not None and total_bytes > budgets.max_bytes:
-        raise BudgetError(f"{total_bytes} bytes exceed limit {budgets.max_bytes}")
+    _check_budgets(budgets, unique_tiles=unique_tiles,
+                   subpalette_count=subpalette_count,
+                   used_color_count=len(used_colors),
+                   total_bytes=total_bytes, color_limit=color_limit)
 
     if "palette" in platform:
         with tempfile.TemporaryDirectory(prefix="dmk-art-pack-") as tmp:
@@ -531,7 +600,8 @@ def pack_render(buffers: RenderBuffers, platform: Mapping[str, Any], *,
         target_id, fmt, None, buffers.width, buffers.height, out_tile_size,
         unique_tiles, total_cells, subpalette_count, tilemap_indices,
         tile_subpalettes, chr_bytes, tilemap_bytes, palette_bytes, c_header,
-        None, indexed, quantized, used_colors, warnings, profile)
+        None, indexed, quantized, used_colors, warnings, profile,
+        map_entry_count=map_entry_count)
 
 
 def _pack_text(buffers: RenderBuffers, platform: Mapping[str, Any],
@@ -542,8 +612,14 @@ def _pack_text(buffers: RenderBuffers, platform: Mapping[str, Any],
     charset = display.get("charset", "ascii")
     if charset not in ("ascii", "ascii-upper", "cp437"):
         raise ValueError(f"unsupported charset: {charset!r}")
+    if buffers.width <= 0 or buffers.height <= 0:
+        raise ValueError("text_grid needs a non-empty rendered frame")
+    if (len(buffers.materials) != buffers.height
+            or len(buffers.grayscale) != buffers.height
+            or any(len(row) != buffers.width for row in buffers.materials)
+            or any(len(row) != buffers.width for row in buffers.grayscale)):
+        raise ValueError("render buffers must be rectangular and match dimensions")
     ramp = " ░▒▓█" if charset == "cp437" else " .:-=+*#%@"
-    fg = ramp[1:]
     lines: list[str] = []
     for cy in range(rows):
         sy = min(buffers.height - 1, (cy * buffers.height) // rows)
@@ -553,14 +629,18 @@ def _pack_text(buffers: RenderBuffers, platform: Mapping[str, Any],
             if buffers.materials[sy][sx] is None:
                 line.append(" ")
             else:
-                line.append(fg[min(len(fg) - 1,
-                                   (buffers.grayscale[sy][sx] * len(fg)) // 256)])
+                # Cover the full ramp span for foreground: clamp the darkest
+                # shades to ramp[1] rather than collapsing them into index 0.
+                gray = max(0, min(255, int(buffers.grayscale[sy][sx])))
+                glyph = max(1, min(len(ramp) - 1,
+                                   (gray * len(ramp)) // 256))
+                line.append(ramp[glyph])
         lines.append("".join(line))
     encoding = "cp437" if charset == "cp437" else "ascii"
     text_grid = "\n".join(lines) + "\n"
     chr_bytes = "".join(lines).encode(encoding, "strict")
-    if budgets.max_bytes is not None and len(chr_bytes) > budgets.max_bytes:
-        raise BudgetError(f"{len(chr_bytes)} bytes exceed limit {budgets.max_bytes}")
+    _check_budgets(budgets, unique_tiles=0, subpalette_count=0,
+                   used_color_count=0, total_bytes=len(chr_bytes))
     c_header = _text_header(symbol_prefix, cols, rows, chr_bytes)
     return _finish(
         target_id, "text_grid", encoding, cols, rows, 1, 0, cols * rows, 0,
