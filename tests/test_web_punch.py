@@ -1,0 +1,62 @@
+"""Punch-card core: run its Node tests from Python so CI covers the ES modules.
+
+`python3 -m unittest discover -s tests -v` (the repository's CI command) cannot
+discover `tests/js/punch/*.test.mjs`. This wrapper drives `node --test` with an
+explicit file list (Node 24+ needs paths, not a directory) and fails the Python
+suite when any Node case fails. It also checks the DOM-free layout contract.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+JS_DIR = REPO / "tests" / "js" / "punch"
+WEB_PUNCH = REPO / "web" / "punch"
+
+
+class TestLayout(unittest.TestCase):
+    def test_web_punch_is_plain_es_modules(self) -> None:
+        self.assertEqual(json.loads((WEB_PUNCH / "package.json").read_text(encoding="utf-8")),
+                         {"type": "module"})
+
+    def test_core_is_dom_free(self) -> None:
+        # The whole room is a core: no view, no clock, no browser globals.
+        for path in WEB_PUNCH.glob("*.js"):
+            text = path.read_text(encoding="utf-8")
+            for banned in ("document.", "window.", "Date.now", "setTimeout", "performance."):
+                self.assertNotIn(banned, text, f"{path.name} uses {banned}")
+
+    def test_sources_cite_the_figures(self) -> None:
+        text = (WEB_PUNCH / "SOURCES.md").read_text(encoding="utf-8")
+        for figure in ("80", "12", "zone", "corner", "64-character", "1-5", "73-80",
+                       "not verified"):
+            self.assertIn(figure, text, figure)
+
+    def test_no_page_or_stylesheet_was_added(self) -> None:
+        self.assertFalse((WEB_PUNCH / "index.html").exists())
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+class TestNodeSuite(unittest.TestCase):
+    def test_node_tests_pass(self) -> None:
+        files = sorted(str(p) for p in JS_DIR.glob("*.test.mjs"))
+        self.assertTrue(files, "no *.test.mjs files found")
+        proc = subprocess.run(
+            ["node", "--test", "--test-reporter=tap", *files],
+            capture_output=True, text=True, timeout=300, check=False, cwd=REPO,
+        )
+        self.assertEqual(proc.returncode, 0, (proc.stdout + proc.stderr)[-3000:])
+        self.assertRegex(proc.stdout, r"(?m)^# fail 0$")
+        passed = re.search(r"(?m)^# pass (\d+)$", proc.stdout)
+        if passed is None:
+            self.fail(proc.stdout[-500:])
+        self.assertGreater(int(passed.group(1)), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
