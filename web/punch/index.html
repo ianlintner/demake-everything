@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Punch Card Room - IBM 029 keypunch</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23f4e6c5'/%3E%3Cpath d='M0 0 L5 0 L0 5 Z' fill='%234c5550'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./punch.css">
+</head>
+<body>
+  <main class="punch-room">
+    <header class="room-head">
+      <div>
+        <p class="eyebrow">PUNCH CARD ROOM / INPUT STATION</p>
+        <h1>IBM 029-style keypunch</h1>
+        <p class="lede">Punch an 80-column card, stack a deck, then submit the batch. No network, no downloads: everything stays in this page.</p>
+      </div>
+      <div class="mode-switch" role="group" aria-label="Input mode">
+        <button type="button" id="mode-keypunch" class="mode-btn" aria-pressed="true">029 Keypunch</button>
+        <button type="button" id="mode-editor" class="mode-btn" aria-pressed="false">Source Editor</button>
+      </div>
+    </header>
+
+    <section class="console" aria-label="Keypunch console">
+      <div class="stage-panel">
+        <div class="stage-head">
+          <h2>Card stage</h2>
+          <div class="stage-readout" aria-live="polite">
+            <span id="col-readout">COL 01/80</span>
+            <span id="condition-readout" class="condition-clean">CLEAN</span>
+            <span id="card-readout">CARD --</span>
+          </div>
+        </div>
+        <div class="card-stage" id="card-stage">
+          <div id="card-view" class="card-view" aria-live="polite"></div>
+          <p id="stage-empty" class="stage-empty">No card in the punch. Press <strong>FEED</strong> or <strong>NEW CARD</strong> to start.</p>
+        </div>
+        <p class="stage-hint">Click the keyboard below or type on your physical keyboard. Typing in the source editor never punches the active card.</p>
+
+        <div class="action-bar" role="group" aria-label="Keypunch controls">
+          <button type="button" data-action="feed">FEED</button>
+          <button type="button" data-action="release">REL</button>
+          <button type="button" data-action="reg">REG</button>
+          <button type="button" data-action="dup">DUP</button>
+          <button type="button" data-action="skip">SKIP</button>
+          <button type="button" data-action="backspace">BACKSPACE</button>
+          <button type="button" data-action="new-card">NEW CARD</button>
+        </div>
+
+        <div class="keyboard" id="keyboard" aria-label="IBM 029-style keyboard">
+          <div class="keyrow" data-keys="1234567890"></div>
+          <div class="keyrow" data-keys="QWERTYUIOP"></div>
+          <div class="keyrow" data-keys="ASDFGHJKL"></div>
+          <div class="keyrow" data-keys="ZXCVBNM"></div>
+          <div class="keyrow keyrow-extra" data-keys="&-./*$+,()=%:'#@!&lt;&gt;?;[]"></div>
+        </div>
+      </div>
+
+      <div class="side-panel">
+        <section class="panel" aria-labelledby="hopper-title">
+          <h2 id="hopper-title">Deck hopper</h2>
+          <div class="stats" aria-live="polite">
+            <span>In Deck <strong id="stat-deck">0</strong></span>
+            <span>Total Punched <strong id="stat-punched">0</strong></span>
+            <span>Disposed <strong id="stat-disposed">0</strong></span>
+          </div>
+          <ol id="deck-list" class="deck-list" aria-label="Cards in the deck"></ol>
+          <p id="deck-empty" class="empty-note">The hopper is empty. Load a sample deck or feed a new card.</p>
+          <div class="deck-controls" role="group" aria-label="Deck controls">
+            <button type="button" id="deck-up">Up</button>
+            <button type="button" id="deck-down">Down</button>
+            <button type="button" id="deck-delete">Delete</button>
+            <button type="button" id="deck-clear">Clear</button>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="library-title">
+          <h2 id="library-title">Sample library</h2>
+          <label class="field-label" for="sample-select">Load a deck</label>
+          <div class="load-row">
+            <select id="sample-select"></select>
+            <button type="button" id="sample-load">Load</button>
+          </div>
+          <div class="file-row">
+            <label class="file-btn" for="deck-import">Import .deck
+              <input id="deck-import" type="file" accept=".deck,.txt">
+            </label>
+            <button type="button" id="deck-export">Export .deck</button>
+          </div>
+          <p id="deck-message" class="message" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="panel" aria-labelledby="editor-title" id="editor-panel" hidden>
+          <h2 id="editor-title">Source deck editor</h2>
+          <p class="ruler-label">1-5 LABEL | 6 CONT | 7-72 STATEMENT | 73-80 SEQ</p>
+          <pre id="editor-ruler" class="editor-ruler" aria-hidden="true"></pre>
+          <label class="field-label" for="source-editor">80 columns per line</label>
+          <textarea id="source-editor" spellcheck="false" autocomplete="off" autocapitalize="off"
+                    aria-describedby="editor-ruler" rows="12"></textarea>
+          <p class="stage-hint">Editing re-punches the deck; selecting a card highlights it in both views.</p>
+        </section>
+      </div>
+    </section>
+
+    <section class="output-panel" aria-labelledby="output-title">
+      <div class="output-head">
+        <h2 id="output-title">Batch job output</h2>
+        <button type="button" id="submit-job" class="submit-btn">Submit Job</button>
+      </div>
+      <div class="output-body">
+        <div class="diagnostics-wrap">
+          <h3>Compiler diagnostics</h3>
+          <pre id="diagnostics" aria-live="polite">No job submitted.</pre>
+        </div>
+        <div class="printer-wrap">
+          <h3>Plain-text listing / output</h3>
+          <pre id="printer-preview">Submit a deck to see the printout here.</pre>
+        </div>
+      </div>
+    </section>
+
+    <footer class="room-foot">
+      <p>Paper, steel and ink drawn in-page. Ticket 4 adds the 132-column green-bar fanfold printer.</p>
+    </footer>
+  </main>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
