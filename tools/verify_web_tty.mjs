@@ -14,6 +14,11 @@
 //   - tear-off (D8): the text download not equal to the expected transcript, the PNG not decoding at the expected
 //     size, the PDF not holding the expected lines or not having a valid cross-reference table, or the roll not
 //     continuing from the tear;
+//   - local echo (D19): typed text not printing through the core; the demo tape not printing its golden transcript at
+//     instant speed (tests/fixtures/tty/demo-tape.txt) or not stopping when asked;
+//   - paper-out and jam (D9): either switched on at load, a stop that loses characters, or a stop that does not release
+//     on a new roll or a cleared jam;
+//   - the built hub's link to the room not opening the room;
 //   - with `prefers-reduced-motion: reduce` emulated, the head animating (a CSS transition running or the
 //     head seen between two cells); without it, the head never animating (the control: the check must bite).
 // The page is driven only through key and click events; the DOM is read back to judge the result.
@@ -22,6 +27,7 @@ import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve, normalize, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
 const values = (n) => args.flatMap((a, i) => (a === n ? [args[i + 1]] : []));
@@ -188,7 +194,7 @@ const PAGE = `(() => {
   return true;
 })()`;
 
-async function openRoom(browserPort, problems, { reducedMotion }) {
+async function openRoom(browserPort, problems, { reducedMotion, path = '/tty/', ready = 'Boolean(window.dmkTty)', bare = false }) {
   const target = await (await fetch(`http://127.0.0.1:${browserPort}/json/new?about:blank`, { method: 'PUT' })).json();
   const cdp = new Cdp(target.webSocketDebuggerUrl);
   await cdp.open();
@@ -209,9 +215,10 @@ async function openRoom(browserPort, problems, { reducedMotion }) {
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reducedMotion ? 'reduce' : 'no-preference' }] });
-  await cdp.send('Page.navigate', { url: `http://${origin}/tty/` });
-  for (let i = 0; i < 50; i++) { if (await cdp.eval('Boolean(window.dmkTty)')) break; await sleep(100); }
-  if (!(await cdp.eval('Boolean(window.dmkTty)'))) fail('the room did not start (window.dmkTty missing)');
+  await cdp.send('Page.navigate', { url: `http://${origin}${path}` });
+  for (let i = 0; i < 50; i++) { if (await cdp.eval(ready)) break; await sleep(100); }
+  if (!(await cdp.eval(ready))) fail(`the page at ${path} did not start (${ready} is false)`);
+  if (bare) return { cdp, target };
   await cdp.eval(PAGE);
   await cdp.eval("document.getElementById('keys').focus(), true");
   return { cdp, target };
@@ -463,6 +470,124 @@ async function checkScrollAndTear(browserPort, info, problems) {
   await fetch(`http://127.0.0.1:${browserPort}/json/close/${target.id}`).catch(() => {});
 }
 
+// ---- D9 and D19: local echo, demo tape, paper-out, jam, hub entry ----
+const GOLDEN_TAPE = readFileSync(fileURLToPath(new URL('../tests/fixtures/tty/demo-tape.txt', import.meta.url)), 'latin1');
+const click = (cdp, id) => cdp.eval(`document.getElementById(${JSON.stringify(id)}).click(), true`);
+const transcript = (cdp) => cdp.eval('window.dmkTty.tty.transcript()');
+const fault = (cdp) => cdp.eval("document.getElementById('paper').dataset.fault");
+async function closeTab(browserPort, cdp, target) { cdp.close(); await fetch(`http://127.0.0.1:${browserPort}/json/close/${target.id}`).catch(() => {}); }
+
+async function checkTapeAndEcho(browserPort, info, problems) {
+  const { cdp, target } = await openRoom(browserPort, problems, { reducedMotion: false });
+  info.defaults = await cdp.eval(`({ paperOut: document.getElementById('fault-paper-out').checked, jam: document.getElementById('fault-jam').checked,
+    fault: document.getElementById('paper').dataset.fault, state: window.dmkTty.station.faults.state() })`);
+  if (info.defaults.paperOut || info.defaults.jam || info.defaults.state.paperOut || info.defaults.state.jam) problems.push('paper-out or jam is on at load');
+  if (info.defaults.fault !== 'none') problems.push(`the room loaded with fault ${info.defaults.fault}`);
+
+  // Local echo: keys with nothing connected print through the core.
+  await cdp.eval('__v.choose("instant")');
+  await cdp.eval("document.getElementById('keys').focus(), true");
+  await typeKeys(cdp, 'LOCAL ECHO');
+  await sleep(150);
+  const echoed = await transcript(cdp);
+  info.local_echo = echoed;
+  if (echoed !== 'LOCAL ECHO') problems.push(`local echo printed ${JSON.stringify(echoed)}, expected "LOCAL ECHO"`);
+
+  // Demo tape at instant speed: the golden transcript, appended after what was typed.
+  await pressEnter(cdp, 1);
+  await sleep(100);
+  const before = await transcript(cdp);
+  await click(cdp, 'tape-play');
+  await sleep(300);
+  const after = await transcript(cdp);
+  info.tape = { bytes: after.length - before.length, state: await cdp.eval("document.getElementById('paper').dataset.tape") };
+  if (after !== before + GOLDEN_TAPE) problems.push('the demo tape did not print its golden transcript at instant speed');
+  if (info.tape.state !== 'idle') problems.push(`the tape control reads ${info.tape.state} after the tape ended`);
+  if (await cdp.eval("document.getElementById('tape-stop').disabled") !== true) problems.push('Stop tape stays enabled after the tape ended');
+  await closeTab(browserPort, cdp, target);
+
+  // Stopping the tape at 1x: it prints, then stops printing when asked.
+  const slow = await openRoom(browserPort, problems, { reducedMotion: false });
+  await click(slow.cdp, 'tape-play');
+  await sleep(700);
+  const midway = await slow.cdp.eval('__v.printed()');
+  if (!(midway >= 4 && midway <= 10)) problems.push(`the tape at 1x had printed ${midway} characters after 0.7 s, expected about 7`);
+  if ((await slow.cdp.eval("document.getElementById('paper').dataset.tape")) !== 'playing') problems.push('the tape control did not read playing');
+  await click(slow.cdp, 'tape-stop');
+  const stoppedAt = await slow.cdp.eval('__v.printed()');
+  await sleep(800);
+  const later = await slow.cdp.eval('__v.printed()');
+  info.tape_stop = { after_700ms: midway, at_stop: stoppedAt, later };
+  if (later !== stoppedAt) problems.push(`the tape went on printing after Stop (${stoppedAt} then ${later})`);
+  await closeTab(browserPort, slow.cdp, slow.target);
+}
+
+async function checkFaults(browserPort, info, problems) {
+  // Paper-out: stops at the end of the roll, holds what is typed, loses nothing, goes on after a new roll.
+  const a = await openRoom(browserPort, problems, { reducedMotion: false });
+  const { cdp } = a;
+  await cdp.eval('__v.choose("instant")');
+  await click(cdp, 'fault-paper-out');
+  const roll = await cdp.eval('window.dmkTty.station.faults.state().rollLines');
+  await cdp.eval(`window.dmkTty.send('X\\r\\n'.repeat(${roll + 5})), true`);
+  await sleep(200);
+  const out = { fault: await fault(cdp), fed: await cdp.eval('__v.fed()'), held: await cdp.eval('window.dmkTty.pacer.pending()'),
+    reloadEnabled: await cdp.eval("!document.getElementById('reload-roll').disabled"), status: await cdp.eval("document.getElementById('fault-status').textContent") };
+  info.paper_out = out;
+  if (out.fault !== 'paper-out') problems.push(`paper-out: the room did not stop at the end of the roll (fault ${out.fault})`);
+  if (out.fed !== roll) problems.push(`paper-out: the paper fed ${out.fed} lines, expected ${roll}`);
+  if (out.held !== 15) problems.push(`paper-out: ${out.held} characters held, expected 15 (5 lines of 3)`);
+  if (!out.reloadEnabled) problems.push('paper-out: the Load new roll button is not enabled');
+  await cdp.eval("document.getElementById('keys').focus(), true");
+  await typeKeys(cdp, 'LATE');
+  await sleep(150);
+  if ((await cdp.eval('window.dmkTty.pacer.pending()')) !== 19) problems.push('paper-out: typed characters were not held');
+  await click(cdp, 'reload-roll');
+  await sleep(200);
+  const done = { fault: await fault(cdp), fed: await cdp.eval('__v.fed()'), held: await cdp.eval('window.dmkTty.pacer.pending()'), tail: (await transcript(cdp)).slice(-4) };
+  info.paper_out.after_reload = done;
+  if (done.fault !== 'none' || done.held !== 0 || done.fed !== roll + 5 || done.tail !== 'LATE') problems.push(`paper-out: after the reload ${JSON.stringify(done)}; expected nothing held, ${roll + 5} lines and LATE at the end`);
+  await closeTab(browserPort, cdp, a.target);
+
+  // Jam: seeded, so the same run every time; stops until cleared, loses nothing.
+  const b = await openRoom(browserPort, problems, { reducedMotion: false });
+  await b.cdp.eval('__v.choose("instant")');
+  await click(b.cdp, 'fault-jam');
+  await b.cdp.eval("window.dmkTty.send('X\\r\\n'.repeat(400)), true");
+  await sleep(200);
+  let jams = 0;
+  const firstFed = await b.cdp.eval('__v.fed()');
+  if ((await fault(b.cdp)) !== 'jam') problems.push('jam: 400 lines went through without a jam (seeded chance 3 percent each)');
+  while ((await fault(b.cdp)) === 'jam' && jams < 200) {
+    if (await b.cdp.eval("document.getElementById('clear-jam').disabled")) { problems.push('jam: Clear jam is disabled while jammed'); break; }
+    await click(b.cdp, 'clear-jam');
+    jams += 1;
+    await sleep(30);
+  }
+  const end = { jams, first_jam_after_lines: firstFed, fed: await b.cdp.eval('__v.fed()'), held: await b.cdp.eval('window.dmkTty.pacer.pending()'), fault: await fault(b.cdp) };
+  info.jam = end;
+  if (end.fed !== 400 || end.held !== 0 || end.fault !== 'none') problems.push(`jam: after clearing ${jams} jams ${JSON.stringify(end)}; expected 400 lines, nothing held, no fault`);
+  await closeTab(browserPort, b.cdp, b.target);
+}
+
+async function checkHubLink(browserPort, info, problems) {
+  const notes = [];
+  let phase = 'hub';
+  const sink = { push: (m) => (phase === 'room' ? problems : notes).push(m) };
+  const { cdp, target } = await openRoom(browserPort, sink, { reducedMotion: false, path: '/', ready: "Boolean(document.getElementById('nav-tty'))", bare: true });
+  const link = await cdp.eval("(() => { const a = document.getElementById('nav-tty'); return { href: a.getAttribute('href'), text: a.textContent.trim(), resolved: a.href }; })()");
+  info.hub_link = link;
+  if (link.href !== './tty/') problems.push(`hub: the link goes to ${link.href}, expected ./tty/`);
+  phase = 'room';
+  await cdp.eval("document.getElementById('nav-tty').click(), true");
+  let opened = false;
+  for (let i = 0; i < 60 && !opened; i++) { await sleep(100); opened = await cdp.eval("location.pathname === '/tty/' && Boolean(window.dmkTty)").catch(() => false); }
+  info.hub_link.opened_room = opened;
+  if (!opened) problems.push('hub: clicking the link did not open the room');
+  info.hub_notes_before_click = notes.length; // the hub's own console is not this check's business; the room's is
+  await closeTab(browserPort, cdp, target);
+}
+
 mkdirSync(outDir, { recursive: true });
 let failed = false;
 try {
@@ -470,8 +595,9 @@ try {
   const info = {};
   const problems = [];
   await Promise.race([
-    (async () => { await checkNormal(port, info, problems); await checkReduced(port, info, problems); await checkScrollAndTear(port, info, problems); })(),
-    sleep(90000).then(() => fail('timed out')),
+    (async () => { await checkNormal(port, info, problems); await checkReduced(port, info, problems); await checkScrollAndTear(port, info, problems);
+      await checkTapeAndEcho(port, info, problems); await checkFaults(port, info, problems); await checkHubLink(port, info, problems); })(),
+    sleep(150000).then(() => fail('timed out')),
   ]);
   console.log('== tty/');
   console.log('  ' + JSON.stringify(info));

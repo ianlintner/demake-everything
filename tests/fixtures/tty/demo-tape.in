@@ -1,0 +1,10 @@
+# The built-in demo tape (web/tty/tape.js must equal this): a title struck twice for an underline,
+# ordinary lines, one line that fills all 72 columns, and a closing line.
+TELEPRINTER ROOM DEMO TAPE\r__________________________\r\n
+\r\n
+THIS TEXT COMES FROM THE ROOM ITSELF; NOTHING IS CONNECTED.\r\n
+AT 1X THE HEAD STRIKES TEN CHARACTERS EVERY SECOND.\r\n
+TYPE ON THE KEYS WHENEVER YOU LIKE; THE PAPER KEEPS ALL OF IT.\r\n
+THIS LINE RUNS TO THE RIGHT MARGIN AND FILLS EVERY ONE OF 72 COLUMNS.\r\n
+\r\n
+END OF TAPE.\r\n

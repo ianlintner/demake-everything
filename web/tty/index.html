@@ -27,6 +27,22 @@
         <label><input type="radio" name="speed" value="instant"> Instant</label>
       </fieldset>
 
+      <fieldset class="tape">
+        <legend>Demo tape</legend>
+        <button type="button" id="tape-play">Play demo tape</button>
+        <button type="button" id="tape-stop" disabled>Stop tape</button>
+        <span class="hint">Prints at the selected speed; nothing is connected.</span>
+      </fieldset>
+
+      <fieldset class="faults">
+        <legend>Faults (both off until you switch them on)</legend>
+        <label><input type="checkbox" id="fault-paper-out"> Paper runs out after <span id="roll-length">100</span> lines</label>
+        <label><input type="checkbox" id="fault-jam"> The paper feed jams now and then</label>
+        <button type="button" id="reload-roll" disabled>Load new roll</button>
+        <button type="button" id="clear-jam" disabled>Clear jam</button>
+        <p id="fault-status" role="status" aria-live="polite">No fault.</p>
+      </fieldset>
+
       <div class="tear">
         <button type="button" id="tear-off">Tear off the printed paper</button>
         <span class="hint">or click the tear bar. Scroll back with the wheel or by dragging the paper.</span>

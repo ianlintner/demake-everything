@@ -4,6 +4,9 @@
 // One character occupies one slot of 1000 / 10 ms at 1x. A character is sent when its slot has passed,
 // so 20 characters at 1x are all out 2.0 s after they were queued. 3x divides the slot by three;
 // instant sends everything at once, with no tick needed.
+//
+// options.hold (D9): () => boolean. While it is true nothing is sent and nothing is dropped; the queue
+// waits. When it turns false the pacer starts a fresh slot, so it never bursts to catch up.
 
 export const CHARS_PER_SECOND = 10; // figure cited in SOURCES.md
 export const SPEEDS = Object.freeze({ '1x': 1, '3x': 3, instant: Infinity });
@@ -11,34 +14,44 @@ export const SPEEDS = Object.freeze({ '1x': 1, '3x': 3, instant: Infinity });
 const EPSILON = 1e-9;
 
 // options.now: () => milliseconds. options.send: (code) => void, called once per character, in order.
-export function createPacer({ now, send }) {
-  const queue = [];
+export function createPacer({ now, send, hold = () => false }) {
+  let queue = []; // { code, tag }
   let speedName = '1x';
-  let due = null; // clock time at which the head of the queue is sent; null when the queue is empty
+  let due = null; // clock time at which the head of the queue is sent; null when the queue is empty or held
 
   const slotMs = () => (SPEEDS[speedName] === Infinity ? 0 : 1000 / CHARS_PER_SECOND / SPEEDS[speedName]);
 
   function drain() {
-    while (queue.length) send(queue.shift());
+    while (queue.length && !hold()) send(queue.shift().code);
     due = null;
   }
 
   function tick() {
     if (SPEEDS[speedName] === Infinity) { drain(); return; }
+    if (hold()) { due = null; return; }
+    if (queue.length && due === null) due = now() + slotMs();
     while (queue.length && now() >= due - EPSILON) {
-      send(queue.shift());
+      send(queue.shift().code);
       due += slotMs();
+      if (hold()) { due = null; break; }
     }
     if (!queue.length) due = null;
   }
 
-  function enqueue(input) {
+  // `tag` marks the characters so `remove` can take them back out of the queue.
+  function enqueue(input, tag = null) {
     const codes = typeof input === 'string' ? [...input].map((c) => c.codePointAt(0)) : [...input];
     if (!codes.length) return;
     const wasIdle = queue.length === 0;
-    queue.push(...codes);
+    for (const code of codes) queue.push({ code, tag });
     if (SPEEDS[speedName] === Infinity) { drain(); return; }
     if (wasIdle) due = now() + slotMs(); // an idle pacer starts a fresh slot; it never bursts to catch up
+  }
+
+  // Drop every waiting character carrying this tag (the demo tape being stopped).
+  function remove(tag) {
+    queue = queue.filter((entry) => entry.tag !== tag);
+    if (!queue.length) due = null;
   }
 
   function setSpeed(name) {
@@ -62,11 +75,13 @@ export function createPacer({ now, send }) {
 
   return {
     enqueue,
+    remove,
     tick,
     setSpeed,
     nextDelay,
     slotMs,
     speed: () => speedName,
     pending: () => queue.length,
+    blocked: () => queue.length > 0 && hold(),
   };
 }
