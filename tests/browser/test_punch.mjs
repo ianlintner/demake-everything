@@ -115,11 +115,12 @@ await evalJs('document.querySelector("#sample-load").click(); document.querySele
 await sleep(100);
 await evalJs(`window.__tear = []; const old = URL.createObjectURL.bind(URL); URL.createObjectURL = (b) => { window.__tear.push(b); return old(b); };`);
 for (const kind of ['txt', 'png', 'pdf']) await evalJs(`document.querySelector("#export-${kind}").click()`);
-const tears = await evalJs(`Promise.all(window.__tear.map(async (b) => ({ type: b.type, size: b.size, head: Array.from(new Uint8Array(await b.slice(0, 8).arrayBuffer())) })))`);
+const tears = await evalJs(`Promise.all(window.__tear.map(async (b) => ({ type: b.type, size: b.size, head: Array.from(new Uint8Array(await b.slice(0, 8).arrayBuffer())), text: b.type === 'application/pdf' ? new TextDecoder().decode(await b.arrayBuffer()) : '' })))`);
 ok(tears.length === 3, 'three tear-off downloads not offered');
 ok(tears[0].type.startsWith('text/plain') && tears[0].size > 20, '.txt blob empty');
 ok(tears[1].type === 'image/png' && tears[1].head.slice(0, 4).join(',') === '137,80,78,71', '.png blob is not a PNG');
-ok(tears[2].type === 'application/pdf' && new TextDecoder().decode(Uint8Array.from(tears[2].head)).startsWith('%PDF-1.4'), '.pdf blob is not a PDF');
+ok(tears[2].type === 'application/pdf' && tears[2].head.slice(0, 4).join(',') === '37,80,68,70' && tears[2].text.startsWith('%PDF-1.4'), '.pdf blob is not a PDF');
+ok(tears[2].text.includes('FORTRAN IV BATCH') && !tears[2].text.includes('[object Object]'), '.pdf blob has no printed lines');
 await evalJs('document.querySelector("#job-reset").click()');
 
 // Click a keypunch button, then switch to editor mode and edit the source.

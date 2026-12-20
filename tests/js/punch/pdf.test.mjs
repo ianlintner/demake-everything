@@ -2,6 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildPdf, PAGE_W, PAGE_H, CELL_PT, FONT_PT, LINES_PER_PAGE, escapePdfText } from '../../../web/punch/pdf.js';
+import { createRoomModel } from '../../../web/punch/room-model.js';
+import { sampleDeckText } from '../../../web/punch/samples.js';
 
 const text = (bytes) => Buffer.from(bytes).toString('latin1');
 
@@ -77,6 +79,35 @@ test('overprint cells draw every pass at the same position', () => {
   assert.equal(new Set(tm).size, 1, 'all three passes share the same cell position');
   assert.ok(s.includes('(A) Tj') && s.includes('(=) Tj') && s.includes('(_) Tj'));
   checkXref(buildPdf([[cells]]));
+});
+
+test('bare resolveCarriageControl pages render their text, not stringified objects', () => {
+  // This is the exact shape printoutSheets() hands to buildPdf from the page.
+  const pages = [
+    { page: 1, rows: [{ page: 1, row: 1, control: '1', text: 'JOB FORTRAN IV BATCH' }] },
+    { page: 2, rows: [{ page: 2, row: 1, control: '1', text: 'HELLO WORLD' },
+      { page: 2, row: 2, control: '+', text: 'UNDERLINE' }] },
+  ];
+  const pdf = buildPdf(pages);
+  const s = text(pdf);
+  assert.ok(!s.includes('[object Object]'));
+  assert.ok(s.includes('(JOB FORTRAN IV BATCH) Tj'));
+  assert.ok(s.includes('(HELLO WORLD) Tj'));
+  assert.ok(s.includes('(UNDERLINE) Tj'));
+  checkXref(pdf);
+});
+
+test('bare pages from a real job also render their printed lines', () => {
+  const model = createRoomModel();
+  model.loadText(sampleDeckText('HELLO'), 'HELLO');
+  model.submit();
+  model.setSpeed('instant');
+  model.run();
+  const s = text(buildPdf(model.printoutSheets()));
+  assert.ok(!s.includes('[object Object]'));
+  assert.ok(s.includes('FORTRAN IV BATCH'));
+  assert.ok(s.includes('RC=0000'));
+  checkXref(buildPdf(model.printoutSheets()));
 });
 
 test('lines per page is bounded and long listings paginate', () => {

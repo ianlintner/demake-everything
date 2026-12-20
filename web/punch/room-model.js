@@ -307,7 +307,7 @@ export function createRoomModel({ deck = createDeck(), now = () => 0 } = {}) {
       // Line-printer state (CARD-ROOM:4). All reads are snapshots; no view can mutate the core.
       speed: pacer.speed(),
       printerLines: emitted.length,
-      printerPages: new Set(emitted.map((line) => line.page)).size || (report?.pages?.length ?? 0),
+      printerPages: new Set(emitted.map((line) => line.page)).size,
       jobStatus,
       returnCode,
       returnCodeText: `RC=${String(returnCode).padStart(4, '0')}`,

@@ -16,12 +16,17 @@ const num = (n) => String(Number(n.toFixed(2)));
 export const escapePdfText = (s) => [...s].map((char) =>
   (char === '(' || char === ')' || char === '\\' ? `\\${char}` : char)).join('');
 
-// Accept a flat string with \f breaks, arrays of strings, cell stacks, or pages from
-// resolveCarriageControl. Overprint rows share the previous row's baseline.
+// Accept a flat string with \f breaks, arrays of strings, cell stacks, a {pages:[...]} report, or a
+// bare array of resolveCarriageControl pages ({page, rows:[line]}). Overprint rows share the
+// previous row's baseline.
+function isPage(item) {
+  return item && typeof item === 'object' && !Array.isArray(item) && Array.isArray(item.rows);
+}
 function normalize(input) {
   if (typeof input === 'string') return input.split('\f').map((page) => page.split('\n'));
   if (input?.pages) return input.pages.map((page) => page.rows ?? []);
   if (!Array.isArray(input)) return [];
+  if (input.length > 0 && input.every(isPage)) return input.map((page) => page.rows);
   const isPages = input.every((item) => Array.isArray(item) && item.every(
     (row) => typeof row !== 'string' && (Array.isArray(row) || row?.text !== undefined)));
   if (isPages) return input;
