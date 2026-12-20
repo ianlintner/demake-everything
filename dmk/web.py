@@ -27,6 +27,9 @@ REQUIRED_VENDOR_FILES = (
 # Local build scratch that must never be published.
 IGNORED_NAMES = shutil.ignore_patterns(".scratch", ".worktrees", "__pycache__", ".DS_Store")
 SHOWCASES_DIR = REPO_ROOT / "showcases"
+# Which hub player runs a target's ROM in the browser; any other target gets
+# "none" (download + QA clip stage, no emulator).
+TARGET_PLAYERS = {"gameboy": "binjgb", "gbc": "binjgb", "snes": "lakesnes"}
 
 
 def _collect_showcase_entry(showcase_dir: Path, out_dir: Path,
@@ -74,6 +77,14 @@ def _collect_showcase_entry(showcase_dir: Path, out_dir: Path,
         qa_dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(qa_sheet, qa_dst)
 
+    clip_rel: str | None = None
+    qa_clip = showcase_dir / "qa" / "qa-clip.mp4"
+    if qa_clip.is_file():
+        clip_rel = f"qa/{slug}/qa-clip.mp4"
+        clip_dst = out_dir / clip_rel
+        clip_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(qa_clip, clip_dst)
+
     qa_summary: dict[str, Any] | None = None
     qa_report_path = showcase_dir / "qa" / "qa-report.json"
     if qa_report_path.is_file():
@@ -103,6 +114,7 @@ def _collect_showcase_entry(showcase_dir: Path, out_dir: Path,
         "id": plan["id"],
         "title": plan["title"],
         "target_id": plan["target_id"],
+        "player": TARGET_PLAYERS.get(plan["target_id"], "none"),
         "target_name": platform["name"],
         "target_era": platform["era"],
         "source_name": source["name"],
@@ -113,6 +125,7 @@ def _collect_showcase_entry(showcase_dir: Path, out_dir: Path,
         "visual_identity": source["essence"]["visual_identity"],
         "rom_url": rom_rel,
         "rom_filename": rom_src.name,
+        "rom_ext": rom_src.suffix,
         "rom_bytes": rom_src.stat().st_size,
         "max_rom_kb": max_rom_kb,
         "hardware": platform["hardware"],
@@ -122,6 +135,7 @@ def _collect_showcase_entry(showcase_dir: Path, out_dir: Path,
         "summary": res.summary,
         "dispositions": dispositions,
         "contact_sheet_url": contact_sheet_rel,
+        "clip_url": clip_rel,
         "qa": qa_summary,
     }
 
@@ -203,6 +217,7 @@ def build_web_showcase(
             entries.append(entry)
 
     # Put playable game showcase first when present for immediate fun
+    # Hub tab order (shared with the wiki): blockcraft-gb, -gbc, -snes, -nes, then alphabetical.
     entries.sort(key=lambda e: _showcase_sort_key(e["slug"]))
 
     manifest = {

@@ -33,6 +33,7 @@ const START_SETTLE_MS = 1000;   // wait after START before judging the picture
 const MIN_STATIC_FRACTION = 0.02; // the title must keep at least this share of pixels constant to be judged
 const TITLE_KEPT_IDLE = 0.95;     // share of those pixels that must remain with no input (control)
 const TITLE_KEPT_AFTER_START = 0.5; // ... and at most this share one second after START
+const GBC_MIN_COLOURS = 4;        // a Game Boy Color ROM must show more distinct colours than a DMG's four shades
 
 const fail = (msg) => { throw new Error(msg); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -47,7 +48,8 @@ for (const s of slugs) if (!manifest.showcases.some((x) => x.slug === s)) fail(`
 
 // ---- local static server ----
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
-  '.wasm': 'application/wasm', '.png': 'image/png', '.gb': 'application/octet-stream', '.sfc': 'application/octet-stream' };
+  '.wasm': 'application/wasm', '.png': 'image/png', '.gb': 'application/octet-stream', '.gbc': 'application/octet-stream',
+  '.sfc': 'application/octet-stream', '.nes': 'application/octet-stream', '.mp4': 'video/mp4' };
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   let p = normalize(decodeURIComponent(url.pathname));
@@ -144,8 +146,55 @@ const PAGE_HELPERS = `(() => {
   return true;
 })()`;
 
+// Same fallback the hub uses when a manifest entry has no `player`.
+const playerOf = (sc) => sc.player ?? (sc.target_id === 'snes' ? 'lakesnes' : ['gameboy', 'gbc'].includes(sc.target_id) ? 'binjgb' : 'none');
+
+// Targets with no browser core: the page must show the download + clip stage and start no emulator.
+async function checkNoPlayerStage(cdp, sc, problems, info, shot) {
+  const stage = await cdp.eval(`(() => {
+    const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+    const dl = document.getElementById('btn-download'), video = document.getElementById('clip-video'), sheet = document.getElementById('clip-sheet');
+    return { clipStage: vis(document.getElementById('clip-stage')), gb: vis(document.getElementById('gb-canvas')),
+      snes: vis(document.getElementById('snes-canvas')), backend: __dmkShowcase.state.backend, ready: __dmkShowcase.state.ready,
+      download: vis(dl), downloadText: dl.textContent.trim(), downloadHref: dl.getAttribute('href'),
+      video: vis(video), videoSrc: video ? video.getAttribute('src') : null, videoError: video && video.error ? video.error.code : null,
+      sheet: vis(sheet),
+      emulatorButtons: ['btn-audio', 'btn-palette', 'btn-pause', 'btn-reset'].filter((id) => vis(document.getElementById(id))) };
+  })()`);
+  info.no_player = stage;
+  if (!stage.clipStage) problems.push('#clip-stage is not visible');
+  if (stage.gb) problems.push('#gb-canvas is visible on a no-player showcase');
+  if (stage.snes) problems.push('#snes-canvas is visible on a no-player showcase');
+  if (stage.backend !== 'none') problems.push(`state.backend is "${stage.backend}", expected "none"`);
+  if (stage.ready) problems.push('an emulator is running on a no-player showcase');
+  if (!stage.download) problems.push('#btn-download is not visible');
+  if (stage.downloadText !== `Download ${sc.rom_ext}`) problems.push(`download button reads "${stage.downloadText}", expected "Download ${sc.rom_ext}"`);
+  const romResp = await cdp.eval(`fetch(${JSON.stringify(stage.downloadHref)}).then((r) => r.ok ? r.arrayBuffer().then((b) => b.byteLength) : -r.status)`);
+  if (!(romResp > 0)) problems.push(`download link ${stage.downloadHref} does not serve a ROM (${romResp})`);
+  if (sc.clip_url) {
+    if (!stage.video) problems.push('#clip-video is not visible although the showcase has a clip_url');
+    else {
+      // The clip file itself must be a real MP4 (ISO BMFF `ftyp` box). Whether this Chromium build can decode
+      // H.264 is a property of the build (open-source Chromium cannot), so a decode error is reported, not failed.
+      const head = await cdp.eval(`fetch(${JSON.stringify('./' + sc.clip_url)}).then((r) => r.ok ? r.arrayBuffer().then((b) => Array.from(new Uint8Array(b).slice(4, 12))) : [])`);
+      if (String.fromCharCode(...head.slice(0, 4)) !== 'ftyp') problems.push(`${sc.clip_url} is not a served MP4 (no ftyp box)`);
+      if (stage.videoError) info.clip_decode_note = `MediaError ${stage.videoError} (decoder not available in this Chromium build)`;
+    }
+  } else if (sc.contact_sheet_url && !stage.sheet) problems.push('no clip: the contact sheet fallback is not visible');
+  if (stage.emulatorButtons.length) problems.push('emulator-only buttons are visible: ' + stage.emulatorButtons.join(', '));
+  // Reset must stay a no-op: the R key may not boot anything.
+  const key = { key: 'r', code: 'KeyR', windowsVirtualKeyCode: 82 };
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+  await sleep(300);
+  const after = await cdp.eval('__dmkShowcase.state');
+  if (after.backend !== 'none' || after.ready) problems.push(`R key started an emulator (backend ${after.backend})`);
+  info.screenshots = [await shot('no-player')];
+}
+
 async function checkShowcase(portHttp, sc, report) {
-  const isSnes = sc.target_id === 'snes';
+  const player = playerOf(sc);
+  const isSnes = player === 'lakesnes';
   const canvasId = isSnes ? 'snes-canvas' : 'gb-canvas';
   const problems = [];
   const info = { slug: sc.slug, target: sc.target_id };
@@ -181,6 +230,14 @@ async function checkShowcase(portHttp, sc, report) {
   // Wait for the hub to boot the cartridge (canvas has pixels), without touching the game.
   await sleep(2000);
   await cdp.eval(PAGE_HELPERS);
+
+  if (player === 'none') {
+    await checkNoPlayerStage(cdp, sc, problems, info, shot);
+    cdp.close();
+    await fetch(`http://127.0.0.1:${portHttp}/json/close/${target.id}`).catch(() => {});
+    info.problems = problems;
+    return info;
+  }
 
   const geo = await cdp.eval(`__verify.geometry(${JSON.stringify(canvasId)})`);
   if (!geo.visible) problems.push(`${canvasId} is not visible`);
@@ -235,6 +292,21 @@ async function checkShowcase(portHttp, sc, report) {
     }
     if (!changed) problems.push('canvas did not change over 60 frames, nor after a START key press');
     info.screenshots = [titleShot];
+    if (sc.target_id === 'gbc') {
+      // A Game Boy Color ROM must draw in real colour: more than 4 distinct colours on the title or after START.
+      let best = watch.colors;
+      if (best <= GBC_MIN_COLOURS) {
+        const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
+        await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key, text: '\r' });
+        await sleep(150);
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+        best = Math.max(best, (await cdp.eval(`__verify.judge(${JSON.stringify(canvasId)}, ${START_SETTLE_MS})`)).colors);
+      }
+      info.gbc_colours = best;
+      if (best <= GBC_MIN_COLOURS) problems.push(`gbc canvas shows only ${best} distinct colours (need more than ${GBC_MIN_COLOURS})`);
+      const palette = await cdp.eval("getComputedStyle(document.getElementById('btn-palette')).display");
+      if (palette !== 'none') problems.push('the DMG palette button is visible for a Game Boy Color ROM');
+    }
   }
 
   cdp.close();
@@ -249,7 +321,7 @@ try {
   const port = await debuggerPort();
   for (const slug of slugs) {
     const sc = manifest.showcases.find((s) => s.slug === slug);
-    console.log(`== ${slug} (${sc.target_id})`);
+    console.log(`== ${slug} (${sc.target_id}, player ${playerOf(sc)})`);
     const info = await Promise.race([
       checkShowcase(port, sc, (l) => console.log(l)),
       sleep(60000).then(() => fail(`${slug}: timed out`)),

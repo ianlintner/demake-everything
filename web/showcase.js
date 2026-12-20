@@ -61,6 +61,8 @@
   const snesCanvas = document.getElementById("snes-canvas");
   const snesOverlay = document.getElementById("snes-overlay");
   const snesCartLabel = document.getElementById("snes-cart-label");
+  const clipStage = document.getElementById("clip-stage");
+  const clipMedia = document.getElementById("clip-media");
   const romUpload = document.getElementById("rom-upload");
   const dropZone = document.getElementById("drop-zone");
 
@@ -73,6 +75,8 @@
   let currentRomBuffer = null;
   let currentRomName = "";
   let currentDownload = null; // {href, filename} of the running Game Boy cartridge, null for a user upload
+  let playerMode = null; // "binjgb" | "lakesnes" | "none": which stage the page shows (set by applyMode)
+  let cgbMode = false; // the binjgb stage holds a Game Boy Color ROM: no DMG palette
   let snesMode = false; // which stage the page is showing; true even while a SNES cartridge is still loading
   let paletteIndex = 0;
   let audioEnabled = false;
@@ -290,13 +294,61 @@
     }
   }
 
-  function applyMode(isSnes) {
+  // Which browser player a showcase uses: the manifest's `player`, else derived from `target_id`
+  // (mirrors TARGET_PLAYERS in dmk/web.py; unknown targets get no player).
+  function playerFor(sc) {
+    if (sc.player === "binjgb" || sc.player === "lakesnes" || sc.player === "none") return sc.player;
+    if (sc.target_id === "snes") return "lakesnes";
+    if (sc.target_id === "gameboy" || sc.target_id === "gbc") return "binjgb";
+    return "none";
+  }
+
+  // mode: "binjgb" | "lakesnes" | "none". `cgb` hides the DMG-only palette button for Game Boy Color ROMs.
+  function applyMode(mode, cgb) {
+    const isSnes = mode === "lakesnes";
+    const isNone = mode === "none";
+    playerMode = mode;
     snesMode = isSnes;
-    dmgShell.classList.toggle("hidden", isSnes);
+    cgbMode = Boolean(cgb) && mode === "binjgb";
+    dmgShell.classList.toggle("hidden", mode !== "binjgb");
     document.querySelector(".workspace").classList.toggle("snes-active", isSnes);
     snesStage.classList.toggle("hidden", !isSnes);
-    document.querySelectorAll(".gb-only").forEach((el) => el.classList.toggle("hidden", isSnes));
-    if (isSnes) document.querySelectorAll("[data-btn].pressed").forEach((el) => el.classList.remove("pressed"));
+    clipStage.classList.toggle("hidden", !isNone);
+    document.querySelectorAll(".gb-only").forEach((el) => el.classList.toggle("hidden", mode !== "binjgb"));
+    btnPalette.classList.toggle("hidden", mode !== "binjgb" || cgbMode);
+    for (const el of [btnAudio, btnPause, btnReset]) el.classList.toggle("hidden", isNone);
+    if (mode !== "binjgb") document.querySelectorAll("[data-btn].pressed").forEach((el) => el.classList.remove("pressed"));
+  }
+
+  // Stage for targets with no browser core: the recorded QA clip (or contact sheet) and the ROM download.
+  function showClipStage(sc) {
+    ++loadToken; // a slow load for the previous cartridge must not boot over this stage
+    stopEmulator();
+    setOverlay("");
+    setSnesOverlay("");
+    clipMedia.replaceChildren();
+    if (sc.clip_url) {
+      const video = document.createElement("video");
+      video.id = "clip-video";
+      video.controls = true;
+      video.playsInline = true;
+      video.muted = true;
+      video.loop = true;
+      video.preload = "metadata";
+      video.setAttribute("aria-label", "Recorded QA clip of " + sc.title);
+      video.src = "./" + encodeURI(sc.clip_url);
+      clipMedia.appendChild(video);
+    } else if (sc.contact_sheet_url) {
+      const img = document.createElement("img");
+      img.id = "clip-sheet";
+      img.alt = "QA contact sheet for " + sc.title;
+      img.src = "./" + encodeURI(sc.contact_sheet_url);
+      clipMedia.appendChild(img);
+    }
+    btnDownload.href = "./" + sc.rom_url;
+    btnDownload.download = sc.rom_filename;
+    btnDownload.textContent = "Download " + (sc.rom_ext || "ROM");
+    btnDownload.style.display = "inline-flex";
   }
 
   function setSnesOverlay(text) {
@@ -357,7 +409,8 @@
     }
     if (token !== loadToken) return;
     emulator = new DmkEmulator(binjgbModule, romBuffer);
-    emulator.setPalette(PALETTES[paletteIndex].id);
+    // DMG monochrome palettes only apply to DMG ROMs; Game Boy Color ROMs keep their own colours.
+    if (!cgbMode) emulator.setPalette(PALETTES[paletteIndex].id);
     // Advance 1 frame immediately so the LCD shows pixels even before rAF settles
     emulator.runUntil(emulator.ticks + CPU_TICKS_PER_SECOND / 30);
     emulator.start();
@@ -501,7 +554,8 @@
       b.classList.toggle("active", b.dataset.slug === sc.slug);
     });
     renderInspector(sc);
-    const isSnes = sc.target_id === "snes";
+    const player = playerFor(sc);
+    const isSnes = player === "lakesnes";
     if (sc.help_cards_url) {
       btnHelpCard.href = "./" + encodeURI(sc.help_cards_url);
       btnHelpCard.classList.remove("hidden");
@@ -509,8 +563,13 @@
       btnHelpCard.classList.add("hidden");
       btnHelpCard.href = "#";
     }
-    applyMode(isSnes);
+    applyMode(player, sc.target_id === "gbc" || sc.rom_ext === ".gbc");
     currentRomBuffer = null; // nothing for Reset to reboot until this cartridge has loaded
+    if (player === "none") {
+      showClipStage(sc);
+      if (window.location.hash !== "#" + sc.slug) history.replaceState(null, "", "#" + sc.slug);
+      return;
+    }
     if (isSnes) {
       setOverlay("");
       snesCartLabel.textContent = sc.title.replace(/\s*\([^)]*\)\s*$/, "").toUpperCase();
@@ -523,7 +582,7 @@
       return;
     }
     setSnesOverlay("");
-    btnDownload.textContent = "Download .gb";
+    btnDownload.textContent = "Download " + (sc.rom_ext || (cgbMode ? ".gbc" : ".gb"));
     const token = ++loadToken;
     stopEmulator();
     const resp = await fetch("./" + sc.rom_url);
@@ -540,6 +599,7 @@
   }
 
   function resetCurrent() {
+    if (playerMode === "none") return; // no emulator on this stage; never resurrect a previous one
     if (snesMode) {
       if (snesPlayer) snesPlayer.reset(); // still loading: nothing to reset, and never boot the old Game Boy
     } else if (currentRomBuffer) {
@@ -623,7 +683,7 @@
       resetCurrent();
       return;
     }
-    if (snesMode) return; // the SNES player listens for its own keys
+    if (snesMode || playerMode === "none") return; // the SNES player listens for its own keys
     // Tab stays native everywhere except on the focused Game Boy canvas.
     if (ev.code === "Tab") {
       if (document.activeElement !== canvas) return;
@@ -714,13 +774,13 @@
     const token = ++loadToken; // a newer switch (or upload) invalidates this read
     stopEmulator();
     currentRomBuffer = null;
-    applyMode(false);
+    applyMode("binjgb", /\.gbc$/i.test(file.name));
     setSnesOverlay("");
     currentShowcase = null;
     btnHelpCard.classList.add("hidden");
     btnHelpCard.href = "#";
     cartTabsEl.querySelectorAll(".cart-btn").forEach((b) => b.classList.remove("active"));
-    btnDownload.textContent = "Download .gb";
+    btnDownload.textContent = "Download " + (cgbMode ? ".gbc" : ".gb");
     btnDownload.style.display = "none";
     if (window.location.hash) history.replaceState(null, "", window.location.pathname + window.location.search);
     const buf = await file.arrayBuffer();
@@ -769,7 +829,8 @@
         slug: currentShowcase ? currentShowcase.slug : null,
         frames: snesPlayer ? snesPlayer.frames : frameCounter,
         palette: PALETTES[paletteIndex].name,
-        backend: snesPlayer ? "snes" : emulator ? "gb" : null,
+        backend: snesPlayer ? "snes" : emulator ? "gb" : playerMode === "none" ? "none" : null,
+        player: playerMode,
         ready: Boolean(emulator || snesPlayer),
         gbButtons: [...heldButtons].sort(),
         snesKeyMask: snesPlayer ? snesPlayer.keyMask : 0,

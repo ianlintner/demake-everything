@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -64,6 +66,72 @@ def resolve_symbols(steps: list[dict[str, Any]], symbols: dict[str, int]) -> lis
     return out
 
 
+CLIP_NAME = "qa-clip.mp4"
+
+
+def is_valid_mp4(data: bytes) -> bool:
+    """True for a non-empty ISO BMFF file whose first box is `ftyp` (size field, then the tag).
+
+    emu-qa answers 1-capture runs with a ~2.6 KB stub that has no `ftyp` box.
+    """
+    if len(data) <= 12 or data[4:8] != b"ftyp":
+        return False
+    size = int.from_bytes(data[:4], "big")
+    return size == 1 or 16 <= size <= len(data)
+
+
+def _server_url(base: str, path: Any) -> str | None:
+    """Join a server-supplied path onto `base`, or None unless it stays on the emu-qa origin.
+
+    The response is untrusted: only an absolute path ("/x/y") is accepted, never a scheme, a
+    host, a protocol-relative "//host" or a backslash form, so a hostile answer cannot point
+    the adapter at `file://` or another host.
+    """
+    if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") or "\\" in path:
+        return None
+    if any(ord(c) < 0x20 for c in path):
+        return None
+    url = base + path
+    a, b = urllib.parse.urlsplit(base), urllib.parse.urlsplit(url)
+    if b.scheme not in ("http", "https") or (a.scheme, a.netloc) != (b.scheme, b.netloc):
+        return None
+    return url
+
+
+def _write_local(dest: Path, data: bytes) -> None:
+    """Write `data` to `dest`, replacing a symlink/file there instead of writing through it."""
+    dest.unlink(missing_ok=True)
+    dest.write_bytes(data)
+
+
+def _save_clip(clip_url: str | None, dest: Path, result: dict[str, Any]) -> None:
+    """Download the `record_mp4` clip; keep it only when it is a real MP4.
+
+    A bad clip never leaves a `qa-clip.mp4` behind (a stale one is removed too);
+    the reason goes to `result["clip_warning"]`.
+    """
+    if clip_url is None:
+        dest.unlink(missing_ok=True)
+        result["clip_warning"] = "clip url from emu-qa is not a same-origin absolute path; not downloaded"
+        return
+    try:
+        with urllib.request.urlopen(clip_url, timeout=60) as r:
+            data = r.read()
+    except (OSError, ValueError) as exc:  # URLError/HTTPError/timeouts are OSError; bad URLs ValueError
+        if isinstance(exc, urllib.error.HTTPError):
+            exc.close()
+        dest.unlink(missing_ok=True)
+        result["clip_warning"] = f"clip download failed: {exc}"
+        return
+    if not is_valid_mp4(data):
+        dest.unlink(missing_ok=True)
+        result["clip_warning"] = (f"downloaded clip is not a valid MP4 ({len(data)} bytes, "
+                                  "no ISO BMFF ftyp box); not saved")
+        return
+    _write_local(dest, data)
+    result["local_clip"] = dest.name
+
+
 def run_emu_qa(
     rom_path: Path,
     steps: list[dict[str, Any]],
@@ -88,13 +156,25 @@ def run_emu_qa(
         resp.raise_for_status()
         result = resp.json()
 
-    sheet_local: Path | None = None
     if result.get("contact_sheet_url"):
-        sheet_url = f"{emu_qa_url}{result['contact_sheet_url']}"
+        sheet_url = _server_url(emu_qa_url, result["contact_sheet_url"])
         sheet_local = out_dir / "qa-contact-sheet.png"
-        with urllib.request.urlopen(sheet_url, timeout=30) as r:
-            sheet_local.write_bytes(r.read())
-        result["local_contact_sheet"] = sheet_local.name
+        if sheet_url is None:
+            result["sheet_warning"] = "contact sheet url from emu-qa is not a same-origin absolute path; not downloaded"
+        else:
+            try:
+                with urllib.request.urlopen(sheet_url, timeout=30) as r:
+                    sheet_bytes = r.read()
+            except (OSError, ValueError) as exc:
+                if isinstance(exc, urllib.error.HTTPError):
+                    exc.close()
+                result["sheet_warning"] = f"contact sheet download failed: {exc}"
+            else:
+                _write_local(sheet_local, sheet_bytes)
+                result["local_contact_sheet"] = sheet_local.name
+
+    if record_mp4 and result.get("mp4_url"):
+        _save_clip(_server_url(emu_qa_url, result["mp4_url"]), out_dir / CLIP_NAME, result)
 
     report_path = out_dir / "qa-report.json"
     report_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

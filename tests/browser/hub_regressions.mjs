@@ -16,10 +16,13 @@ const chromiumPath = arg('--chromium') ?? ['chromium', 'chromium-browser', 'goog
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 if (!chromiumPath || !existsSync(join(site, 'index.html'))) { console.log('need chromium and a built site'); process.exit(2); }
 const manifest = JSON.parse(readFileSync(join(site, 'manifest.json'), 'utf8'));
-const gb = manifest.showcases.find((s) => s.target_id !== 'snes');
+const gb = manifest.showcases.find((s) => s.player === 'binjgb' || s.target_id === 'gameboy');
 const snes = manifest.showcases.find((s) => s.target_id === 'snes');
+const none = manifest.showcases.find((s) => s.player === 'none'); // a target with no browser core, when the site has one
 
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm',
+  '.gb': 'application/octet-stream', '.gbc': 'application/octet-stream', '.sfc': 'application/octet-stream',
+  '.nes': 'application/octet-stream', '.mp4': 'video/mp4', '.png': 'image/png' };
 const server = createServer((req, res) => {
   const file = join(site, normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/\/$/, '/index.html'));
   if (!file.startsWith(site + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
@@ -155,6 +158,30 @@ await scenario('slow .gb file read does not land after a switch to SNES', async 
   ok(s.backend === 'snes', 'stale file read booted the Game Boy over the SNES: backend=' + s.backend);
   ok((await p.layout()).snesVisible, 'SNES stage hidden by stale upload');
 });
+
+for (const from of [gb, snes]) {
+  if (!none || !from) continue;
+  await scenario(`${from.slug} to the no-player ${none.slug}: emulator stops, Reset and R do not resurrect it`, async (p) => {
+    await p.load(from.slug);
+    await p.until('emulator running', async () => { const s = await p.state(); return s.ready && s.frames > 0; });
+    await p.eval(`document.querySelector('.cart-btn[data-slug="${none.slug}"]').click()`);
+    await p.until('no-player backend', async () => (await p.state()).backend === 'none');
+    const check = async (when) => {
+      const s = await p.state();
+      ok(s.backend === 'none' && !s.ready, `${when}: an emulator is still or again running (backend=${s.backend})`);
+      const l = await p.layout();
+      ok(!l.gbVisible && !l.snesVisible, `${when}: a game canvas is still visible`);
+      const f = await p.eval(`(() => { const v = (id) => { const e = document.getElementById(id); const r = e && e.getBoundingClientRect(); return Boolean(r && r.width > 0 && r.height > 0); };
+        return { stage: v('clip-stage'), download: v('btn-download'), reset: v('btn-reset') }; })()`);
+      ok(f.stage && f.download && !f.reset, `${when}: clip stage/download not shown correctly ${JSON.stringify(f)}`);
+    };
+    await check('after switch');
+    await p.eval("document.getElementById('btn-reset').click()");
+    await p.key('KeyR', 'r');
+    await sleep(800);
+    await check('after Reset and R');
+  });
+}
 
 let failed = false;
 for (const [name, err] of results) { console.log(`${err ? 'FAIL' : 'ok  '} ${name}${err ? '\n     ' + err : ''}`); if (err) failed = true; }

@@ -86,9 +86,16 @@ _WIKI_DEATH_DIR = (Path(__file__).resolve().parent.parent / "docs" / "wiki"
                    / "feature-deaths")
 
 
+# Explicit rank per slug (GB, GBC, SNES, NES); unlisted slugs follow, alphabetical.
+SHOWCASE_ORDER = {"blockcraft-gb": 0, "blockcraft-gbc": 1, "blockcraft-snes": 2, "blockcraft-nes": 3}
+
+
 def _showcase_sort_key(slug: str) -> tuple[int, str]:
-    """Playable Game Boy first, SNES second, everything else by slug."""
-    return (0 if slug == "blockcraft-gb" else 1 if slug == "blockcraft-snes" else 9, slug)
+    """The BlockCraft family first (GB, GBC, SNES, NES), everything else by slug.
+
+    The hub manifest and the wiki share this order; `check_wiki` compares them.
+    """
+    return (SHOWCASE_ORDER.get(slug, 9), slug)
 
 
 def _safe_slug(value: Any) -> bool:
@@ -271,7 +278,7 @@ def _showcase_containment_errors(showcase_dir: Path, targets_dir: Path) -> list[
     if not _safe_slug(showcase.name):
         return [f"{label}: unsafe showcase slug {showcase.name!r}"]
     for rel in ("source-spec.yaml", "demake-plan.yaml", "qa/qa-contact-sheet.png",
-                "qa/qa-report.json"):
+                "qa/qa-clip.mp4", "qa/qa-report.json"):
         try:
             _join_inside(showcase, rel, f"{label} {rel}")
         except ValueError as exc:
