@@ -8,6 +8,14 @@
 const LABEL_MAX = 99999;
 const STATEMENT_END = 72;
 
+// FORMAT expansion is bounded before any string or array is materialised:
+// a single user FORMAT descriptor must never be able to exhaust the browser
+// heap. Records are clipped to the printable width on emission as well.
+const MAX_FORMAT_REPEAT = 1000;
+const MAX_FORMAT_FIELDS = 4096;
+const MAX_FIELD_WIDTH = 4096;
+const MAX_TOTAL_WIDTH = 16384;
+
 function diag(severity, message, cardIndex, cardNumber, column) {
   return { severity, message, cardIndex, cardNumber, column };
 }
@@ -113,9 +121,10 @@ function tokenizeExpression(text) {
     const h = /^(\d+)(H)([\s\S])/i.exec(text.slice(pos));
     if (h) {
       const n = Number(h[1]);
+      if (n > MAX_FIELD_WIDTH) throw new SyntaxError(`Hollerith count ${n} exceeds limit ${MAX_FIELD_WIDTH}`, pos);
       const start = pos + h[0].length - 1;
       const value = text.slice(start, start + n);
-      if (value.length < n) throw new SyntaxError(`Hollerith constant needs ${n} characters`);
+      if (value.length < n) throw new SyntaxError(`Hollerith constant needs ${n} characters`, pos);
       tokens.push({ type: 'string', value, pos });
       pos = start + n;
       continue;
@@ -258,7 +267,8 @@ function splitTopLevel(text, separator) {
 // ---------------------------------------------------------------------------
 // Compiler
 
-function parseFormat(spec) {
+function parseFormat(spec, formatDepth = 0) {
+  if (formatDepth > 32) throw new SyntaxError('FORMAT nesting is too deep');
   const inner = spec.trim().replace(/^FORMAT\s*/i, '');
   if (!/^\([\s\S]*\)$/.test(inner)) throw new SyntaxError('FORMAT needs parentheses');
   const body = inner.slice(1, -1);
@@ -270,14 +280,32 @@ function parseFormat(spec) {
     // The digits of nH... belong to the Hollerith constant, not its repeat.
     const after = text.slice(m[0].length);
     if (/^[Hh]/.test(after)) return [1, text];
-    return [Number(m[1]), after];
+    const n = Number(m[1]);
+    if (!Number.isSafeInteger(n) || n > MAX_FORMAT_REPEAT) {
+      throw new SyntaxError(`FORMAT repeat count ${m[1]} exceeds limit ${MAX_FORMAT_REPEAT}`);
+    }
+    return [n, after];
+  };
+  let totalWidth = 0;
+  const addFields = (list) => {
+    if (fields.length + list.length > MAX_FORMAT_FIELDS) {
+      throw new SyntaxError(`FORMAT has more than ${MAX_FORMAT_FIELDS} fields`);
+    }
+    const added = list.reduce((sum, f) => sum +
+      (f.type === 'slash' ? f.repeat : f.type === 'literal' ? f.value.length * f.repeat
+        : f.type === 'X' ? f.width : (f.width ?? 0) * f.repeat), 0);
+    if (totalWidth + added > MAX_TOTAL_WIDTH) {
+      throw new SyntaxError(`FORMAT expansion exceeds ${MAX_TOTAL_WIDTH} columns`);
+    }
+    totalWidth += added;
+    fields.push(...list);
   };
   while (i < body.length) {
     if (/^[\s,]/.test(body[i])) { i += 1; continue; }
     const [n, rest] = repeat(body.slice(i));
     i = body.length - rest.length;
     const ch = body[i];
-    if (ch === '/') { fields.push({ type: 'slash', repeat: n }); i += 1; continue; }
+    if (ch === '/') { addFields([{ type: 'slash', repeat: n }]); i += 1; continue; }
     if (ch === '(') {
       const start = i;
       let depth = 0;
@@ -286,35 +314,56 @@ function parseFormat(spec) {
         if (body[i] === ')') depth -= 1;
         i += 1;
       } while (i < body.length && depth > 0);
-      const group = parseFormat(`(${body.slice(start + 1, i - 1)})`);
-      for (let k = 0; k < n; k += 1) fields.push(...group.fields.map((f) => ({ ...f })));
+      const group = parseFormat(`(${body.slice(start + 1, i - 1)})`, formatDepth + 1);
+      if (group.fields.length > 0 && n > Math.floor(MAX_FORMAT_FIELDS / group.fields.length)) {
+        throw new SyntaxError(`FORMAT repeat count ${n} exceeds limit ${MAX_FORMAT_REPEAT}`);
+      }
+      const expanded = [];
+      for (let k = 0; k < n; k += 1) expanded.push(...group.fields.map((f) => ({ ...f })));
+      addFields(expanded);
       continue;
     }
     const h = /^(\d+)H/i.exec(body.slice(i));
     const q = /^'((?:''|[^'])*)'/.exec(body.slice(i));
     if (h) {
       const count = Number(h[1]);
+      if (!Number.isSafeInteger(count) || count > MAX_FIELD_WIDTH) {
+        throw new SyntaxError(`Hollerith count ${h[1]} exceeds limit ${MAX_FIELD_WIDTH}`);
+      }
       const start = i + h[0].length;
       const value = body.slice(start, start + count);
       if (value.length < count) throw new SyntaxError('Hollerith constant is short');
-      fields.push({ type: 'literal', value, repeat: n });
+      addFields([{ type: 'literal', value, repeat: n }]);
       i = start + count;
       continue;
     }
     if (q) {
-      fields.push({ type: 'literal', value: q[1].replace(/''/g, "'"), repeat: n });
+      const value = q[1].replace(/''/g, "'");
+      if (value.length * n > MAX_FIELD_WIDTH * MAX_FORMAT_REPEAT) {
+        throw new SyntaxError('FORMAT literal is too large');
+      }
+      addFields([{ type: 'literal', value, repeat: n }]);
       i += q[0].length;
       continue;
     }
     if (ch === 'X' || ch === 'x') {
       // wX consumes the repeat count as its width: 1X is one skipped column.
-      fields.push({ type: 'X', width: n, repeat: 1 });
+      if (n > MAX_FIELD_WIDTH) throw new SyntaxError(`field width ${n} exceeds limit ${MAX_FIELD_WIDTH}`);
+      addFields([{ type: 'X', width: n, repeat: 1 }]);
       i += 1;
       continue;
     }
     const desc = /^([IFEAXL])\s*(\d+)(?:\.(\d+))?/i.exec(body.slice(i));
     if (!desc) throw new SyntaxError(`unrecognised FORMAT descriptor at column ${i + 1}`);
-    fields.push({ type: desc[1].toUpperCase(), width: Number(desc[2]), decimals: desc[3] ? Number(desc[3]) : 0, repeat: n });
+    const width = Number(desc[2]);
+    if (!Number.isSafeInteger(width) || width > MAX_FIELD_WIDTH) {
+      throw new SyntaxError(`field width ${desc[2]} exceeds limit ${MAX_FIELD_WIDTH}`);
+    }
+    const decimals = desc[3] ? Number(desc[3]) : 0;
+    if (!Number.isSafeInteger(decimals) || decimals > 100) {
+      throw new SyntaxError(`decimal places ${desc[3]} exceeds limit 100`);
+    }
+    addFields([{ type: desc[1].toUpperCase(), width, decimals, repeat: n }]);
     i += desc[0].length;
   }
   return { fields };
@@ -330,7 +379,12 @@ function parseStatement(text) {
   m = /^(INTEGER|REAL|LOGICAL)\s+(.+)$/.exec(upper);
   if (m) {
     const names = splitTopLevel(m[2], ',').map((x) => x.trim());
-    return { op: 'DECLARE', type: m[1], names };
+    const dims = names.map((x) => /^([A-Z][A-Z0-9]*)\s*\((.+)\)$/.exec(x));
+    if (dims.some((d, i) => !d && !/^[A-Z][A-Z0-9]*$/.test(names[i]))) {
+      throw new SyntaxError('bad type declaration');
+    }
+    return { op: 'DECLARE', type: m[1], names: names.map((x, i) => dims[i] ? dims[i][1] : x),
+      declaredBounds: dims.map((d, i) => d ? splitTopLevel(d[2], ',').map((b) => Number(b.trim())) : null) };
   }
   m = /^DIMENSION\s+(.+)$/.exec(upper);
   if (m) {
@@ -423,8 +477,10 @@ export function compile(cards) {
     }
     try {
       const stmt = parseStatement(r.statement);
+      const source = r.statementSource?.[0] ?? { index: r.index, cardNumber: r.cardNumber, column: 7 };
       parsed.push({ ...stmt, label: r.label, index: r.index, cardNumber: r.cardNumber,
-        column: r.column ?? 7, sequence: r.sequence, source: r.statement });
+        column: source.column ?? 7, source, statementSource: r.statementSource ?? [source],
+        sequence: r.sequence, statement: r.statement });
     } catch (err) {
       // FORTRAN IV maps the whole statement to columns 7-72; report the
       // nearest column when the lexer knows where it stopped.
@@ -522,8 +578,10 @@ function intrinsic(name, args) {
 
 /** Resolve ASA carriage control into a page/line grid and plain text. */
 export function resolveCarriageControl(records, options = {}) {
-  const columns = Number.isInteger(options.columns) ? options.columns : 132;
-  const perPage = Number.isInteger(options.linesPerPage) ? options.linesPerPage : 60;
+  const columns = Number.isInteger(options.columns) && options.columns > 0
+    ? Math.min(options.columns, MAX_FIELD_WIDTH) : 132;
+  const perPage = Number.isInteger(options.linesPerPage) && options.linesPerPage > 0
+    ? Math.min(options.linesPerPage, 10000) : 60;
   const lines = [];
   let page = 1;
   let row = 0;
@@ -576,7 +634,8 @@ export function resolveCarriageControl(records, options = {}) {
 
 /** Create a resumable interpreter over a compiled program. */
 export function createExecution(program, options = {}) {
-  const columns = Number.isInteger(options.columns) ? options.columns : 132;
+  const columns = Number.isInteger(options.columns) && options.columns > 0
+    ? Math.min(options.columns, MAX_FIELD_WIDTH) : 132;
   const maxSteps = Number.isInteger(options.maxSteps) && options.maxSteps > 0 ? options.maxSteps : 200000;
   const maxOutputLines = Number.isInteger(options.maxOutputLines) && options.maxOutputLines > 0 ? options.maxOutputLines : 5000;
   const statements = program.statements;
@@ -591,22 +650,56 @@ export function createExecution(program, options = {}) {
   let pc = 0;
   let steps = 0;
   let status = 'running';
-  let currentCard = statements[0]?.cardNumber ?? 0;
+  let currentStmt = statements[0] ?? null;
+  let currentCard = currentStmt?.cardNumber ?? 0;
   const loopStack = [];
 
-  const declare = (name, type) => {
+  // Resolve a statement's fixed-form source position. Runtime errors must
+  // point at the card that failed, not at the last card executed or END.
+  const location = (stmt) => {
+    const s = stmt ?? currentStmt;
+    const src = s?.statementSource?.[0] ?? s?.source ?? s ?? {};
+    return {
+      cardIndex: Number.isInteger(src.index) ? src.index : (s?.index ?? -1),
+      cardNumber: Number.isInteger(src.cardNumber) ? src.cardNumber : (s?.cardNumber ?? currentCard),
+      column: Number.isInteger(src.column) ? src.column : 7,
+    };
+  };
+  const fail = (severity, message, stmt, column) => {
+    const loc = location(stmt);
+    diagnostics.push(diag(severity, message, loc.cardIndex, loc.cardNumber, column ?? loc.column));
+    if (severity === 'error') status = 'error';
+  };
+  const typeOf = (name) => types.get(name) ?? defaultType(name);
+  const declare = (name, type, stmt) => {
     if (types.has(name) && types.get(name) !== type) {
-      fail('error', `variable ${name} declared twice with different types`, currentCard, 7);
+      fail('error', `variable ${name} declared twice with different types`, stmt);
     }
     types.set(name, type);
     if (!vars.has(name)) vars.set(name, type === 'LOGICAL' ? false : 0);
   };
-  const typeOf = (name) => types.get(name) ?? defaultType(name);
-  const fail = (severity, message, card, column) => {
-    diagnostics.push(diag(severity, message, card === undefined ? currentCard : card,
-      card === undefined ? currentCard : card, column ?? 7));
-    if (severity === 'error') status = 'error';
+  // Declarations take effect for the whole program, regardless of the order
+  // in which DIMENSION/type cards appear in the deck.
+  const setDimension = (name, bounds, stmt) => {
+    if (bounds.some((b) => !Number.isInteger(b) || b < 1)) {
+      fail('error', `invalid DIMENSION bounds for ${name}`, stmt);
+      return;
+    }
+    arrays.set(name, { bounds, values: new Map() });
+    if (!types.has(name)) declare(name, typeOf(name), stmt);
   };
+  for (const s of statements) {
+    if (s.op === 'DECLARE') {
+      for (const [i, name] of s.names.entries()) {
+        declare(name, s.type, s);
+        const bounds = s.declaredBounds?.[i];
+        if (bounds) setDimension(name, bounds, s);
+      }
+    } else if (s.op === 'DIMENSION') {
+      for (const d of s.dims) setDimension(d.name, d.bounds, s);
+    }
+  }
+
   const getVar = (name) => {
     if (!vars.has(name)) vars.set(name, typeOf(name) === 'LOGICAL' ? false : 0);
     return vars.get(name);
@@ -618,7 +711,7 @@ export function createExecution(program, options = {}) {
     switch (node.kind) {
       case 'number': return node.integer;
       case 'var': return typeOf(node.name) === 'INTEGER';
-      case 'array': return defaultType(node.name) === 'INTEGER';
+      case 'array': return typeOf(node.name) === 'INTEGER';
       case 'unary': return isIntegerExpr(node.expr);
       case 'call': return ['MOD', 'IABS', 'IFIX', 'INT', 'MIN0', 'MAX0'].includes(node.name);
       case 'binary': return !['.EQ.', '.NE.', '.LT.', '.LE.', '.GT.', '.GE.',
@@ -632,10 +725,17 @@ export function createExecution(program, options = {}) {
     const v = t === 'INTEGER' ? Math.trunc(Number(value))
       : t === 'LOGICAL' ? Boolean(value) : Number(value);
     if (!Number.isFinite(v) && typeof v === 'number') {
-      fail('error', `non-finite value assigned to ${name}`, stmt.cardNumber, 7);
+      fail('error', `non-finite value assigned to ${name}`, stmt);
       return;
     }
     vars.set(name, v);
+  };
+  // A-descriptor input is text: store it without numeric coercion, for both
+  // scalar and array targets.
+  const setString = (item, value, stmt) => {
+    if (item.kind === 'var') { vars.set(item.name, value); return; }
+    if (item.kind === 'array') { setArray(item, value, stmt); return; }
+    fail('error', 'invalid READ target', stmt);
   };
   const evalExpr = (node, stmt) => {
     switch (node.kind) {
@@ -652,13 +752,13 @@ export function createExecution(program, options = {}) {
         const a = evalExpr(node.left, stmt);
         const b = evalExpr(node.right, stmt);
         try { return applyBinary(node.op, a, b, isIntegerExpr(node.left) && isIntegerExpr(node.right)); } catch (err) {
-          fail('error', err.message, stmt?.cardNumber, stmt?.column);
+          fail('error', err.message, stmt);
           return 0;
         }
       }
       case 'call': {
         try { return intrinsic(node.name, node.args.map((a) => evalExpr(a, stmt))); } catch (err) {
-          fail('error', err.message, stmt?.cardNumber, stmt?.column);
+          fail('error', err.message, stmt);
           return 0;
         }
       }
@@ -666,49 +766,57 @@ export function createExecution(program, options = {}) {
         const idx = node.args.map((a) => Math.trunc(valueOf(evalExpr(a, stmt))));
         const info = arrays.get(node.name);
         if (!info) {
-          fail('error', `array ${node.name} has no DIMENSION`, stmt?.cardNumber, stmt?.column);
+          fail('error', `array ${node.name} has no DIMENSION`, stmt);
           return 0;
         }
         if (idx.length !== info.bounds.length) {
-          fail('error', `wrong number of subscripts for ${node.name}`, stmt?.cardNumber, stmt?.column);
+          fail('error', `wrong number of subscripts for ${node.name}`, stmt);
           return 0;
         }
         const offset = idx.reduce((acc, x, i) => {
           const lo = 1; const hi = info.bounds[i];
           if (x < lo || x > hi) {
-            fail('error', `subscript ${x} out of bounds 1:${hi} for ${node.name}`, stmt?.cardNumber, stmt?.column);
+            fail('error', `subscript ${x} out of bounds 1:${hi} for ${node.name}`, stmt);
           }
           return acc * (hi - lo + 1) + (x - lo);
         }, 0);
-        if (!info.values.has(offset)) info.values.set(offset, defaultType(node.name) === 'INTEGER' ? 0 : 0);
+        if (!info.values.has(offset)) {
+          info.values.set(offset, typeOf(node.name) === 'LOGICAL' ? false : 0);
+        }
         return info.values.get(offset);
       }
       default:
-        fail('error', 'unsupported expression', stmt?.cardNumber, stmt?.column);
+        fail('error', 'unsupported expression', stmt);
         return 0;
     }
   };
   const setArray = (node, value, stmt) => {
     const idx = node.args.map((a) => Math.trunc(valueOf(evalExpr(a, stmt))));
     const info = arrays.get(node.name);
-    if (!info) { fail('error', `array ${node.name} has no DIMENSION`, stmt.cardNumber, stmt.column); return; }
+    if (!info) { fail('error', `array ${node.name} has no DIMENSION`, stmt); return; }
     if (idx.length !== info.bounds.length) {
-      fail('error', `wrong number of subscripts for ${node.name}`, stmt.cardNumber, stmt.column);
+      fail('error', `wrong number of subscripts for ${node.name}`, stmt);
       return;
     }
     const offset = idx.reduce((acc, x, i) => {
       const hi = info.bounds[i];
-      if (x < 1 || x > hi) fail('error', `subscript ${x} out of bounds 1:${hi} for ${node.name}`, stmt.cardNumber, stmt.column);
+      if (x < 1 || x > hi) fail('error', `subscript ${x} out of bounds 1:${hi} for ${node.name}`, stmt);
       return acc * hi + (x - 1);
     }, 0);
-    info.values.set(offset, Math.trunc(Number(value)));
+    const t = typeOf(node.name);
+    if (typeof value === 'string') { info.values.set(offset, value); return; }
+    const v = t === 'INTEGER' ? Math.trunc(Number(value))
+      : t === 'LOGICAL' ? Boolean(value) : Number(value);
+    if (!Number.isFinite(v)) { fail('error', `non-finite value assigned to ${node.name}`, stmt); return; }
+    info.values.set(offset, v);
   };
   const emit = (control, text) => {
     if (lines.length >= maxOutputLines) {
-      fail('error', `output limit of ${maxOutputLines} lines exceeded`, currentCard, 7);
+      fail('error', `output limit of ${maxOutputLines} lines exceeded`);
       return;
     }
-    lines.push({ control, text: text.slice(0, columns), cardNumber: currentCard });
+    const loc = location();
+    lines.push({ control, text: text.slice(0, columns), cardNumber: loc.cardNumber });
   };
   const formatValue = (field, value) => {
     const w = field.width;
@@ -729,24 +837,29 @@ export function createExecution(program, options = {}) {
   const formatRecord = (format, values) => {
     let out = '';
     let vi = 0;
+    const limit = columns + 1; // ASA control character + printable columns
+    const full = () => out.length >= limit;
     for (const field of format.fields) {
       if (field.type === 'slash') {
-        for (let n = 0; n < field.repeat; n += 1) {
+        for (let n = 0; n < field.repeat && !full(); n += 1) {
           emit(out[0] ?? ' ', out.slice(1));
           out = '';
         }
+        if (full()) break;
         continue;
       }
-      for (let n = 0; n < field.repeat; n += 1) {
+      for (let n = 0; n < field.repeat && !full(); n += 1) {
         if (field.type === 'literal') {
           out += field.value;
         } else if (field.type === 'X') {
-          out += ' '.repeat(field.width);
+          out += ' '.repeat(Math.min(field.width, limit));
         } else {
           out += formatValue(field, values[vi] ?? (typeof values[vi] === 'string' ? '' : 0));
           vi += 1;
         }
+        out = out.slice(0, limit);
       }
+      if (full()) break;
     }
     if (out.length > 0 || values.length === 0) emit(out[0] ?? ' ', out.slice(1));
   };
@@ -756,7 +869,7 @@ export function createExecution(program, options = {}) {
         pc = labels.get(stmt.endLabel);
         return false;
       }
-      fail('error', 'end of data cards during READ', stmt.cardNumber, stmt.column);
+      fail('error', 'end of data cards during READ');
       return false;
     }
     return dataCards[dataIndex++];
@@ -767,40 +880,27 @@ export function createExecution(program, options = {}) {
     return { fields: [{ type: 'X', width: 1 }] };
   };
   const execute = (stmt) => {
-    currentCard = stmt.cardNumber;
+    currentStmt = stmt;
+    currentCard = location(stmt).cardNumber;
     switch (stmt.op) {
-      case 'PROGRAM': case 'CONTINUE': case 'FORMAT': case 'RETURN': break;
+      case 'PROGRAM': case 'CONTINUE': case 'FORMAT': case 'RETURN':
+      case 'DECLARE': case 'DIMENSION': // applied in the declaration prepass
+        break;
       case 'STOP': case 'END': status = 'done'; break;
-      case 'DECLARE':
-        for (const name of stmt.names) {
-          const arr = /^([A-Z][A-Z0-9]*)\s*\(/.exec(name);
-          declare(arr ? arr[1] : name, stmt.type);
-        }
-        break;
-      case 'DIMENSION':
-        for (const d of stmt.dims) {
-          if (d.bounds.some((b) => !Number.isInteger(b) || b < 1)) {
-            fail('error', `invalid DIMENSION bounds for ${d.name}`, stmt.cardNumber, stmt.column);
-            continue;
-          }
-          arrays.set(d.name, { bounds: d.bounds, values: new Map() });
-          declare(d.name, defaultType(d.name));
-        }
-        break;
       case 'ASSIGN': {
         const value = evalExpr(stmt.expr, stmt);
         if (stmt.target.kind === 'var') setVar(stmt.target.name, value, stmt);
         else if (stmt.target.kind === 'array') setArray(stmt.target, value, stmt);
-        else fail('error', 'invalid assignment target', stmt.cardNumber, stmt.column);
+        else fail('error', 'invalid assignment target', stmt);
         break;
       }
       case 'DO': {
         const start = valueOf(evalExpr(stmt.start, stmt));
         const end = valueOf(evalExpr(stmt.end, stmt));
         const step = stmt.step ? valueOf(evalExpr(stmt.step, stmt)) : 1;
-        if (step === 0) { fail('error', 'DO step must not be zero', stmt.cardNumber, stmt.column); break; }
+        if (step === 0) { fail('error', 'DO step must not be zero', stmt); break; }
         const target = labels.get(stmt.endLabel);
-        if (target === undefined) { fail('error', `undefined DO label ${stmt.endLabel}`, stmt.cardNumber, stmt.column); break; }
+        if (target === undefined) { fail('error', `undefined DO label ${stmt.endLabel}`, stmt); break; }
         const more = (next) => (step > 0 ? next <= end : next >= end);
         setVar(stmt.var, start, stmt);
         if (more(start)) {
@@ -828,10 +928,10 @@ export function createExecution(program, options = {}) {
             const value = evalExpr(nested.expr, stmt);
             if (nested.target.kind === 'var') setVar(nested.target.name, value, stmt);
             else if (nested.target.kind === 'array') setArray(nested.target, value, stmt);
-            else fail('error', 'invalid assignment target', stmt.cardNumber, stmt.column);
+            else fail('error', 'invalid assignment target', stmt);
           } else if (nested.op === 'CONTINUE') { /* no-op */ }
           else if (nested.op === 'STOP') { status = 'done'; }
-          else fail('error', `logical IF cannot contain ${nested.op}`, stmt.cardNumber, stmt.column);
+          else fail('error', `logical IF cannot contain ${nested.op}`, stmt);
         }
         break;
       }
@@ -862,7 +962,7 @@ export function createExecution(program, options = {}) {
             vi += 1;
             if (!item) continue;
             if (field.type === 'A') {
-              if (item.kind === 'var') setVar(item.name, raw, stmt);
+              setString(item, raw, stmt);
             } else {
               const v = Number(raw.replace(/\s+/g, '') || 0);
               if (item.kind === 'var') setVar(item.name, v, stmt);
@@ -873,14 +973,14 @@ export function createExecution(program, options = {}) {
         break;
       }
       default:
-        fail('error', `unsupported statement ${stmt.op}`, stmt.cardNumber, stmt.column);
+        fail('error', `unsupported statement ${stmt.op}`, stmt);
     }
   };
 
   function step() {
     if (status !== 'running') return snapshot();
     if (steps >= maxSteps) {
-      fail('error', `execution step limit of ${maxSteps} exceeded`, currentCard, 7);
+      fail('error', `execution step limit of ${maxSteps} exceeded`);
       return snapshot();
     }
     if (pc < 0 || pc >= statements.length) { status = 'done'; return snapshot(); }
@@ -925,7 +1025,7 @@ export function createExecution(program, options = {}) {
       step();
       guard += 1;
     }
-    if (status === 'running') fail('error', `execution step limit of ${maxSteps} exceeded`, currentCard, 7);
+    if (status === 'running') fail('error', `execution step limit of ${maxSteps} exceeded`);
     return snapshot();
   }
 

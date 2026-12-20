@@ -346,3 +346,97 @@ test('unsupported statement is a diagnostic, not a thrown exception', () => {
   assert.equal(built.ok, false);
   assert.ok(built.diagnostics.some((d) => /unsupported|unrecogni/i.test(d.message)));
 });
+
+// --- review-findings regressions (review #26 at 0c99404) --------------------
+
+test('oversized FORMAT repeats and widths are rejected without allocating', () => {
+  for (const spec of [
+    "  100 FORMAT(10000000('AB'))",
+    '  100 FORMAT(1000(1000X))',
+    '  100 FORMAT(99999999X)',
+    '  100 FORMAT(100000000I9)',
+  ]) {
+    const built = program('      WRITE(6,100)', card(spec), '      END');
+    assert.equal(built.ok, false, spec);
+    assert.ok(built.diagnostics.some((d) => /repeat|width|too large|limit|expansion|exceeds/i.test(d.message)), spec);
+  }
+  // Hollerith counts are bounded too: both the FORMAT descriptor and a
+  // literal used as a WRITE item must be checked before building strings.
+  const hollerith = program('  100 FORMAT(99999999HX)', '      END');
+  assert.equal(hollerith.ok, false);
+  const decimals = program('  100 FORMAT(F8.999999999)', '      END');
+  assert.equal(decimals.ok, false);
+  const nested = program('  100 FORMAT(' + '2('.repeat(40) + 'I3' + ')'.repeat(40) + ')', '      END');
+  assert.equal(nested.ok, false);
+  // A caller-supplied print width is capped before any string is built.
+  const wide = resolveCarriageControl([{ control: ' ', text: 'A' }], { columns: 1e9 });
+  assert.ok(wide.lines[0].text.length < 10000);
+  const literal = program('      WRITE(6,100)', "  100 FORMAT(' OK')", '      END');
+  assert.equal(literal.ok, true);
+});
+
+test('declared REAL arrays keep fractional values; INTEGER arrays truncate', () => {
+  const out = run([
+    '      REAL A(2)',
+    '      INTEGER B(2)',
+    '      DIMENSION B(2)',
+    '      A(1)=2.75',
+    '      B(1)=2.75',
+    '      C(1)=2.75',
+    '      DIMENSION C(2)',
+    '      WRITE(6,100) A(1),B(1),C(1)',
+    '  100 FORMAT(1X,F5.2,1X,F5.2,1X,F5.2)',
+    '      END',
+  ]);
+  assert.equal(out.status, 'done', JSON.stringify(out.diagnostics));
+  assert.equal(out.variables['A(1)'], 2.75);
+  assert.equal(out.variables['B(1)'], 2);
+  // C is implicitly REAL (A-H/O-Z rule), even though DIMENSION precedes use.
+  assert.equal(out.variables['C(1)'], 2.75);
+  assert.deepEqual(out.lines.map((l) => l.text), [' 2.75  2.00  2.75']);
+});
+
+test('READ fills array targets for A and numeric descriptors, with a diagnostic on failure', () => {
+  const out = run([
+    '      DIMENSION A(2),N(2)',
+    '      READ(5,100) A(2),N(2)',
+    '      WRITE(6,101) A(2),N(2)',
+    '  100 FORMAT(A3,I3)',
+    '  101 FORMAT(1X,A3,1X,I3)',
+    '      END',
+  ], { dataCards: ['ABC 42'] });
+  assert.equal(out.status, 'done', JSON.stringify(out.diagnostics));
+  assert.equal(out.variables['A(2)'], 'ABC');
+  assert.equal(out.variables['N(2)'], 42);
+});
+
+test('runtime diagnostics identify the offending statement and keep source columns', () => {
+  const src = [
+    '      I=1',
+    '      J=2',
+    '      I=I/0',
+    '      END',
+  ];
+  const built = compile(src.map(card));
+  const out = createExecution(built.program).run();
+  assert.equal(out.status, 'error');
+  assert.deepEqual(out.diagnostics.map((d) => [d.cardNumber, d.column]), [[3, 7]]);
+
+  const eof = run([
+    '      READ(5,100) N',
+    '      I=1',
+    '      J=2',
+    '      END',
+    '  100 FORMAT(I3)',
+  ], { dataCards: [] });
+  assert.equal(eof.status, 'error');
+  assert.equal(eof.diagnostics[0].cardNumber, 1, JSON.stringify(eof.diagnostics));
+});
+
+test('step limit reports the last executed card, not a stale END card', () => {
+  const built = program('    1 CONTINUE', '      GOTO 1', '      END');
+  const out = createExecution(built.program, { maxSteps: 12 }).run();
+  assert.equal(out.status, 'error');
+  assert.ok(out.diagnostics.some((d) => /step limit/i.test(d.message)));
+  assert.ok(out.diagnostics.some((d) => d.cardNumber === 2), JSON.stringify(out.diagnostics));
+});

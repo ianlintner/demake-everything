@@ -106,6 +106,8 @@ test('/* before any data card is framing, and an empty deck is a hard error', ()
   assert.match(empty.text, /ERROR:.*no program cards/);
   const blank = runJob('   \n\n');
   assert.equal(blank.returnCode, 8);
+  // Non-object options must not crash the batch path.
+  assert.equal(runJob('      END', null).status, 'done');
 });
 
 test('resolveCarriageControl builds pages, line grid and plain text', () => {
@@ -122,4 +124,14 @@ test('resolveCarriageControl builds pages, line grid and plain text', () => {
   assert.equal(out.lines[2].page, 2);
   assert.ok(out.pages.length >= 2);
   assert.equal(typeof out.text, 'string');
+});
+
+test('JCL framing is recognised beyond column 80 and rejected FORMATs return RC=0008', () => {
+  const split = splitDeck('//JOB AVERYVERYVERYLONGJOBNAME THAT IS TRUNCATED AT COLUMN 80\n      END');
+  assert.equal(split.jobName, 'AVERYVERYVERYLONGJOBNAME');
+  assert.equal(split.program.length, 1);
+  assert.equal(split.cardsRead, 2);
+  const res = runJob(['      WRITE(6,100)', "  100 FORMAT(10000000('AB'))", '      END'].join('\n'));
+  assert.equal(res.returnCode, 8);
+  assert.match(res.text, /CARD 2/);
 });

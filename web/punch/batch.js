@@ -12,22 +12,24 @@ const CARD_WIDTH = 80;
 /** Split submitted text into program cards, data cards and job framing. */
 export function splitDeck(text) {
   if (typeof text !== 'string') throw new TypeError('splitDeck expects a string');
-  const lines = text.replace(/\r\n/g, '\n').split('\n').map((line) => line.slice(0, CARD_WIDTH));
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
   const program = [];
   const data = [];
   let jobName = '';
   let execName = '';
   let inData = false;
   const framing = [];
-  for (const line of lines) {
-    const upper = line.slice(0, 72).trim().toUpperCase();
+  for (const raw of lines) {
+    // JCL cards may be longer than 80 columns; FORTRAN/data cards may not.
+    const line = raw.slice(0, CARD_WIDTH);
+    const upper = raw.slice(0, 72).trim().toUpperCase();
     if (!inData && /^\/\/JOB(\s|$)/.test(upper)) {
-      jobName = line.trim().slice(5).trim().split(/\s+/)[0] || 'JOB';
+      jobName = raw.trim().slice(5).trim().split(/\s+/)[0] || 'JOB';
       framing.push(line);
       continue;
     }
     if (!inData && /^\/\/EXEC(\s|$)/.test(upper)) {
-      execName = line.trim().slice(6).trim().split(/\s+/)[0] || 'FORTRAN';
+      execName = raw.trim().slice(6).trim().split(/\s+/)[0] || 'FORTRAN';
       framing.push(line);
       continue;
     }
@@ -50,6 +52,7 @@ export function splitDeck(text) {
 
 /** Run a submitted deck: compile, execute, and resolve the fanfold printout. */
 export function runJob(text, options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
   const split = splitDeck(text);
   const built = compile(split.program);
   const header = [
@@ -59,7 +62,7 @@ export function runJob(text, options = {}) {
   const fatal = (messages, diagnostics) => {
     const errorRecords = [...header, ...messages.map((m) => ({ control: ' ', text: `ERROR: ${m}` })),
       { control: ' ', text: 'RC=0008' }];
-    const resolved = resolveRecords(errorRecords, options);
+    const resolved = resolveRecords(errorRecords, opts);
     return {
       status: 'error', returnCode: 8, diagnostics: diagnostics ?? built.diagnostics,
       cardsRead: split.cardsRead, linesPrinted: 0,
@@ -75,7 +78,7 @@ export function runJob(text, options = {}) {
     }]);
   }
   if (!built.ok) return fatal(formatDiagnostics(built.diagnostics));
-  const exec = createExecution(built.program, { dataCards: split.data, ...options });
+  const exec = createExecution(built.program, { dataCards: split.data, ...opts });
   const result = exec.run();
   const errors = result.status === 'error' ? formatDiagnostics(result.diagnostics) : [];
   const failed = result.status === 'error' || errors.length > 0;
@@ -87,7 +90,7 @@ export function runJob(text, options = {}) {
     { control: trailerControl, text: `RC=${failed ? '0008' : '0000'}` },
     { control: ' ', text: `LINES PRINTED: ${result.lines.length}` },
   ];
-  const resolved = resolveRecords(records, options);
+  const resolved = resolveRecords(records, opts);
   return {
     status: failed ? 'error' : 'done',
     returnCode: failed ? 8 : 0,
