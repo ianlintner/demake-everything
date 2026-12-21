@@ -8,9 +8,11 @@ suite when any Node case fails. It also checks the DOM-free layout contract.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -59,6 +61,9 @@ class TestLayout(unittest.TestCase):
         for figure in ("80", "12", "zone", "corner", "64-character", "1-5", "73-80",
                        "not verified"):
             self.assertIn(figure, text, figure)
+        lowered = text.lower()
+        for figure in ("029", "fortran", "132"):
+            self.assertIn(figure, lowered, figure)
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
@@ -76,6 +81,36 @@ class TestNodeSuite(unittest.TestCase):
         if passed is None:
             self.fail(proc.stdout[-500:])
         self.assertGreater(int(passed.group(1)), 0)
+
+
+@unittest.skipUnless(os.environ.get("DMK_BROWSER_TESTS") == "1"
+                     and (os.environ.get("DMK_CHROMIUM") or shutil.which("chromium"))
+                     and shutil.which("node"),
+                     "DMK_BROWSER_TESTS=1, chromium (or DMK_CHROMIUM) and node required")
+class TestHeadlessVerify(unittest.TestCase):
+    def test_built_site_passes_headless_chromium_check(self) -> None:
+        from dmk.web import build_web_showcase
+
+        chromium = os.environ.get("DMK_CHROMIUM") or shutil.which("chromium")
+        assert chromium, "chromium must be available (DMK_CHROMIUM or PATH)"
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp) / "site"
+            shots = Path(tmp) / "shots"
+            build_web_showcase(site)
+            cmd = ["node", str(REPO / "tools" / "verify_web_punch.mjs"),
+                   "--site", str(site), "--out", str(shots), "--chromium", chromium]
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180, check=False, cwd=REPO)
+            self.assertEqual(proc.returncode, 0, (proc.stdout + proc.stderr)[-4000:])
+            self.assertIn("verify_web_punch: all checks passed", proc.stdout)
+            self.assertTrue((shots / "punch_desktop.png").is_file())
+
+            # Negative controls: the verifier must prove its own matchers bite.
+            # Without this, a vacuous threshold would pass silently in any run.
+            ctrl = subprocess.run([*cmd, "--self-check"], capture_output=True, text=True,
+                                  timeout=480, check=False, cwd=REPO)
+            self.assertEqual(ctrl.returncode, 0, (ctrl.stdout + ctrl.stderr)[-4000:])
+            self.assertIn("7 mutations, all detected", ctrl.stdout)
+            self.assertNotIn("VACUOUS", ctrl.stdout)
 
 
 if __name__ == "__main__":
