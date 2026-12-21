@@ -335,9 +335,17 @@ def _tiles_to_header(prefix: str, fmt: str, width: int, height: int,
 
     def array(name: str, ctype: str, data: bytes) -> None:
         lines.append(f"static const {ctype} {p}_{name}[] = {{")
-        for start in range(0, len(data), 16):
-            chunk = ", ".join(f"0x{b:02X}U" for b in data[start:start + 16])
-            lines.append(f"    {chunk},")
+        if ctype == "uint16_t":
+            if len(data) % 2:
+                raise ValueError(f"{name}: uint16_t data has odd byte length")
+            values = struct.unpack(f"<{len(data) // 2}H", data)
+            for start in range(0, len(values), 8):
+                chunk = ", ".join(f"0x{w:04X}U" for w in values[start:start + 8])
+                lines.append(f"    {chunk},")
+        else:
+            for start in range(0, len(data), 16):
+                chunk = ", ".join(f"0x{b:02X}U" for b in data[start:start + 16])
+                lines.append(f"    {chunk},")
         lines.append("};")
         lines.append("")
 

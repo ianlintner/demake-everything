@@ -108,8 +108,9 @@ def _normals_panel(buffers: RenderBuffers, scale: int) -> list[list[RGB]]:
             else:
                 encoded = tuple(_clamp((v * 0.5 + 0.5) * 255) for v in n)
                 row.append((encoded[0], encoded[1], encoded[2]))
+        expanded = [px for px in row for _ in range(scale)]
         for _ in range(scale):
-            rows.append(row * scale)
+            rows.append(list(expanded))
     return rows
 
 
@@ -127,17 +128,18 @@ def _depth_panel(buffers: RenderBuffers, scale: int) -> list[list[RGB]]:
             else:
                 v = 128 if span == 0 else _clamp((d - d_min) * 255 / span)
                 row.append((v, v, v))
+        expanded = [px for px in row for _ in range(scale)]
         for _ in range(scale):
-            rows.append(row * scale)
+            rows.append(list(expanded))
     return rows
 
 
 def _simple_panel(source: list[list[RGB]], scale: int) -> list[list[RGB]]:
     rows: list[list[RGB]] = []
     for row in source:
-        scaled = row * scale
+        expanded = [px for px in row for _ in range(scale)]
         for _ in range(scale):
-            rows.append(scaled)
+            rows.append(list(expanded))
     return rows
 
 
@@ -164,14 +166,13 @@ def _draw_glyph(rows: list[list[RGB]], ch: str, x0: int, y0: int,
         for gx, bit in enumerate(bits):
             if bit != "#":
                 continue
-            for dy in range(ch_h):
-                py = y0 + gy * ch_h // 7 + dy
-                if not 0 <= py < ph:
-                    continue
-                for dx in range(cw):
-                    px = x0 + gx * cw // 5 + dx
-                    if 0 <= px < pw:
-                        rows[py][px] = colour
+            x_start = x0 + (gx * cw) // 5
+            x_end = x0 + ((gx + 1) * cw) // 5
+            y_start = y0 + (gy * ch_h) // 7
+            y_end = y0 + ((gy + 1) * ch_h) // 7
+            for py in range(max(0, y_start), min(ph, y_end)):
+                for px in range(max(0, x_start), min(pw, x_end)):
+                    rows[py][px] = colour
 
 
 def _draw_cell(rows: list[list[RGB]], x0: int, y0: int, cw: int, ch_h: int,
