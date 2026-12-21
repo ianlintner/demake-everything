@@ -1,4 +1,4 @@
-"""Pinned deterministic example scenes for the ART-FORGE compiler (ticket 3).
+"""Pinned deterministic example scenes for the ART-FORGE compiler (ticket 4).
 
 Standard library only.  Scenes are hand-authored clean-room geometry, not
 ripped sprites or third-party assets.
@@ -46,5 +46,47 @@ def build_martian_compound() -> tuple[VoxelGrid, RenderConfig]:
     g.box((-22, 18, 1), (-4, 26, 7), "steel")
     g.slab([(-20, 26), (-6, 26), (-6, 30), (-20, 30)], 5, 7, "brick")
     g.box((-16, 26, 2), (-10, 27, 5), "window")
+
+    return g, cfg
+
+
+def build_dungeon_keep() -> tuple[VoxelGrid, RenderConfig]:
+    """Moated keep with four copper-domed towers and a central beacon spire."""
+    g = VoxelGrid(nx=60, ny=60, nz=44, ox=-30, oy=-30, oz=-2)
+    cfg = RenderConfig(width=128, height=96, projection="iso")
+
+    # Moat & island.
+    g.box((-27, -27, -2), (27, 27, 0), "ground")
+    g.box((-23, -23, -1), (23, 23, 0), "water")
+    g.box((-17, -17, -1), (17, 17, 1), "stone")
+
+    # Keep body & battlements.
+    g.box((-11, -11, 1), (11, 11, 19), "stone")
+    g.box((-11, -11, 18), (11, 11, 20), "trim")
+    g.box((-10, -10, 19), (10, 10, 20), "wood")
+    for c in range(-11, 11, 4):
+        g.box((c, -11, 20), (c + 2, -10, 22), "trim")
+        g.box((c, 10, 20), (c + 2, 11, 22), "trim")
+        g.box((-11, c, 20), (-10, c + 2, 22), "trim")
+        g.box((10, c, 20), (11, c + 2, 22), "trim")
+
+    # South archway, gate, torch sconces & banner.
+    g.carve_box((-3, 6, 1), (3, 12, 8))
+    g.box((-2, 8, 1), (2, 10, 7), "wood")
+    g.box((-5, 11, 5), (-4, 12, 7), "window")
+    g.box((4, 11, 5), (5, 12, 7), "window")
+    g.box((11, -3, 7), (12, 3, 15), "brick")
+
+    # Four corner towers with copper domes.
+    for tx, ty in ((-12, -12), (12, -12), (-12, 12), (12, 12)):
+        g.tube((tx, ty, 1), (tx, ty, 24), 4.2, 4.0, "stone")
+        g.tube((tx, ty, 23), (tx, ty, 25), 4.6, 4.6, "trim")
+        g.dome((tx, ty, 25.0), 4.6, "copper", shell_only=True)
+
+    # Central spire & torch beacon.
+    g.box((-4, -4, 20), (4, 4, 28), "stone")
+    g.box((-5, -5, 27), (5, 5, 29), "trim")
+    g.tube((0, 0, 29), (0, 0, 35), 2.5, 0.5, "copper")
+    g.ball((0, 0, 36), 1.4, "window")
 
     return g, cfg
