@@ -1,6 +1,7 @@
 """ART-FORGE ticket 2: hardware packers, tile dedup and budget gates."""
 from __future__ import annotations
 
+import struct
 import unittest
 
 from dmk.art import (
@@ -520,6 +521,69 @@ class BudgetTests(unittest.TestCase):
     def test_invalid_symbol_prefix(self):
         with self.assertRaises(ValueError):
             pack_render(make_buffers(8, 8), platform(), symbol_prefix="1bad")
+
+
+def c_header_array(header, ctype, name):
+    """Parse a `static const <ctype> <name>[] = { ... };` block into ints."""
+    marker = f"static const {ctype} {name}[] = {{"
+    start = header.index(marker) + len(marker)
+    end = header.index("};", start)
+    body = header[start:end]
+    return [int(v.strip().rstrip("Uu"), 16)
+            for v in body.split(",") if v.strip().startswith("0x")]
+
+
+class HeaderWordTests(unittest.TestCase):
+    """ART-FORGE close-1: uint16_t arrays hold LE words, not individual bytes."""
+
+    def test_snes_map_and_pal_are_le_words(self):
+        pf = platform(ui="tilemap", art="snes-lorom")
+        for tile_size in (8, 16):
+            with self.subTest(tile_size=tile_size):
+                art = pack_render(make_buffers(32, 32), pf,
+                                  tile_size=tile_size)
+                map_words = c_header_array(art.c_header, "uint16_t", "ART_MAP")
+                pal_words = c_header_array(art.c_header, "uint16_t", "ART_PAL")
+                self.assertEqual(len(map_words), len(art.tilemap_bytes) // 2)
+                self.assertEqual(len(pal_words), len(art.palette_bytes) // 2)
+                self.assertEqual(map_words, list(struct.unpack(
+                    f"<{len(art.tilemap_bytes) // 2}H", art.tilemap_bytes)))
+                self.assertEqual(pal_words, list(struct.unpack(
+                    f"<{len(art.palette_bytes) // 2}H", art.palette_bytes)))
+                self.assertEqual(len(map_words), len(art.tilemap_indices))
+
+    def test_snes_map_subpalette_bits_stay_in_one_word(self):
+        """idx | (sp << 10) must be a single uint16_t, never split in two."""
+        from dmk.art.pack import _tiles_to_header
+        tilemap = b"".join(struct.pack("<H", idx | (sp << 10))
+                           for idx, sp in ((1, 3), (2, 7), (0x3FF, 1)))
+        palette = struct.pack("<HH", 0x1062, 0x7FFF)
+        header = _tiles_to_header("ART", "snes-4bpp", 8, 8, 1, b"\x00" * 32,
+                                  tilemap, palette_bytes=palette)
+        self.assertEqual(c_header_array(header, "uint16_t", "ART_MAP"),
+                         [0x0C01, 0x1C02, 0x07FF])
+        self.assertEqual(c_header_array(header, "uint16_t", "ART_PAL"),
+                         [0x1062, 0x7FFF])
+        self.assertIn("static const uint16_t ART_MAP[]", header)
+        with self.assertRaises(ValueError):
+            _tiles_to_header("ART", "gbc-2bpp", 8, 8, 1, b"\x00" * 16,
+                             b"\x00", palette_bytes=b"\x01")
+
+    def test_gbc_pal_is_le_words(self):
+        pf = platform(ui="tilemap", art="gb-cgb")
+        art = pack_render(make_buffers(32, 32, fg=lambda x, y: x % 16 < 8),
+                          pf, tile_size=16)
+        words = c_header_array(art.c_header, "uint16_t", "ART_PAL")
+        self.assertEqual(len(words), len(art.palette_bytes) // 2)
+        self.assertEqual(len(words), len(GBC_PALETTE.colors))
+        self.assertEqual(words, list(struct.unpack(
+            f"<{len(art.palette_bytes) // 2}H", art.palette_bytes)))
+
+    def test_uint8_arrays_unchanged(self):
+        pf = platform(ui="bitmap")
+        art = pack_render(make_buffers(8, 8), pf)
+        pixels = c_header_array(art.c_header, "uint8_t", "ART_PIXELS")
+        self.assertEqual(pixels, list(art.chr_bytes))
 
 
 if __name__ == "__main__":
