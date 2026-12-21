@@ -14,7 +14,7 @@ import importlib.util
 from collections.abc import Callable
 from pathlib import Path
 
-from dmk.art.examples import build_martian_compound
+from dmk.art.examples import build_dungeon_keep, build_martian_compound
 from dmk.art.geom import VoxelGrid
 from dmk.art.render import RenderConfig
 
@@ -22,6 +22,7 @@ SceneBuilder = Callable[[], tuple[VoxelGrid, RenderConfig]]
 
 BUILTIN_SCENES: dict[str, SceneBuilder] = {
     "martian_compound": build_martian_compound,
+    "dungeon_keep": build_dungeon_keep,
 }
 
 

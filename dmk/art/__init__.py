@@ -45,9 +45,9 @@ __all__ = [
 ]
 from dmk.art.preview import render_contact_sheet
 from dmk.art.scene import BUILTIN_SCENES, load_scene
-from dmk.art.examples import build_martian_compound
+from dmk.art.examples import build_dungeon_keep, build_martian_compound
 
 __all__ += [
     "render_contact_sheet", "BUILTIN_SCENES", "load_scene",
-    "build_martian_compound",
+    "build_martian_compound", "build_dungeon_keep",
 ]
