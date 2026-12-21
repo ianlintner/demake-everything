@@ -3,6 +3,10 @@
 A scene spec is either ``builtin:<name>`` or a path to a Python file exposing
 a callable ``build_scene``.  Custom scenes may return a VoxelGrid (rendered
 with the default RenderConfig) or an explicit `(VoxelGrid, RenderConfig)` pair.
+
+Trust: loading a custom scene executes that file as Python with the full
+privileges of the invoking process.  Only load scene files you authored or
+otherwise trust; builtin scenes never execute external code.
 """
 from __future__ import annotations
 

@@ -382,7 +382,7 @@ def cmd_wiki(args: argparse.Namespace) -> int:
 
 
 def cmd_art(args: argparse.Namespace) -> int:
-    from dmk.art import (BudgetError, PackBudgets, load_scene, pack_render,
+    from dmk.art import (PackBudgets, load_scene, pack_render,
                          render_contact_sheet, render_scene)
 
     out_dir = Path(args.out)
@@ -457,8 +457,11 @@ def cmd_art(args: argparse.Namespace) -> int:
             print(f"art: {packed.target_id} ({packed.format}) -> {out_dir} "
                   f"({packed.unique_tiles} tiles, {len(packed.used_colors)} colors)")
         return 0
-    except (BudgetError, FileNotFoundError, OSError, ValueError,
-            SyntaxError, ImportError) as exc:
+    # Scene files are trusted author-supplied Python; any failure inside one
+    # (including NameError/RuntimeError/TypeError) must still honour the
+    # --json error contract and write art_report.json.  Catch every Exception
+    # so KeyboardInterrupt/SystemExit (BaseException) remain intentional.
+    except Exception as exc:
         out_dir.mkdir(parents=True, exist_ok=True)
         failure = {"ok": False, "error": str(exc), "target_id": args.target,
                    "profile": args.profile}

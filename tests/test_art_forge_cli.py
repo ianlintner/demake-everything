@@ -228,6 +228,40 @@ class TestArtCLI(unittest.TestCase):
             pixels, _w, _h = _png_pixels(mono / "preview.png")
             self.assertTrue(pixels)
 
+    def test_arbitrary_scene_exceptions_report_json(self):
+        """Every exception from author-supplied scene code honours the CLI contract."""
+        cases = {
+            "NameError": "def build_scene():\n    return undefined_name\n",
+            "RuntimeError": "def build_scene():\n    raise RuntimeError('boom')\n",
+            "TypeError": "def build_scene():\n    return 1 + 'two'\n",
+            "KeyError": "def build_scene():\n    return {}['missing']\n",
+            "ZeroDivisionError": "def build_scene():\n    return 1 / 0\n",
+        }
+        for expected, source in cases.items():
+            with self.subTest(exception=expected), tempfile.TemporaryDirectory() as td:
+                scene = Path(td) / "broken.py"
+                scene.write_text(source)
+                out = Path(td) / "out"
+                code = self._run(str(scene), "--target", "snes",
+                                 "-o", str(out), "--json")
+                self.assertEqual(code, 1)
+                report_path = out / "art_report.json"
+                self.assertTrue(report_path.is_file())
+                report = json.loads(report_path.read_text())
+                self.assertFalse(report["ok"])
+                self.assertTrue(report["error"])
+                self.assertEqual(report["target_id"], "snes")
+                self.assertIsNone(report["profile"])
+
+    def test_scene_exception_without_json_flag(self):
+        with tempfile.TemporaryDirectory() as td:
+            scene = Path(td) / "broken.py"
+            scene.write_text("def build_scene():\n    raise RuntimeError('boom')\n")
+            out = Path(td) / "out"
+            code = self._run(str(scene), "--target", "snes", "-o", str(out))
+            self.assertEqual(code, 1)
+            self.assertFalse(json.loads((out / "art_report.json").read_text())["ok"])
+
     def test_missing_default_profile(self):
         with tempfile.TemporaryDirectory() as td:
             packs = Path(td) / "packs"
