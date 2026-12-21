@@ -43,3 +43,11 @@ __all__ = [
     "encode_tile_2bpp", "encode_tile_4bpp", "deduplicate_tiles",
     "resolve_pack_format", "pack_render",
 ]
+from dmk.art.preview import render_contact_sheet
+from dmk.art.scene import BUILTIN_SCENES, load_scene
+from dmk.art.examples import build_martian_compound
+
+__all__ += [
+    "render_contact_sheet", "BUILTIN_SCENES", "load_scene",
+    "build_martian_compound",
+]

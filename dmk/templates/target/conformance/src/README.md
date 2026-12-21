@@ -9,3 +9,5 @@ Write the smallest program for {{id}} that does this, with these named variables
 - Draw something visible on boot.
 
 Build it with `../build.sh` into `build/`, run `dmk conformance {{id}}`, and commit the build and the result.
+
+For multi-tile artwork use `python3 -m dmk art <scene.py> --target {{id}} --out <dir> --preview` to pack geometry into authentic hardware assets.
