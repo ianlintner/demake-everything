@@ -21,6 +21,16 @@ from dmk.art.render import (
     render_scene,
     write_png_rgb,
 )
+from dmk.art.pack import (
+    BudgetError,
+    PackBudgets,
+    PackedArtifact,
+    deduplicate_tiles,
+    encode_tile_2bpp,
+    encode_tile_4bpp,
+    pack_render,
+    resolve_pack_format,
+)
 
 __all__ = [
     "MaterialRamp", "DEFAULT_MATERIALS", "PaletteSpec",
@@ -29,4 +39,7 @@ __all__ = [
     "hex_to_rgb", "rgb_to_bgr555", "quantize_rgb_to_palette",
     "apply_palette_tint", "VoxelGrid", "RenderConfig", "RenderBuffers",
     "render_scene", "encode_png_rgb", "write_png_rgb",
+    "BudgetError", "PackBudgets", "PackedArtifact",
+    "encode_tile_2bpp", "encode_tile_4bpp", "deduplicate_tiles",
+    "resolve_pack_format", "pack_render",
 ]
