@@ -200,6 +200,12 @@ a:hover {
   border-color: var(--amber);
 }
 
+/* Link to the Teleprinter Room (tty/): a plain link, never an embedded player. */
+#nav-tty {
+  white-space: nowrap;
+  text-decoration: none;
+}
+
 .btn-primary {
   background: var(--amber-soft);
   border-color: rgba(245, 158, 11, 0.45);

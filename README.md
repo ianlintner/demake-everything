@@ -59,6 +59,21 @@ python3 -m dmk web -o site
 python3 -m http.server --directory site 8080
 ```
 
+## Teleprinter Room
+
+`tty/` in the built site (linked from the hub as "Teleprinter Room") is a teleprinter that runs entirely in
+the page: paper that feeds and scrolls back, a print head, 10 characters a second (or 3x, or instant), an
+uneven ribbon, and tear-off of the printed paper as text, PNG and PDF made in the browser. With nothing
+connected, typed keys print through the device core (local echo), a built-in demo tape prints and can be
+stopped, and paper-out and paper jams can be switched on (both are off by default). It is plain ES
+modules under `web/tty/`, with no build step, no third-party code and no request to another host, so it
+works offline once the site is loaded.
+
+Tests: `node --test tests/js/tty/*.test.mjs` (core, pacing, faults, station, export, goldens in
+`tests/fixtures/tty/`), `python3 -m unittest tests.test_web_tty tests.test_web_tty_browser`, and the
+headless-Chromium check `DMK_BROWSER_TESTS=1 python3 -m unittest tests.test_web_tty_browser` after
+`python3 -m dmk web -o site` (it runs `tools/verify_web_tty.mjs`).
+
 ## New target packs and conformance
 
 ```bash
