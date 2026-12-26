@@ -8,27 +8,46 @@ import { createFaults } from './faults.js';
 import { DEMO_TAPE_LINES } from './tape.js';
 
 const TAPE = 'tape';
+const TYPED = 'typed'; // typed characters carry no pacer tag; this names them as a line's owner
+const CUT = 'cut'; // owner of a line the tape was stopped in the middle of
+const LF = 10;
+const CR = 13;
 
 // options.now: () => ms. options.receive: (code) => events (the core, or the view that wraps it).
 // options.faultOptions: see faults.js (paper-out and jam default to off).
 export function createStation({ now, receive, faultOptions = {} }) {
   const faults = createFaults(faultOptions);
+  // Whose text is on the open line: null (nobody's), TAPE, TYPED or CUT. Typed text and tape text
+  // never share a line: whichever comes second starts a new one.
+  let owner = null;
   const pacer = createPacer({
     now,
-    send: (code) => { faults.observe(receive(code)); },
+    send: (code, tag) => {
+      faults.observe(receive(code));
+      if (code === LF) owner = null;
+      // A Return over someone else's line leaves it open to overstrike until the Line Feed is out.
+      else if (code === CR && owner !== null && owner !== (tag ?? TYPED)) owner = CUT;
+      else if (code > 32 && code !== 127) owner = tag ?? TYPED;
+    },
     hold: () => faults.stopped() !== null,
+    lead: (code, tag) => {
+      if (owner === null || owner === (tag ?? TYPED)) return [];
+      // A typed Return or Line Feed only ends the other text's line, which is what was asked for.
+      if (tag !== TAPE && (code === CR || code === LF)) return [];
+      return [CR, LF];
+    },
   });
   let tapeLines = [];   // lines of the tape not yet handed to the pacer
   let playing = false;
 
   // The tape goes to the pacer one line at a time, only when nothing else is waiting, so that
-  // stopping it is prompt and what the visitor typed meanwhile is never mixed into a line.
+  // stopping it is prompt. It is playing until its own last character is out; typed keys that a fault
+  // still holds do not count.
   function pump() {
-    while (playing && pacer.pending() === 0 && !faults.stopped()) {
-      if (!tapeLines.length) { playing = false; return; }
+    while (playing && tapeLines.length && pacer.pending() === 0 && !faults.stopped()) {
       pacer.enqueue(tapeLines.shift(), TAPE);
     }
-    if (playing && !tapeLines.length && pacer.pending() === 0) playing = false;
+    if (playing && !tapeLines.length && pacer.pending(TAPE) === 0) playing = false;
   }
 
   function tick() { pacer.tick(); pump(); }
@@ -41,7 +60,7 @@ export function createStation({ now, receive, faultOptions = {} }) {
     type(text) { pacer.enqueue(text); },
     enter() { pacer.enqueue('\r\n'); },
     playTape() { tapeLines = [...DEMO_TAPE_LINES]; playing = true; pump(); },
-    stopTape() { tapeLines = []; playing = false; pacer.remove(TAPE); },
+    stopTape() { tapeLines = []; playing = false; pacer.remove(TAPE); if (owner === TAPE) owner = CUT; },
     tapePlaying: () => playing,
     reload() { faults.reload(); tick(); },
     clearJam() { faults.clearJam(); tick(); },

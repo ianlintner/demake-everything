@@ -545,6 +545,43 @@ async function checkTapeAndEcho(browserPort, info, problems) {
   info.tape_stop = { after_700ms: midway, at_stop: stoppedAt, later };
   if (later !== stoppedAt) problems.push(`the tape went on printing after Stop (${stoppedAt} then ${later})`);
   await closeTab(browserPort, slow.cdp, slow.target);
+
+  // Typed text and tape lines stay apart: unfinished typing before Play, and keys sent while the tape is queued.
+  const mixed = await openRoom(browserPort, problems, { reducedMotion: false });
+  await typeKeys(mixed.cdp, 'AB');
+  await click(mixed.cdp, 'tape-play');
+  await sleep(700);
+  await mixed.cdp.eval("window.dmkTty.send('ABCDEFGHIJKL'), true");
+  await mixed.cdp.eval('__v.choose("instant")');
+  await sleep(300);
+  const text = await transcript(mixed.cdp);
+  info.mixed = { pileups: await mixed.cdp.eval('window.dmkTty.tty.state().pileups'), tape: await mixed.cdp.eval("document.getElementById('paper').dataset.tape") };
+  const first = GOLDEN_TAPE.indexOf('\n') + 1;
+  const want = `AB\n${GOLDEN_TAPE.slice(0, first)}ABCDEFGHIJKL\n${GOLDEN_TAPE.slice(first)}`;
+  if (text !== want || info.mixed.pileups !== 0 || info.mixed.tape !== 'idle') problems.push(`typed text and tape mixed: ${JSON.stringify(info.mixed)} ${JSON.stringify(text.slice(0, 120))}`);
+  await closeTab(browserPort, mixed.cdp, mixed.target);
+}
+
+// Paper-out switched on while the feed is jammed on a spent roll: releasing the jam must not print.
+async function checkJamOnSpentRoll(browserPort, info, problems) {
+  info.jam_spent_roll = {};
+  for (const control of ['clear-jam', 'fault-jam']) {
+    const { cdp, target } = await openRoom(browserPort, problems, { reducedMotion: false });
+    await cdp.eval('__v.choose("instant")');
+    await cdp.eval("window.dmkTty.send('X\\r\\n'.repeat(window.dmkTty.station.faults.state().rollLines)), true");
+    await click(cdp, 'fault-jam');
+    await cdp.eval("window.dmkTty.send('Y\\r\\n'.repeat(400)), true");
+    if ((await fault(cdp)) !== 'jam') problems.push('jam on a spent roll: no jam to release');
+    await click(cdp, 'fault-paper-out');
+    const before = await cdp.eval('window.dmkTty.tty.state().printed');
+    await click(cdp, control);
+    await sleep(100);
+    const seen = { fault: await fault(cdp), printed_after_release: (await cdp.eval('window.dmkTty.tty.state().printed')) - before,
+      reload_enabled: await cdp.eval("!document.getElementById('reload-roll').disabled") };
+    info.jam_spent_roll[control] = seen;
+    if (seen.fault !== 'paper-out' || seen.printed_after_release !== 0 || !seen.reload_enabled) problems.push(`jam on a spent roll, released by ${control}: ${JSON.stringify(seen)}`);
+    await closeTab(browserPort, cdp, target);
+  }
 }
 
 async function checkFaults(browserPort, info, problems) {
@@ -622,7 +659,7 @@ try {
   const problems = [];
   await Promise.race([
     (async () => { await checkNormal(port, info, problems); await checkReduced(port, info, problems); await checkScrollAndTear(port, info, problems);
-      await checkTapeAndEcho(port, info, problems); await checkFaults(port, info, problems); await checkHubLink(port, info, problems); })(),
+      await checkTapeAndEcho(port, info, problems); await checkFaults(port, info, problems); await checkJamOnSpentRoll(port, info, problems); await checkHubLink(port, info, problems); })(),
     sleep(150000).then(() => fail('timed out')),
   ]);
   console.log('== tty/');

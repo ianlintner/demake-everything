@@ -13,16 +13,29 @@ export const SPEEDS = Object.freeze({ '1x': 1, '3x': 3, instant: Infinity });
 
 const EPSILON = 1e-9;
 
-// options.now: () => milliseconds. options.send: (code) => void, called once per character, in order.
-export function createPacer({ now, send, hold = () => false }) {
-  let queue = []; // { code, tag }
+// options.now: () => milliseconds. options.send: (code, tag) => void, called once per character, in order.
+// options.lead: (code, tag) => codes that must go out just before this character. They join the queue
+// ahead of it under its tag, so they are paced, held and removed like any other character.
+export function createPacer({ now, send, hold = () => false, lead = () => [] }) {
+  let queue = []; // { code, tag, led }
   let speedName = '1x';
   let due = null; // clock time at which the head of the queue is sent; null when the queue is empty or held
 
   const slotMs = () => (SPEEDS[speedName] === Infinity ? 0 : 1000 / CHARS_PER_SECOND / SPEEDS[speedName]);
 
+  function sendNext() {
+    const head = queue[0];
+    if (!head.led) { // asked once per character
+      head.led = true;
+      const before = lead(head.code, head.tag);
+      queue.unshift(...before.map((code) => ({ code, tag: head.tag, led: true })));
+    }
+    const { code, tag } = queue.shift();
+    send(code, tag);
+  }
+
   function drain() {
-    while (queue.length && !hold()) send(queue.shift().code);
+    while (queue.length && !hold()) sendNext();
     due = null;
   }
 
@@ -31,7 +44,7 @@ export function createPacer({ now, send, hold = () => false }) {
     if (hold()) { due = null; return; }
     if (queue.length && due === null) due = now() + slotMs();
     while (queue.length && now() >= due - EPSILON) {
-      send(queue.shift().code);
+      sendNext();
       due += slotMs();
       if (hold()) { due = null; break; }
     }
@@ -81,7 +94,7 @@ export function createPacer({ now, send, hold = () => false }) {
     nextDelay,
     slotMs,
     speed: () => speedName,
-    pending: () => queue.length,
+    pending: (tag) => (tag === undefined ? queue.length : queue.filter((entry) => entry.tag === tag).length),
     blocked: () => queue.length > 0 && hold(),
   };
 }

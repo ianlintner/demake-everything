@@ -10,10 +10,12 @@ import { decodeInput } from './decode.mjs';
 
 const FIXTURES = fileURLToPath(new URL('../../fixtures/tty/', import.meta.url));
 
-function rig() {
+const GOLDEN = () => readFileSync(`${FIXTURES}demo-tape.txt`, 'latin1');
+
+function rig(faultOptions) {
   const clock = { t: 0 };
   const tty = createTeletype();
-  const station = createStation({ now: () => clock.t, receive: (code) => tty.receive(code) });
+  const station = createStation({ now: () => clock.t, receive: (code) => tty.receive(code), faultOptions });
   const run = (ms) => { for (let i = 0; i < ms; i += 1) { clock.t += 1; station.tick(); } };
   return { clock, tty, station, run };
 }
@@ -115,9 +117,88 @@ test('typing during the tape does not reorder the tape', () => {
   station.pacer.setSpeed('instant');
   station.tick();
   const printed = tty.transcript();
-  const golden = readFileSync(`${FIXTURES}demo-tape.txt`, 'latin1');
-  assert.equal(printed.replace('X', ''), golden); // one stray key, the tape's own text unbroken otherwise
-  assert.ok(printed.includes('X'));
+  assert.equal(printed.replace('X\n', ''), GOLDEN()); // the stray key has its own line; the tape is unbroken
+});
+
+test('typing left unfinished before Play stays on its own line', () => {
+  const { station, tty, run } = rig();
+  station.type('ab');
+  run(100); // one character printed, one still queued
+  station.playTape();
+  station.pacer.setSpeed('instant');
+  station.tick();
+  assert.equal(tty.transcript(), `AB\n${GOLDEN()}`);
+});
+
+test('stopping mid-line and playing again starts the tape on a fresh line', () => {
+  const { station, tty, run } = rig();
+  station.playTape();
+  run(500);
+  station.stopTape();
+  station.pacer.setSpeed('instant');
+  station.playTape();
+  assert.equal(tty.transcript(), `TELEP\n${GOLDEN()}`);
+});
+
+test('typing after a Stop mid-line starts on a fresh line, and Enter alone just ends the cut line', () => {
+  for (const [send, expected] of [[(s) => s.type('ok'), 'TELEP\nOK'], [(s) => { s.enter(); s.type('ok'); }, 'TELEP\nOK']]) {
+    const { station, tty, run } = rig();
+    station.playTape();
+    run(500);
+    station.stopTape();
+    station.pacer.setSpeed('instant');
+    send(station);
+    assert.equal(tty.transcript(), expected);
+  }
+});
+
+test('a Stop between the Return and Line Feed of an inserted line break does not overstrike', () => {
+  const { station, tty, run } = rig();
+  station.type('ab');
+  run(200);
+  station.playTape();
+  run(100); // only the Return that starts the break is out
+  station.stopTape();
+  station.pacer.setSpeed('instant');
+  station.type('cd');
+  assert.equal(tty.transcript(), 'AB\nCD');
+});
+
+test('more than ten keys typed before a long tape line add no pile-up', () => {
+  const { station, tty, run } = rig();
+  station.playTape();
+  run(1000 * 9); // inside the long lines of the tape
+  station.type('ABCDEFGHIJKL');
+  station.pacer.setSpeed('instant');
+  station.tick();
+  assert.equal(tty.state().pileups, 0);
+  assert.equal(tty.transcript().replace('ABCDEFGHIJKL\n', ''), GOLDEN());
+});
+
+for (const [fault, faultOptions, release] of [
+  ['paper-out', { paperOut: true, rollLines: 8 }, (s) => s.reload()],
+  ['jam', { jam: true, jamChance: 1 }, (s) => s.clearJam()],
+]) {
+  test(`Play/Stop follow the queued tape, not keys held by a ${fault} at the end of the tape`, () => {
+    const { station, tty, run } = rig(faultOptions);
+    station.playTape();
+    // Type while the tape's last line is printing, then run on to the fault its line feed raises.
+    let typed = false;
+    for (let i = 0; i < 600 && tty.state().line < 8; i += 1) {
+      if (station.faults.stopped()) release(station);
+      if (!typed && tty.state().line === 7) { station.type('held'); typed = true; }
+      run(100);
+    }
+    assert.equal(typed, true);
+    assert.equal(station.faults.stopped(), fault);
+    assert.equal(station.tapePlaying(), false);
+    assert.ok(station.pacer.pending() > 0);
+  });
+}
+
+test('the demo tape has a line of exactly 72 columns', () => {
+  const widths = DEMO_TAPE.split('\n').map((l) => Math.max(...l.split('\r').map((p) => p.length)));
+  assert.equal(Math.max(...widths), 72);
 });
 
 test('a station with no options has paper-out and jam off', () => {

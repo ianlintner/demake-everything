@@ -116,6 +116,31 @@ test('jam: with a chance of zero it never jams', () => {
   assert.equal(tty.state().line, 200);
 });
 
+// Paper-out switched on while the feed is jammed on an already spent roll: releasing the jam, by either
+// control, must leave the machine stopped for paper, with everything held until the reload.
+for (const [name, release] of [
+  ['Clear jam', (s) => s.clearJam()],
+  ['switching jams off', (s) => { s.faults.setJam(false); s.kick(); }],
+  ['switching jams off then Clear jam', (s) => { s.faults.setJam(false); s.clearJam(); }],
+  ['Clear jam then switching jams off', (s) => { s.clearJam(); s.faults.setJam(false); s.kick(); }],
+]) {
+  test(`a spent roll still stops printing after ${name}`, () => {
+    const { station, tty } = rig({ jam: true, jamChance: 1, rollLines: 1 });
+    station.pacer.setSpeed('instant');
+    station.type(SOURCE);
+    assert.equal(station.faults.stopped(), 'jam');
+    station.faults.setPaperOut(true);
+    release(station);
+    assert.equal(station.faults.stopped(), 'paper-out');
+    assert.equal(tty.transcript(), 'A\n');
+    station.faults.setJam(false);
+    let guard = 0;
+    while (station.faults.stopped() === 'paper-out' && guard < 10) { station.reload(); guard += 1; }
+    assert.equal(tty.transcript(), FULL); // exactly once
+    assert.equal(station.pacer.pending(), 0);
+  });
+}
+
 // Run 300 lines through a jam-enabled station, clearing each jam, and report the line each jam struck on.
 function jamLines(seed, chance = 0.1) {
   const { station } = rig({ jam: true, jamChance: chance, seed });

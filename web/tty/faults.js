@@ -48,13 +48,20 @@ export function createFaults({
     return stop;
   }
 
+  // A released jam can uncover a spent roll (paper-out switched on while jammed), so look again.
+  function releaseJam() {
+    if (stop !== 'jam') return;
+    stop = null;
+    checkRoll();
+  }
+
   return {
     observe,
     stopped: () => stop,
     reload() { fed = 0; if (stop === 'paper-out') stop = null; },
-    clearJam() { if (stop === 'jam') stop = null; },
+    clearJam: releaseJam,
     setPaperOut(on) { paperOutOn = Boolean(on); if (!paperOutOn && stop === 'paper-out') stop = null; checkRoll(); },
-    setJam(on) { jamOn = Boolean(on); if (!jamOn && stop === 'jam') stop = null; },
+    setJam(on) { jamOn = Boolean(on); if (!jamOn) releaseJam(); },
     state: () => ({ paperOut: paperOutOn, jam: jamOn, stopped: stop, linesFed: fed, rollLines }),
   };
 }
