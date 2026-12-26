@@ -43,8 +43,8 @@
   - **Why:** Menu recipes preserve progression without requiring mouse drag-and-drop onto a 3x3 grid.
   - **Evidence:** `Core progression loop from wood -> planks -> tools/torches.`
 - **Day/Night Cycle** (`day_night_cycle`, priority `enhance`, requires: `none`)
-  - **Retro form:** Three-phase day/dusk/night cycle: the sky backdrop and the four background palettes are rewritten one palette entry per frame (orange dusk, deep blue night) with a HUD badge.
-  - **Why:** Palette RAM writes cost no extra VRAM; one entry per frame fits the GBDK transfer buffer that vsync() flushes.
+  - **Retro form:** Three-phase day/dusk/night cycle: at each phase change the sky backdrop and all four background palettes are queued as one whole update (orange dusk, deep blue night) with a HUD badge.
+  - **Why:** Palette swaps cost no extra VRAM; GBDK's bulk palette setter fills the library's palette shadow, which the library uploads to palette RAM during vblank.
   - **Evidence:** `Time-of-day sky/lighting progression.`
 - **Patrolling Hostile Mob** (`hostile_mob`, priority `enhance`, requires: `none`)
   - **Retro form:** Single hopping Slime (two sprites on a green sprite palette) patrolling the surface meadow that drops ore when bonked with the Pickaxe.

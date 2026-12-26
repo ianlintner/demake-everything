@@ -56,8 +56,8 @@ dispositions:
     rationale: "Menu recipes preserve progression without requiring mouse drag-and-drop onto a 3x3 grid."
   - feature_id: day_night_cycle
     action: compress
-    era_replacement: "Three-phase day/dusk/night cycle: the sky backdrop and the four background palettes are rewritten one palette entry per frame (orange dusk, deep blue night) with a HUD badge."
-    rationale: "Palette RAM writes cost no extra VRAM; one entry per frame fits the GBDK transfer buffer that vsync() flushes."
+    era_replacement: "Three-phase day/dusk/night cycle: at each phase change the sky backdrop and all four background palettes are queued as one whole update (orange dusk, deep blue night) with a HUD badge."
+    rationale: "Palette swaps cost no extra VRAM; GBDK's bulk palette setter fills the library's palette shadow, which the library uploads to palette RAM during vblank."
   - feature_id: hostile_mob
     action: compress
     era_replacement: "Single hopping Slime (two sprites on a green sprite palette) patrolling the surface meadow that drops ore when bonked with the Pickaxe."
