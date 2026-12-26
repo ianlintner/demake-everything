@@ -20,21 +20,38 @@ export function createStation({ now, receive, faultOptions = {} }) {
   // Whose text is on the open line: null (nobody's), TAPE, TYPED or CUT. Typed text and tape text
   // never share a line: whichever comes second starts a new one.
   let owner = null;
+  let carriageOut = false; // the carriage is past column 1: a Line Feed alone does not bring it back
+
+  // Ownership and the carriage follow what the device did, so spaces count like any strike.
+  function follow(events, tag) {
+    const source = tag ?? TYPED;
+    for (const { type } of events) {
+      if (type === 'line_feed') owner = null;
+      else if (type === 'print' || type === 'space') { owner = source; carriageOut = true; }
+      else if (type === 'carriage_return') {
+        carriageOut = false;
+        // A Return over someone else's line leaves it open to overstrike until the Line Feed is out.
+        if (owner !== null && owner !== source) owner = CUT;
+      }
+    }
+  }
+
   const pacer = createPacer({
     now,
     send: (code, tag) => {
-      faults.observe(receive(code));
-      if (code === LF) owner = null;
-      // A Return over someone else's line leaves it open to overstrike until the Line Feed is out.
-      else if (code === CR && owner !== null && owner !== (tag ?? TYPED)) owner = CUT;
-      else if (code > 32 && code !== 127) owner = tag ?? TYPED;
+      const events = receive(code);
+      follow(events, tag);
+      faults.observe(events);
     },
     hold: () => faults.stopped() !== null,
     lead: (code, tag) => {
-      if (owner === null || owner === (tag ?? TYPED)) return [];
-      // A typed Return or Line Feed only ends the other text's line, which is what was asked for.
-      if (tag !== TAPE && (code === CR || code === LF)) return [];
-      return [CR, LF];
+      const plain = code & 0x7f; // the eighth bit is parity
+      const returns = plain === CR || plain === LF;
+      if (owner !== null && owner !== (tag ?? TYPED)) {
+        // A typed Return or Line Feed only ends the other text's line, which is what was asked for.
+        return tag !== TAPE && returns ? [] : [CR, LF];
+      }
+      return tag === TAPE && owner === null && carriageOut && !returns ? [CR] : [];
     },
   });
   let tapeLines = [];   // lines of the tape not yet handed to the pacer

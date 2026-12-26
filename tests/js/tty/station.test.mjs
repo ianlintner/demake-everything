@@ -164,6 +164,25 @@ test('a Stop between the Return and Line Feed of an inserted line break does not
   assert.equal(tty.transcript(), 'AB\nCD');
 });
 
+test('unfinished all-space keys move the carriage, so the tape still starts a fresh line', () => {
+  for (const count of [5, 50]) {
+    const { station, tty } = rig();
+    station.pacer.setSpeed('instant');
+    station.type(' '.repeat(count));
+    station.playTape();
+    assert.equal(tty.state().pileups, 0);
+    assert.equal(tty.transcript(), `\n${GOLDEN()}`);
+  }
+});
+
+test('a lone typed Line Feed leaves the carriage out, and the tape returns it first', () => {
+  const { station, tty } = rig();
+  station.pacer.setSpeed('instant');
+  station.type('ab\n');
+  station.playTape();
+  assert.equal(tty.transcript(), `AB\n${GOLDEN()}`);
+});
+
 test('more than ten keys typed before a long tape line add no pile-up', () => {
   const { station, tty, run } = rig();
   station.playTape();
