@@ -1,0 +1,250 @@
+{
+  "run_id": "run_20261220_192538_b40655",
+  "kind": "script",
+  "rom": "blockcraft-85.nes",
+  "created_at": 1797794741,
+  "ok": true,
+  "exit_code": 0,
+  "done_frame": 1461,
+  "frame_count": 7,
+  "any_non_blank": true,
+  "any_motion": true,
+  "all_asserts_ok": true,
+  "frames": [
+    {
+      "label": "01_title",
+      "frame": 61,
+      "segment": 0,
+      "global_frame": 61,
+      "file": "00_01_title_f61.png",
+      "width": 256,
+      "height": 240,
+      "non_blank_ratio": 0.5309,
+      "unique_colors": 10,
+      "mean_luma": 152.1
+    },
+    {
+      "label": "02_world_spawn",
+      "frame": 81,
+      "segment": 0,
+      "global_frame": 81,
+      "file": "01_02_world_spawn_f81.png",
+      "width": 256,
+      "height": 240,
+      "non_blank_ratio": 0.1951,
+      "unique_colors": 16,
+      "mean_luma": 160.9,
+      "diff_from_prev": 0.5261
+    },
+    {
+      "label": "03_mined_blocks",
+      "frame": 135,
+      "segment": 0,
+      "global_frame": 135,
+      "file": "02_03_mined_blocks_f135.png",
+      "width": 256,
+      "height": 240,
+      "non_blank_ratio": 0.1901,
+      "unique_colors": 16,
+      "mean_luma": 161.3,
+      "diff_from_prev": 0.0098
+    },
+    {
+      "label": "04_craft_menu",
+      "frame": 168,
+      "segment": 0,
+      "global_frame": 168,
+      "file": "03_04_craft_menu_f168.png",
+      "width": 256,
+      "height": 240,
+      "non_blank_ratio": 0.0174,
+      "unique_colors": 3,
+      "mean_luma": 175.1,
+      "diff_from_prev": 0.2053
+    },
+    {
+      "label": "05_placed_block",
+      "frame": 242,
+      "segment": 0,
+      "global_frame": 242,
+      "file": "04_05_placed_block_f242.png",
+      "width": 256,
+      "height": 240,
+      "non_blank_ratio": 0.1927,
+      "unique_colors": 16,
+      "mean_luma": 161.1,
+      "diff_from_prev": 0.208
+    },
+    {
+      "label": "06_explore_scroll",
+      "frame": 558,
+      "segment": 0,
+      "global_frame": 558,
+      "file": "05_06_explore_scroll_f558.png",
+      "width": 256,
+      "height": 240,
+      "non_blank_ratio": 0.1938,
+      "unique_colors": 16,
+      "mean_luma": 161.0,
+      "diff_from_prev": 0.1538
+    },
+    {
+      "label": "07_dusk",
+      "frame": 1458,
+      "segment": 0,
+      "global_frame": 1458,
+      "file": "06_07_dusk_f1458.png",
+      "width": 256,
+      "height": 240,
+      "non_blank_ratio": 0.1957,
+      "unique_colors": 14,
+      "mean_luma": 149.3,
+      "diff_from_prev": 0.8673
+    }
+  ],
+  "ram_reads": [
+    {
+      "frame": 558,
+      "segment": 0,
+      "global_frame": 558,
+      "addr": "0x0303",
+      "value": 12
+    },
+    {
+      "frame": 558,
+      "segment": 0,
+      "global_frame": 558,
+      "addr": "0x0304",
+      "value": 2
+    }
+  ],
+  "assertions": [
+    {
+      "passed": true,
+      "frame": 61,
+      "segment": 0,
+      "label": "title_mode",
+      "addr": "0x0300",
+      "actual": 0,
+      "op": "==",
+      "expected": 0
+    },
+    {
+      "passed": true,
+      "frame": 81,
+      "segment": 0,
+      "label": "play_mode",
+      "addr": "0x0300",
+      "actual": 1,
+      "op": "==",
+      "expected": 1
+    },
+    {
+      "passed": true,
+      "frame": 82,
+      "segment": 0,
+      "label": "starting_wood",
+      "addr": "0x0306",
+      "actual": 1,
+      "op": "==",
+      "expected": 1
+    },
+    {
+      "passed": true,
+      "frame": 83,
+      "segment": 0,
+      "label": "hud_split_fired",
+      "addr": "0x0311",
+      "actual": 12,
+      "op": ">=",
+      "expected": 1
+    },
+    {
+      "passed": true,
+      "frame": 135,
+      "segment": 0,
+      "label": "mined_a_block",
+      "addr": "0x0301",
+      "actual": 2,
+      "op": ">=",
+      "expected": 1
+    },
+    {
+      "passed": true,
+      "frame": 136,
+      "segment": 0,
+      "label": "apu_sfx_played",
+      "addr": "0x030f",
+      "actual": 3,
+      "op": ">=",
+      "expected": 1
+    },
+    {
+      "passed": true,
+      "frame": 152,
+      "segment": 0,
+      "label": "craft_mode",
+      "addr": "0x0300",
+      "actual": 2,
+      "op": "==",
+      "expected": 2
+    },
+    {
+      "passed": true,
+      "frame": 168,
+      "segment": 0,
+      "label": "crafted_planks",
+      "addr": "0x0309",
+      "actual": 4,
+      "op": ">=",
+      "expected": 4
+    },
+    {
+      "passed": true,
+      "frame": 184,
+      "segment": 0,
+      "label": "back_in_play",
+      "addr": "0x0300",
+      "actual": 1,
+      "op": "==",
+      "expected": 1
+    },
+    {
+      "passed": true,
+      "frame": 242,
+      "segment": 0,
+      "label": "placed_a_block",
+      "addr": "0x0302",
+      "actual": 1,
+      "op": ">=",
+      "expected": 1
+    },
+    {
+      "passed": true,
+      "frame": 558,
+      "segment": 0,
+      "label": "camera_scrolled",
+      "addr": "0x0304",
+      "actual": 2,
+      "op": ">=",
+      "expected": 1
+    },
+    {
+      "passed": true,
+      "frame": 1458,
+      "segment": 0,
+      "label": "dusk_reached",
+      "addr": "0x030e",
+      "actual": 1,
+      "op": ">=",
+      "expected": 1
+    }
+  ],
+  "contact_sheet": "contact_sheet.png",
+  "mp4": "clip.mp4",
+  "stderr_tail": [],
+  "contact_sheet_url": "/artifacts/runs/run_20261220_192538_b40655/contact_sheet.png",
+  "mp4_url": "/artifacts/runs/run_20261220_192538_b40655/clip.mp4",
+  "local_contact_sheet": "qa-contact-sheet.png",
+  "local_clip": "qa-clip.mp4"
+}

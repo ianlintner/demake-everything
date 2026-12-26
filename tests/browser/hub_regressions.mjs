@@ -4,15 +4,40 @@
 // inputs and key events; page state is read through the hub's read-only `__dmkShowcase.state`.
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve, normalize, sep } from 'node:path';
+
+// Resolve a browser from the environment/PATH or a Playwright browser directory
+// (built-in node:fs only). Mirrors tests/browser/test_wiki.mjs findChromium().
+function findChromium() {
+  const existsAndIsFile = (p) => {
+    if (!p || !existsSync(p)) return false;
+    try { realpathSync(p); } catch { return false; } // broken symlink / ELOOP
+    try { const st = statSync(p); return st.isFile() && (st.mode & 0o111) !== 0; } catch { return false; }
+  };
+  const explicit = process.env.DMK_CHROMIUM;
+  if (explicit && existsAndIsFile(explicit)) return explicit;
+  const names = ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable'];
+  const dirs = [...(process.env.PATH ? process.env.PATH.split(':') : []), '/usr/bin', '/usr/sbin', '/usr/local/bin'];
+  for (const name of names) for (const dir of dirs) { const p = join(dir, name); if (existsAndIsFile(p)) return p; }
+  const pwRoot = process.env.PLAYWRIGHT_BROWSERS_PATH || '/opt/playwright';
+  try { if (!statSync(pwRoot).isDirectory()) return null; } catch { return null; }
+  const subdirs = readdirSync(pwRoot)
+    .filter((d) => /^chromium(?:_headless_shell)?-\d+$/.test(d))
+    .sort((a, b) => Number(b.split('-').pop()) - Number(a.split('-').pop()) || b.localeCompare(a));
+  const candidates = subdirs.flatMap((sub) => [
+    join(pwRoot, sub, 'chrome-linux64', 'chrome'),
+    join(pwRoot, sub, 'chrome-headless-shell-linux64', 'chrome-headless-shell'),
+  ]);
+  for (const p of candidates) if (existsAndIsFile(p)) return p;
+  return null;
+}
 
 const args = process.argv.slice(2);
 const arg = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
 const site = resolve(arg('--site', 'site'));
-const chromiumPath = arg('--chromium') ?? ['chromium', 'chromium-browser', 'google-chrome']
-  .map((n) => ['/usr/bin', '/usr/sbin', '/usr/local/bin'].map((d) => join(d, n)).find(existsSync)).find(Boolean);
+const chromiumPath = arg('--chromium') ?? findChromium();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 if (!chromiumPath || !existsSync(join(site, 'index.html'))) { console.log('need chromium and a built site'); process.exit(2); }
 const manifest = JSON.parse(readFileSync(join(site, 'manifest.json'), 'utf8'));

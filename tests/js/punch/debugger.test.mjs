@@ -46,6 +46,20 @@ test('Step advances one statement and highlights the FORTRAN card', () => {
   assert.equal(model.pending(), 0);
 });
 
+test('running a compile-failure deck keeps the failure RC instead of throwing', () => {
+  const model = createRoomModel();
+  const lines = [
+    '      XNOT A STATEMENT'.padEnd(72, ' ') + '00000001',
+    '      END'.padEnd(72, ' ') + '00000002',
+  ];
+  model.loadText(lines.join('\n') + '\n', 'broken');
+  model.submit();
+  const state = model.run();
+  assert.equal(state.status, 'error');
+  assert.equal(model.state().jobStatus, 'error');
+  assert.match(model.state().diagnostics, /CARD 1 COL 7:/);
+});
+
 test('speed switch drains instantly; scroll offset is preserved for the view', () => {
   const model = createRoomModel();
   model.loadText(sampleDeckText('FIBONACCI'), 'FIBONACCI');

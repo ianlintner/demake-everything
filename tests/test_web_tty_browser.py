@@ -11,16 +11,21 @@ from pathlib import Path
 from dmk.verifiers import get_verifier
 from dmk.web import build_web_showcase
 from tests.spec_examples import example_83
+from tests.test_web_snes import _find_chromium
 
 REPO = Path(__file__).resolve().parent.parent
 
 
-CHROMIUM = os.environ.get("DMK_CHROMIUM") or shutil.which("chromium")  # DMK_CHROMIUM: explicit browser path
+# Discovery matches tests/test_web_snes.py: DMK_CHROMIUM, then PATH browser
+# names (chromium/chromium-browser/google-chrome/google-chrome-stable), then a
+# Playwright browser directory (PLAYWRIGHT_BROWSERS_PATH or /opt/playwright),
+# including the headless shell.
+CHROMIUM = _find_chromium()
 
 
 @unittest.skipUnless(
     os.environ.get("DMK_BROWSER_TESTS") == "1" and CHROMIUM and shutil.which("node"),
-    "set DMK_BROWSER_TESTS=1 with chromium (or DMK_CHROMIUM=path) and node installed",
+    "set DMK_BROWSER_TESTS=1 with chromium (or DMK_CHROMIUM / PLAYWRIGHT_BROWSERS_PATH) and node installed",
 )
 class TestTeleprinterRoomInBrowser(unittest.TestCase):
     def test_verify_script_passes(self) -> None:

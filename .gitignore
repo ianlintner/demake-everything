@@ -22,6 +22,7 @@ site/
 !showcases/*/src/*.map
 !showcases/*-snes/build/*.sym
 !showcases/*-gbc/build/*.sym
+!showcases/*-nes/build/*.sym
 
 # LakeSnes build scratch (tools/lakesnes/build.sh)
 tools/lakesnes/.scratch/

@@ -105,8 +105,8 @@ h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing
 .keyboard button { min-width: 44px; min-height: 44px; padding: 6px; font-size: 13px; font-weight: bold; }
 .keyboard button.is-struck { background: linear-gradient(180deg, var(--accent), #823d21); color: var(--accent-ink); }
 
-.side-panel { display: grid; gap: 14px; }
-.panel { padding: 12px; border: 1px solid #a99a7d; border-radius: 6px; background: #e5d9bf; }
+.side-panel { display: grid; gap: 14px; min-width: 0; }
+.panel { padding: 12px; border: 1px solid #a99a7d; border-radius: 6px; background: #e5d9bf; min-width: 0; }
 .stats { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 .stats span { font-size: 11px; padding: 5px 7px; background: #f5ecd5; border: 1px solid #a99a7d; border-radius: 4px; }
 .stats strong { font-size: 14px; }
@@ -125,8 +125,8 @@ h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing
 .deck-controls button, .load-row button, .file-row button, .file-btn, .submit-btn { font-size: 12px; }
 .field-label { display: block; font-size: 11px; color: var(--ink-soft); margin: 8px 0 4px; }
 select, textarea { font: inherit; color: var(--ink); background: #fbf3df; border: 1px solid #897d64; border-radius: 4px; }
-select { min-height: 44px; flex: 1; padding: 6px; }
-textarea { width: 100%; font-size: 13px; line-height: 1.35; padding: 8px; resize: vertical; white-space: pre; overflow-x: auto; }
+select { min-height: 44px; flex: 1; padding: 6px; min-width: 0; width: 100%; }
+textarea { width: 100%; min-width: 0; font-size: 13px; line-height: 1.35; padding: 8px; resize: vertical; white-space: pre; overflow-x: auto; }
 .ruler-label { font-size: 11px; margin: 8px 0 2px; }
 .editor-ruler { overflow: hidden; margin: 0 0 4px; padding: 4px 8px; font-size: 12px; line-height: 1; background: #efe3c8; border: 1px solid #a99a7d; border-radius: 4px; }
 .file-btn { display: inline-flex; align-items: center; position: relative; }

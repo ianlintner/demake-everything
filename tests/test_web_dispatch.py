@@ -316,9 +316,43 @@ class TestHubSources(unittest.TestCase):
             self.assertIn(word, doc)
 
 
+def _chromium_can_start() -> bool:
+    """A chromium binary on PATH is not enough: hosted runners often ship one that
+    cannot open a DevTools port (missing sandbox/libs, resource limits).  Probe it
+    the same way the verifier scripts do so a broken browser skips these optional
+    integration tests instead of turning every unrelated PR red."""
+    import time
+
+    with tempfile.TemporaryDirectory() as tmp:
+        profile = str(Path(tmp) / "profile")
+        try:
+            proc = subprocess.Popen(
+                [CHROMIUM or "", "--headless=new", "--no-sandbox", "--disable-gpu",
+                 "--no-first-run", "--mute-audio", "--disable-extensions",
+                 "--disable-sync", "--disable-background-networking",
+                 "--remote-debugging-port=0", f"--user-data-dir={profile}", "about:blank"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            return False
+        port_file = Path(profile) / "DevToolsActivePort"
+        try:
+            for _ in range(100):
+                if port_file.is_file():
+                    return True
+                if proc.poll() is not None:
+                    return False
+                time.sleep(0.1)
+            return False
+        finally:
+            proc.kill()
+            proc.wait()
+
+
 BROWSER = unittest.skipUnless(
-    os.environ.get("DMK_BROWSER_TESTS") != "0" and CHROMIUM and shutil.which("node"),
-    "needs chromium (or DMK_CHROMIUM=path) and node; DMK_BROWSER_TESTS=0 disables",
+    os.environ.get("DMK_BROWSER_TESTS") != "0" and CHROMIUM and shutil.which("node")
+    and _chromium_can_start(),
+    "needs chromium (or DMK_CHROMIUM=path) that can start, and node; "
+    "DMK_BROWSER_TESTS=0 disables",
 )
 
 
@@ -357,15 +391,17 @@ class TestDispatchInChromium(unittest.TestCase):
             manifest = build_web_showcase(site)
             base = next(s for s in manifest["showcases"] if s["slug"] == "blockcraft-gb")
             rom_rel = "roms/blockcraft-nes/blockcraft-98.nes"
-            (site / rom_rel).parent.mkdir(parents=True)
+            (site / rom_rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(site / base["rom_url"], site / rom_rel)
             clip_rel = "qa/blockcraft-nes/qa-clip.mp4"
-            (site / clip_rel).parent.mkdir(parents=True)
+            (site / clip_rel).parent.mkdir(parents=True, exist_ok=True)
             _make_clip(site / clip_rel)
             nes = {**base, "slug": "blockcraft-nes", "id": "blockcraft-nes", "title": "BlockCraft (NES)",
                    "target_id": "nes", "target_name": "NES", "player": "none", "rom_ext": ".nes",
                    "rom_url": rom_rel, "rom_filename": "blockcraft-98.nes", "clip_url": clip_rel,
                    "contact_sheet_url": None, "help_cards_url": None}
+            # The real blockcraft-nes showcase may already be bundled; the synthetic entry replaces it.
+            manifest["showcases"] = [s for s in manifest["showcases"] if s["slug"] != "blockcraft-nes"]
             manifest["showcases"].append(nes)
             (site / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             res = self._node("tools/verify_web_snes.mjs", "--site", str(site), "--out", str(Path(tmp) / "shots"),

@@ -15,17 +15,42 @@
 // The page is driven only through input events; the canvas is merely read back to judge the result.
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve, normalize, sep } from 'node:path';
+
+// Resolve a browser from the environment/PATH or a Playwright browser directory
+// (built-in node:fs only). Mirrors tests/browser/test_wiki.mjs findChromium().
+function findChromium() {
+  const existsAndIsFile = (p) => {
+    if (!p || !existsSync(p)) return false;
+    try { realpathSync(p); } catch { return false; }
+    try { const st = statSync(p); return st.isFile() && (st.mode & 0o111) !== 0; } catch { return false; }
+  };
+  const explicit = process.env.DMK_CHROMIUM;
+  if (explicit && existsAndIsFile(explicit)) return explicit;
+  const names = ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable'];
+  const dirs = [...(process.env.PATH ? process.env.PATH.split(':') : []), '/usr/bin', '/usr/sbin', '/usr/local/bin'];
+  for (const name of names) for (const dir of dirs) { const p = join(dir, name); if (existsAndIsFile(p)) return p; }
+  const pwRoot = process.env.PLAYWRIGHT_BROWSERS_PATH || '/opt/playwright';
+  try { if (!statSync(pwRoot).isDirectory()) return null; } catch { return null; }
+  const subdirs = readdirSync(pwRoot)
+    .filter((d) => /^chromium(?:_headless_shell)?-\d+$/.test(d))
+    .sort((a, b) => Number(b.split('-').pop()) - Number(a.split('-').pop()) || b.localeCompare(a));
+  const candidates = subdirs.flatMap((sub) => [
+    join(pwRoot, sub, 'chrome-linux64', 'chrome'),
+    join(pwRoot, sub, 'chrome-headless-shell-linux64', 'chrome-headless-shell'),
+  ]);
+  for (const p of candidates) if (existsAndIsFile(p)) return p;
+  return null;
+}
 
 const args = process.argv.slice(2);
 const flag = (n) => args.includes(n);
 const values = (n) => args.flatMap((a, i) => (a === n ? [args[i + 1]] : []));
 const site = resolve(values('--site')[0] ?? 'site');
 const outDir = resolve(values('--out')[0] ?? join(tmpdir(), 'dmk-verify-web'));
-const chromiumPath = values('--chromium')[0] ?? ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable']
-  .map((n) => ['/usr/bin', '/usr/sbin', '/usr/local/bin'].map((d) => join(d, n)).find(existsSync)).find(Boolean);
+const chromiumPath = values('--chromium')[0] ?? findChromium();
 
 const MIN_FRAMES = 60;          // rAF callbacks sampled for the "canvas changes" check
 const MIN_WATCH_MS = 1500;      // ... and at least this long, so a slow blink is still seen

@@ -1,0 +1,163 @@
+schema_version: "2.0"
+id: blockcraft-nes
+title: "BlockCraft '85 (2D NES Demake)"
+source_id: voxel-sandbox-3d
+target_id: nes
+artifacts:
+  - {kind: rom, format: nes-ines, path: "build/blockcraft-85.nes", budget: {max_kb: 64}}
+controls:
+  - button: "LEFT/RIGHT"
+    action: "Walk left/right; the camera snaps one 16x16 block at a time and streams a new column"
+  - button: "UP/DOWN"
+    action: "Aim block reticle (above, ahead, or below feet) / move crafting cursor"
+  - button: "A"
+    action: "Jump (or Craft selected recipe in Crafting menu)"
+  - button: "B"
+    action: "Use hotbar item: mine block with Pickaxe or place selected block"
+  - button: "SELECT"
+    action: "Cycle hotbar slot (PICK / DIRT / WOOD / STNE / PLNK / TRCH)"
+  - button: "START"
+    action: "Start game from Title or toggle Pocket Crafting screen"
+screens:
+  - id: title
+    title: "BlockCraft '85 Title"
+    purpose: "Full-colour 256x240 diorama banner (sky, trees, grass, dirt, ore) above a dark text panel introducing the 3D->2D NES sandbox and controls."
+  - id: world
+    title: "2D Scrolling Voxel World + HUD"
+    purpose: "Playable 48x13 block side-view terrain of 16x16 metatiles coloured by four attribute-table palettes, a miner, reticle and slime on sprite palettes, and a fixed four-row HUD held still by a sprite-0 split."
+  - id: craft
+    title: "Pocket Crafting Menu"
+    purpose: "Convert harvested wood/ore/stone into planks, torches, and an upgraded stone pickaxe on a dark text panel."
+dispositions:
+  - feature_id: voxel_world_3d
+    action: substitute
+    era_replacement: "2D side-scrolling 48x13 world of 16x16 blocks, each block four 8x8 2bpp background tiles on the 32x30 nametable; every block takes one of four attribute-table palettes (sky, grass, dirt, stone/HUD) per 16x16 area, and the camera snaps one block at a time while one new column streams into a 16-column ring."
+    rationale: "The NES has no 3D GPU (gpu_3d: none) and attributes colour 16x16 areas, so 16x16 blocks fit the colour grid exactly; a 2D side-view slice keeps vertical digging, surface trees and sky building."
+  - feature_id: fp_mouse_look
+    action: substitute
+    era_replacement: "D-Pad directional targeting reticle (four corner sprites on their own sprite palette) selecting the block ahead, above, or below the miner."
+    rationale: "The console has no 3D camera or mouse pointer; a visible one-block aim cursor makes mining and building instant with the D-Pad."
+  - feature_id: procedural_terrain
+    action: keep
+    rationale: "Deterministic LCG heightmap + trees + stone + ore + bedrock fits in under 1 KB of the 2 KB CPU RAM."
+  - feature_id: block_mining
+    action: keep
+    rationale: "Pressing B with the Pickaxe breaks the targeted solid block (except bedrock), redraws that 16x16 area and increments the inventory and mined counters."
+  - feature_id: block_placement
+    action: keep
+    rationale: "Pressing B with a block slot selected places that block into the targeted empty cell and recolours it through its attribute palette."
+  - feature_id: hotbar_inventory
+    action: compress
+    era_replacement: "Fixed four-row HUD strip (no window layer on the NES): active slot, count, hearts as sprites, day/night badge and resource counts, held still by a sprite-0 split while the playfield scrolls."
+    rationale: "Compressed from 9+27 inventory slots into 6 core hotbar slots; the PPU has no window, so the strip is made by splitting the scroll registers when the sprite-0 hit flag rises."
+  - feature_id: pocket_crafting
+    action: compress
+    era_replacement: "3-recipe Pocket Crafting screen (1 WOOD -> 4 PLNK, 1 WOOD+1 ORE -> 4 TRCH, 3 STNE -> STONE PICK)."
+    rationale: "Menu recipes preserve progression without requiring mouse drag-and-drop onto a 3x3 grid."
+  - feature_id: day_night_cycle
+    action: compress
+    era_replacement: "Three-phase day/dusk/night cycle: the sky backdrop and the four background palettes are rewritten one palette entry per frame (orange dusk, deep blue night) with a HUD badge."
+    rationale: "Palette RAM writes cost no extra VRAM; one entry per frame fits the GBDK transfer buffer that vsync() flushes."
+  - feature_id: hostile_mob
+    action: compress
+    era_replacement: "Single hopping Slime (two sprites on a green sprite palette) patrolling the surface meadow that drops ore when bonked with the Pickaxe."
+    rationale: "Fits comfortably within the 64-sprite OAM and the eight-sprites-per-scanline limit while preserving survival action."
+  - feature_id: infinite_chunk_saves
+    action: substitute
+    era_replacement: "Fixed 48x13 (624-block) seeded world in CPU RAM with instant reset."
+    rationale: "The GBDK nes cartridge has no battery RAM, so progress is kept in the 2 KB CPU RAM only."
+  - feature_id: multiplayer_realms
+    action: drop
+    rationale: "Requires network and auth (unsupported on the console); 1-player cartridge focus."
+  - feature_id: chat_commands
+    action: drop
+    rationale: "Requires full keyboard and network; unnecessary for single-player NES controls."
+  - feature_id: spatial_3d_audio
+    action: substitute
+    era_replacement: "NES APU pulse 1 and noise SFX for jump, mine crunch, place thud, hurt and craft chime."
+    rationale: "The console has no PCM/3D audio streams; hardware synth SFX gives authentic feedback."
+qa_script:
+  - wait: 60
+    capture: "01_title"
+    assert_ram: {addr: game_mode, op: "==", value: 0, label: "title_mode"}
+  - hold: ["start"]
+    frames: 4
+  - wait: 16
+    capture: "02_world_spawn"
+    assert_ram: {addr: game_mode, op: "==", value: 1, label: "play_mode"}
+  - wait: 1
+    assert_ram: {addr: inv_wood, op: "==", value: 1, label: "starting_wood"}
+  - wait: 1
+    assert_ram: {addr: sprite0_hits, op: ">=", value: 1, label: "hud_split_fired"}
+  - hold: ["right"]
+    frames: 14
+  - wait: 4
+  - hold: ["b"]
+    frames: 4
+  - wait: 6
+  - hold: ["down"]
+    frames: 4
+  - wait: 4
+  - hold: ["b"]
+    frames: 4
+  - wait: 12
+    capture: "03_mined_blocks"
+    assert_ram: {addr: mined_count, op: ">=", value: 1, label: "mined_a_block"}
+  - wait: 1
+    assert_ram: {addr: sfx_count, op: ">=", value: 1, label: "apu_sfx_played"}
+  - hold: ["start"]
+    frames: 4
+  - wait: 12
+    assert_ram: {addr: game_mode, op: "==", value: 2, label: "craft_mode"}
+  - hold: ["a"]
+    frames: 4
+  - wait: 12
+    capture: "04_craft_menu"
+    assert_ram: {addr: inv_plnk, op: ">=", value: 4, label: "crafted_planks"}
+  - hold: ["start"]
+    frames: 4
+  - wait: 12
+    assert_ram: {addr: game_mode, op: "==", value: 1, label: "back_in_play"}
+  - hold: ["left"]
+    frames: 3
+  - wait: 3
+  - hold: ["up"]
+    frames: 3
+  - wait: 3
+  - hold: ["up"]
+    frames: 3
+  - wait: 3
+  - hold: ["select"]
+    frames: 3
+  - wait: 3
+  - hold: ["select"]
+    frames: 3
+  - wait: 3
+  - hold: ["select"]
+    frames: 3
+  - wait: 3
+  - hold: ["select"]
+    frames: 3
+  - wait: 3
+  - hold: ["b"]
+    frames: 4
+  - wait: 12
+    capture: "05_placed_block"
+    assert_ram: {addr: placed_count, op: ">=", value: 1, label: "placed_a_block"}
+  - hold: ["right"]
+    frames: 90
+  - hold: ["a", "right"]
+    frames: 20
+  - hold: ["right"]
+    frames: 90
+  - hold: ["a", "right"]
+    frames: 20
+  - hold: ["right"]
+    frames: 90
+  - wait: 6
+    capture: "06_explore_scroll"
+    read_ram: [player_tx, scroll_tile]
+    assert_ram: {addr: scroll_tile, op: ">=", value: 1, label: "camera_scrolled"}
+  - wait: 900
+    capture: "07_dusk"
+    assert_ram: {addr: day_phase, op: ">=", value: 1, label: "dusk_reached"}

@@ -381,6 +381,99 @@ def cmd_wiki(args: argparse.Namespace) -> int:
         return 1
 
 
+def cmd_art(args: argparse.Namespace) -> int:
+    from dmk.art import (PackBudgets, load_scene, pack_render,
+                         render_contact_sheet, render_scene)
+
+    out_dir = Path(args.out)
+    try:
+        targets = targets_root(args)
+        platform_path, base = load_target_platform(args.target, targets_dir=targets)
+        if base.get("profiles"):
+            if args.profile is None:
+                default = base.get("default_profile")
+                if not default or default not in base["profiles"]:
+                    raise ValueError(
+                        f"target {args.target!r} has profiles but no valid "
+                        "default_profile; pass --profile")
+                profile_id = default
+            else:
+                if args.profile not in base["profiles"]:
+                    raise ValueError(
+                        f"unknown profile {args.profile!r} for target {args.target!r}")
+                profile_id = args.profile
+            from dmk.rules.profiles import effective_platform
+            platform = effective_platform(base, profile_id,
+                                          platform_path=platform_path)
+        else:
+            if args.profile is not None:
+                raise ValueError(
+                    f"target {args.target!r} has no profiles; --profile is invalid")
+            profile_id = None
+            platform = base
+
+        grid, render_cfg = load_scene(args.scene)
+        buffers = render_scene(grid, config=render_cfg)
+        budgets = PackBudgets(max_tiles=args.max_tiles,
+                              max_subpalettes=args.max_subpalettes,
+                              max_bytes=args.max_bytes,
+                              max_colors=args.max_colors)
+        packed = pack_render(buffers, platform, fmt=args.format,
+                             tile_size=args.tile_size, budgets=budgets,
+                             symbol_prefix=args.prefix,
+                             allow_oversize=args.allow_oversize)
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        written: list[str] = ["art_report.json"]
+        (out_dir / "art_assets.h").write_text(packed.c_header, encoding="utf-8")
+        written.append("art_assets.h")
+        if packed.palette_bytes:
+            (out_dir / "palette.pal").write_bytes(packed.palette_bytes)
+            written.append("palette.pal")
+        if packed.format in ("gb-2bpp", "gbc-2bpp", "snes-4bpp"):
+            (out_dir / "tiles.chr").write_bytes(packed.chr_bytes)
+            (out_dir / "tilemap.bin").write_bytes(packed.tilemap_bytes)
+            written += ["tiles.chr", "tilemap.bin"]
+        elif packed.format == "bitmap":
+            (out_dir / "frame.bin").write_bytes(packed.chr_bytes)
+            written.append("frame.bin")
+        else:
+            (out_dir / "screen.txt").write_text(packed.text_grid or "",
+                                                encoding=packed.encoding or "utf-8")
+            (out_dir / "screen.bin").write_bytes(packed.chr_bytes)
+            written += ["screen.txt", "screen.bin"]
+        if args.preview:
+            render_contact_sheet(buffers, packed, out_dir / "preview.png",
+                                 scale=args.scale)
+            written.append("preview.png")
+        report = {"ok": True, "error": None, **packed.report,
+                  "preview_png": "preview.png" if args.preview else None,
+                  "files": sorted(written)}
+        (out_dir / "art_report.json").write_text(
+            json.dumps(report, indent=2), encoding="utf-8")
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            print(f"art: {packed.target_id} ({packed.format}) -> {out_dir} "
+                  f"({packed.unique_tiles} tiles, {len(packed.used_colors)} colors)")
+        return 0
+    # Scene files are trusted author-supplied Python; any failure inside one
+    # (including NameError/RuntimeError/TypeError) must still honour the
+    # --json error contract and write art_report.json.  Catch every Exception
+    # so KeyboardInterrupt/SystemExit (BaseException) remain intentional.
+    except Exception as exc:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        failure = {"ok": False, "error": str(exc), "target_id": args.target,
+                   "profile": args.profile}
+        (out_dir / "art_report.json").write_text(
+            json.dumps(failure, indent=2), encoding="utf-8")
+        if args.json:
+            print(json.dumps(failure, indent=2))
+        else:
+            print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="dmk", description="Demake Everything CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -417,6 +510,27 @@ def main(argv: list[str] | None = None) -> int:
     p_qa.add_argument("--profile", help="Use this profile's QA script and artifact")
     p_qa.add_argument("--targets-dir", help="Override the target packs directory")
     p_qa.set_defaults(func=cmd_qa)
+
+    p_art = sub.add_parser(
+        "art",
+        help="Compile 3D geometry scene into target hardware tiles and contact sheet")
+    p_art.add_argument("scene", help="builtin:<name> or a Python file with build_scene()")
+    p_art.add_argument("--target", required=True, help="Target pack id")
+    p_art.add_argument("--profile", help="Display profile id")
+    p_art.add_argument("--targets-dir", help="Override the target packs directory")
+    p_art.add_argument("--format", help="Override the hardware pack format")
+    p_art.add_argument("--tile-size", type=int, choices=(8, 16), default=8)
+    p_art.add_argument("-o", "--out", required=True, help="Output directory")
+    p_art.add_argument("--prefix", default="ART", help="C symbol prefix")
+    p_art.add_argument("--scale", type=int, default=2, help="Contact sheet upscale")
+    p_art.add_argument("--max-tiles", type=int)
+    p_art.add_argument("--max-subpalettes", type=int)
+    p_art.add_argument("--max-bytes", type=int)
+    p_art.add_argument("--max-colors", type=int)
+    p_art.add_argument("--allow-oversize", action="store_true")
+    p_art.add_argument("--preview", action="store_true", help="Write preview.png")
+    p_art.add_argument("--json", action="store_true", help="Emit JSON report")
+    p_art.set_defaults(func=cmd_art)
 
     p_new = sub.add_parser("new-target", help="Write a new target pack from the template")
     p_new.add_argument("id", help="Target id (lowercase letters, digits, hyphens)")

@@ -36,6 +36,9 @@ export function createDebugger(text, options = {}) {
   }
 
   function finish() {
+    // A compile failure (or an already-finished job) has no live execution to
+    // run. Return the existing snapshot instead of throwing on a null exec.
+    if (failure || result || !exec) return snapshot();
     result = job.finish(exec.run());
     return snapshot();
   }
