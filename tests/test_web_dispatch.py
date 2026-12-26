@@ -5,17 +5,20 @@ DMK_BROWSER_TESTS=0 to skip them. ffmpeg is optional (a stub clip is used withou
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 import urllib.request
 from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 from dmk.adapters.emu_qa import _server_url, is_valid_mp4, run_emu_qa
 from dmk.validator import REPO_ROOT
@@ -316,14 +319,39 @@ class TestHubSources(unittest.TestCase):
             self.assertIn(word, doc)
 
 
+def _stop_browser(proc: subprocess.Popen[bytes]) -> None:
+    """Let the browser shut down its own helpers; kill it only if it does not exit."""
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=10)
+
+
+def _remove_profile_tree(path: str, attempts: int = 10) -> None:
+    """Remove the probe's temp tree while exiting profile writers may still touch it.
+
+    Only the two errors that race produces are retried: a directory refilled before
+    its rmdir, and an entry that vanished mid-walk.  The last attempt re-raises.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            shutil.rmtree(path)
+            return
+        except OSError as exc:
+            if exc.errno not in (errno.ENOTEMPTY, errno.ENOENT) or attempt == attempts:
+                raise
+            time.sleep(0.1 * attempt)
+
+
 def _chromium_can_start() -> bool:
     """A chromium binary on PATH is not enough: hosted runners often ship one that
     cannot open a DevTools port (missing sandbox/libs, resource limits).  Probe it
     the same way the verifier scripts do so a broken browser skips these optional
     integration tests instead of turning every unrelated PR red."""
-    import time
-
-    with tempfile.TemporaryDirectory() as tmp:
+    tmp = tempfile.mkdtemp()
+    try:
         profile = str(Path(tmp) / "profile")
         try:
             proc = subprocess.Popen(
@@ -344,8 +372,9 @@ def _chromium_can_start() -> bool:
                 time.sleep(0.1)
             return False
         finally:
-            proc.kill()
-            proc.wait()
+            _stop_browser(proc)
+    finally:
+        _remove_profile_tree(tmp)
 
 
 BROWSER = unittest.skipUnless(
@@ -366,6 +395,95 @@ def _make_clip(path: Path) -> None:
             if res.returncode == 0 and path.stat().st_size:
                 return
     path.write_bytes(GOOD_MP4)  # no encoder here: a valid-ftyp file still exercises serve + stage wiring
+
+
+class FakeBrowserProc:
+    """Stands in for the probe's Popen handle; `ignores_terminate` models a hung browser."""
+
+    def __init__(self, *, ignores_terminate: bool = False) -> None:
+        self.ignores_terminate = ignores_terminate
+        self.calls: list[str] = []
+        self.wait_timeouts: list[float | None] = []
+
+    def poll(self) -> int | None:
+        return None
+
+    def terminate(self) -> None:
+        self.calls.append("terminate")
+
+    def kill(self) -> None:
+        self.calls.append("kill")
+
+    def wait(self, timeout: float | None = None) -> int:
+        self.calls.append("wait")
+        self.wait_timeouts.append(timeout)
+        if self.ignores_terminate and "kill" not in self.calls:
+            raise subprocess.TimeoutExpired("chromium", timeout or 0)
+        return 0
+
+
+class TestChromiumProbeCleanup(unittest.TestCase):
+    """Browser profile writers can outlive the browser and race the profile removal."""
+
+    def _probe(self, faults: list[OSError], proc: FakeBrowserProc | None = None) -> tuple[bool, list[Path]]:
+        """Run the real probe on a fake browser; each rmtree call consumes one fault."""
+        proc = proc or FakeBrowserProc()
+        real_rmtree = shutil.rmtree
+        self.removals: list[Path] = []
+
+        def popen(argv: list[str], **_: object) -> FakeBrowserProc:
+            profile = Path(next(a for a in argv if a.startswith("--user-data-dir=")).split("=", 1)[1])
+            (profile / "Default").mkdir(parents=True)
+            (profile / "DevToolsActivePort").write_text("1\n", encoding="utf-8")
+            self.addCleanup(real_rmtree, profile.parent, True)
+            return proc
+
+        def rmtree(path: str, **kw: Any) -> None:
+            self.removals.append(Path(path))
+            if faults:
+                raise faults.pop(0)
+            real_rmtree(path, **kw)
+
+        with mock.patch("subprocess.Popen", popen), mock.patch("shutil.rmtree", rmtree):
+            started = _chromium_can_start()
+        return started, self.removals
+
+    def test_transient_enotempty_is_retried_until_the_profile_is_gone(self) -> None:
+        started, removals = self._probe([OSError(errno.ENOTEMPTY, "Directory not empty")])
+        self.assertTrue(started)
+        self.assertEqual(len(removals), 2)
+        self.assertFalse(removals[-1].exists())
+
+    def test_entry_vanishing_during_removal_is_retried(self) -> None:
+        started, removals = self._probe([FileNotFoundError(errno.ENOENT, "No such file or directory")])
+        self.assertTrue(started)
+        self.assertFalse(removals[-1].exists())
+
+    def test_persistent_enotempty_raises_after_a_bounded_number_of_attempts(self) -> None:
+        faults = [OSError(errno.ENOTEMPTY, "Directory not empty") for _ in range(1000)]
+        with self.assertRaises(OSError) as caught:
+            self._probe(faults)
+        self.assertEqual(caught.exception.errno, errno.ENOTEMPTY)
+        self.assertGreater(len(self.removals), 1)
+        self.assertLessEqual(len(self.removals), 20)
+
+    def test_unrelated_cleanup_error_is_raised_without_a_retry(self) -> None:
+        with self.assertRaises(PermissionError):
+            self._probe([PermissionError(errno.EACCES, "Permission denied")])
+        self.assertEqual(len(self.removals), 1)
+
+    def test_browser_is_asked_to_exit_before_it_is_killed(self) -> None:
+        proc = FakeBrowserProc()
+        self._probe([], proc)
+        self.assertEqual(proc.calls, ["terminate", "wait"])
+        self.assertIsNotNone(proc.wait_timeouts[0])
+
+    def test_hung_browser_is_killed_after_a_bounded_wait(self) -> None:
+        proc = FakeBrowserProc(ignores_terminate=True)
+        started, _ = self._probe([], proc)
+        self.assertTrue(started)
+        self.assertEqual(proc.calls, ["terminate", "wait", "kill", "wait"])
+        self.assertNotIn(None, proc.wait_timeouts)
 
 
 @BROWSER
