@@ -72,7 +72,7 @@ if (!existsSync(join(site, 'tty', 'index.html'))) fail(`no built room at ${join(
 if (!chromiumPath) fail('chromium not found; pass --chromium PATH');
 
 // ---- local static server ----
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/markdown' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/markdown', '.wasm': 'application/wasm' };
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   let p = normalize(decodeURIComponent(url.pathname));
@@ -596,20 +596,21 @@ async function checkFaults(browserPort, info, problems) {
 }
 
 async function checkHubLink(browserPort, info, problems) {
-  const notes = [];
-  let phase = 'hub';
-  const sink = { push: (m) => (phase === 'room' ? problems : notes).push(m) };
-  const { cdp, target } = await openRoom(browserPort, sink, { reducedMotion: false, path: '/', ready: "Boolean(document.getElementById('nav-tty'))", bare: true });
+  // The hub's console and network count like the room's. Wait for the hub to finish booting its
+  // showcase, so its failures are seen and the click does not cancel loads still in flight.
+  const ready = "Boolean(document.getElementById('nav-tty') && window.__dmkShowcase && (__dmkShowcase.state.ready || __dmkShowcase.state.player === 'none'))";
+  const { cdp, target } = await openRoom(browserPort, problems, { reducedMotion: false, path: '/', ready, bare: true });
+  const wasm = await cdp.eval("fetch('./vendor/binjgb.wasm', { cache: 'no-store' }).then(async (r) => ({ status: r.status, content_type: r.headers.get('content-type'), bytes: (await r.arrayBuffer()).byteLength }))");
+  info.hub_wasm = wasm;
+  if (wasm.content_type !== 'application/wasm') problems.push(`hub: vendor/binjgb.wasm is served as ${wasm.content_type}, expected application/wasm`);
   const link = await cdp.eval("(() => { const a = document.getElementById('nav-tty'); return { href: a.getAttribute('href'), text: a.textContent.trim(), resolved: a.href }; })()");
   info.hub_link = link;
   if (link.href !== './tty/') problems.push(`hub: the link goes to ${link.href}, expected ./tty/`);
-  phase = 'room';
   await cdp.eval("document.getElementById('nav-tty').click(), true");
   let opened = false;
   for (let i = 0; i < 60 && !opened; i++) { await sleep(100); opened = await cdp.eval("location.pathname === '/tty/' && Boolean(window.dmkTty)").catch(() => false); }
   info.hub_link.opened_room = opened;
   if (!opened) problems.push('hub: clicking the link did not open the room');
-  info.hub_notes_before_click = notes.length; // the hub's own console is not this check's business; the room's is
   await closeTab(browserPort, cdp, target);
 }
 

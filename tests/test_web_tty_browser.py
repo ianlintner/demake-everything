@@ -1,6 +1,7 @@
 """Headless-Chromium check of the teleprinter room (opt-in: DMK_BROWSER_TESTS=1, needs chromium and node)."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -38,6 +39,11 @@ class TestTeleprinterRoomInBrowser(unittest.TestCase):
                 capture_output=True, text=True, timeout=300, check=False,
             )
             print(res.stdout)  # the measured times go in the PR
+            evidence = [line for line in res.stdout.splitlines() if line.startswith("  {")]
+            self.assertTrue(evidence, res.stdout + res.stderr)
+            # The real response header for the built hub's core: streaming compile needs it.
+            wasm = json.loads(evidence[0]).get("hub_wasm", {})
+            self.assertEqual(wasm.get("content_type"), "application/wasm", res.stdout + res.stderr)
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
 
