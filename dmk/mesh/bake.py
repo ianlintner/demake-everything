@@ -38,12 +38,25 @@ def _valid_mesh(mesh: MeshData) -> MeshData:
     return mesh
 
 
-def _finite_limit(name: str, value: int | None, minimum: int, maximum: int | None = None) -> int | None:
+def _int_limit(name: str, value: int | None, minimum: int, maximum: int | None = None) -> int | None:
+    """Strict integer limit: bools, floats and infinities are not valid limits."""
     if value is None:
         return None
     if type(value) is not int or value < minimum or (maximum is not None and value > maximum):
-        raise ValueError(f"{name} must be an integer in [{minimum}, {maximum or 'inf'}]")
+        upper = maximum if maximum is not None else "inf"
+        raise ValueError(f"{name} must be an integer in [{minimum}, {upper}]")
     return value
+
+
+# Backwards-compatible alias for callers that imported the earlier helper.
+_finite_limit = _int_limit
+
+
+def _positive_int(name: str, value: int, minimum: int = 1,
+                  maximum: int | None = None) -> int:
+    checked = _int_limit(name, value, minimum, maximum)
+    assert checked is not None
+    return checked
 
 
 def _clamp(v: float, lo: float, hi: float) -> float:
@@ -85,18 +98,11 @@ class MeshBakeOptions:
             raise ValueError(f"Unknown retro mesh preset: {self.preset!r}")
         if self.dither not in ("bayer4x4", "none"):
             raise ValueError(f"unknown dither mode: {self.dither!r}")
-        for name, value, minimum in (("tex_size", self.tex_size, 1),
-                                     ("max_colors", self.max_colors, 2),
-                                     ("max_tris", self.max_tris, 1),
-                                     ("max_tex_bytes", self.max_tex_bytes, 1),
-                                     ("vertex_snap_bits", self.vertex_snap_bits, 4)):
-            if value is not None:
-                if type(value) is not int or value < minimum:
-                    raise ValueError(f"{name} must be an integer >= {minimum}")
-                if name == "max_colors" and value > 256:
-                    raise ValueError("max_colors must be <= 256")
-                if name == "vertex_snap_bits" and value > 16:
-                    raise ValueError("vertex_snap_bits must be <= 16")
+        _int_limit("tex_size", self.tex_size, 1)
+        _int_limit("max_colors", self.max_colors, 2, 256)
+        _int_limit("max_tris", self.max_tris, 1)
+        _int_limit("max_tex_bytes", self.max_tex_bytes, 1)
+        _int_limit("vertex_snap_bits", self.vertex_snap_bits, 4, 16)
         if (len(self.light_dir) != 3
                 or not all(math.isfinite(float(v)) for v in self.light_dir)
                 or math.sqrt(_dot(self.light_dir, self.light_dir)) < 1e-9):
@@ -125,23 +131,35 @@ class BakeResult:
 
 def quantize_positions(positions: Sequence[Vec3], snap_bits: int) -> list[Vec3]:
     """Snap positions onto a uniform grid after normalizing to mesh bounds."""
-    if not 4 <= snap_bits <= 16:
-        raise ValueError("snap_bits must be in 4..16")
+    checked_bits = _positive_int("snap_bits", snap_bits, 4, 16)
     if not positions:
         return []
-    if not all(len(p) == 3 and all(math.isfinite(v) for v in p) for p in positions):
+    if not all(len(p) == 3 and all(type(v) in (int, float) and math.isfinite(v)
+                                   for v in p) for p in positions):
         raise ValueError("positions must be finite 3D vectors")
-    x0, y0, z0 = (min(p[i] for p in positions) for i in range(3))
-    x1, y1, z1 = (max(p[i] for p in positions) for i in range(3))
-    center = ((x0 + x1) * .5, (y0 + y1) * .5, (z0 + z1) * .5)
-    half = max(x1 - x0, y1 - y0, z1 - z0, 1e-6) * .5
-    steps = (1 << snap_bits) - 1
+    lo = [min(p[i] for p in positions) for i in range(3)]
+    hi = [max(p[i] for p in positions) for i in range(3)]
+    # Compute the center without adding two huge coordinates of opposite sign.
+    span = [h - l for l, h in zip(lo, hi)]
+    extent = max(span)
+    if not math.isfinite(extent):
+        # Difference of opposite huge bounds overflows; fall back to magnitude
+        # and use the origin as center so no half of an infinite range persists.
+        extent = max(abs(v) for p in positions for v in p)
+        center = (0., 0., 0.)
+    else:
+        center = tuple(l + s * .5 for l, s in zip(lo, span))
+    half = max(extent, extent * 1e-6, 1e-6) * .5
+    steps = (1 << checked_bits) - 1
     out: list[Vec3] = []
     for p in positions:
         normalized = tuple((v - c) / half for v, c in zip(p, center))
         snapped = tuple(round((v + 1.0) * .5 * steps) / steps * 2.0 - 1.0
                         for v in normalized)
-        out.append(tuple(v * half + c for v, c in zip(snapped, center)))  # type: ignore[arg-type]
+        point = tuple(v * half + c for v, c in zip(snapped, center))
+        if not all(math.isfinite(v) for v in point):
+            raise ValueError("quantized positions must be finite")
+        out.append(point)  # type: ignore[arg-type]
     return out
 
 
@@ -194,16 +212,18 @@ def bake_gouraud_ao(
 
 def build_median_cut_palette(pixels: Sequence[RGB], max_colors: int) -> list[RGB]:
     """Deterministic weighted median-cut palette of RGB555-snapped colours."""
-    if max_colors < 1:
-        raise ValueError("max_colors must be >= 1")
+    checked_colors = _positive_int("max_colors", max_colors)
     if not pixels:
         return []
     counts: dict[RGB, int] = {}
     for px in pixels:
+        if (len(px) != 3
+                or not all(type(c) is int and 0 <= c <= 255 for c in px)):
+            raise ValueError("pixels must be three RGB bytes")
         color = (snap_rgb555_channel(px[0]), snap_rgb555_channel(px[1]), snap_rgb555_channel(px[2]))
         counts[color] = counts.get(color, 0) + 1
     buckets: list[list[tuple[RGB, int]]] = [[(color, count) for color, count in sorted(counts.items())]]
-    while len(buckets) < max_colors:
+    while len(buckets) < checked_colors:
         splits = []
         for bi, bucket in enumerate(buckets):
             if len(bucket) <= 1:
@@ -247,17 +267,17 @@ def quantize_texture(
     dither: Literal["bayer4x4", "none"] = "bayer4x4",
 ) -> tuple[TextureImage, list[RGB], list[RGB]]:
     """Nearest-resample, median-cut and dither an RGB texture to a CLUT."""
-    if tex_size <= 0 or max_colors < 1:
-        raise ValueError("tex_size and max_colors must be positive")
+    checked_size = _positive_int("tex_size", tex_size)
+    checked_colors = _positive_int("max_colors", max_colors)
     if dither not in ("bayer4x4", "none"):
         raise ValueError(f"unknown dither mode: {dither!r}")
     resampled = []
-    for y in range(tex_size):
-        sy = min(texture.height - 1, y * texture.height // tex_size)
-        resampled.append([texture.pixels[sy][min(texture.width - 1, x * texture.width // tex_size)]
-                          for x in range(tex_size)])
+    for y in range(checked_size):
+        sy = min(texture.height - 1, y * texture.height // checked_size)
+        resampled.append([texture.pixels[sy][min(texture.width - 1, x * texture.width // checked_size)]
+                          for x in range(checked_size)])
     flat = [px for row in resampled for px in row]
-    palette = build_median_cut_palette(flat, max_colors)
+    palette = build_median_cut_palette(flat, checked_colors)
     out: list[list[RGB]] = []
     for y, row in enumerate(resampled):
         newrow = []
@@ -270,7 +290,7 @@ def quantize_texture(
             newrow.append(palette[quantize_rgb_to_palette(sample, palette)])
         out.append(newrow)
     used = sorted({px for row in out for px in row})
-    return TextureImage(tex_size, tex_size, out, texture.name), palette, used
+    return TextureImage(checked_size, checked_size, out, texture.name), palette, used
 
 
 def render_dkc_spritesheet(mesh: MeshData, *, frame_size: int = 64,
@@ -332,11 +352,17 @@ def render_dkc_spritesheet(mesh: MeshData, *, frame_size: int = 64,
             screen = [(ox + margin + (x / (2. * half_extent) + .5) * span,
                        oy + margin + (.5 - y / (2. * half_extent)) * span, z) for x, y, z in pts]
             (ax, ay, az), (bx, by, bz), (cx, cy, cz) = screen
-            # Screen Y is inverted, so screen winding of a CCW front face is CW.
-            # Cull in screen space (signed area) so tiny and huge models behave
-            # identically and edge-on poses never divide by a zero area.
             area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
-            if area >= 0.:
+            # Camera looks down -Z from +Z. For the CCW index winding used by
+            # every built-in GLB, a front face has a +Z camera-space normal;
+            # screen Y flips its projected signed area to negative. Cull by the
+            # verified camera-space convention, not by screen area alone (which
+            # draws both inward and outward copies of the same triangle).
+            gn = _unit(tuple(
+                (pts[1][axis] - pts[0][axis]) * (pts[2][axis2] - pts[0][axis2])
+                - (pts[1][axis2] - pts[0][axis2]) * (pts[2][axis] - pts[0][axis])
+                for axis, axis2 in ((1, 2), (2, 0), (0, 1))))
+            if gn[2] <= 1e-12 or area == 0.:
                 continue
             face_normals = [rotate(mesh.normals[i]) for i in (a, b, c)]
             min_x = max(ox, min(int(math.floor(p[0])) for p in screen))
@@ -358,6 +384,8 @@ def render_dkc_spritesheet(mesh: MeshData, *, frame_size: int = 64,
                     weights = (w1, w2, w0)
                     n = _unit(tuple(sum(w * fn[axis] for fn, w in zip(face_normals, weights))
                                     for axis in range(3)))
+                    if _dot(n, gn) < 0.:
+                        n = tuple(-v for v in n)  # type: ignore[assignment]
                     albedo = (255, 255, 255)
                     if tex is not None:
                         uvw = tuple(sum(w * mesh.uvs[i][axis] for i, w in zip(ids, weights))
@@ -446,6 +474,13 @@ class _BakeState:
 def bake_mesh(mesh: MeshData, options: MeshBakeOptions | None = None) -> BakeResult:
     """Bake one MeshData into deterministic, budget-checked retro assets."""
     opts = options or MeshBakeOptions()
+    # Re-check at the call boundary: callers can mutate the dataclass after
+    # construction, so validation must not rely solely on __post_init__.
+    for name, value, minimum, ceiling in (
+            ("tex_size", opts.tex_size, 1, None), ("max_colors", opts.max_colors, 2, 256),
+            ("max_tris", opts.max_tris, 1, None), ("max_tex_bytes", opts.max_tex_bytes, 1, None),
+            ("vertex_snap_bits", opts.vertex_snap_bits, 4, 16)):
+        _int_limit(name, value, minimum, ceiling)
     _valid_mesh(mesh)
     preset = PRESETS[opts.preset]
     blender_used = False
@@ -545,8 +580,7 @@ def check_mesh(source: Path | MeshData, *, preset: str,
                max_colors: int | None = None) -> dict[str, Any]:
     """Verify actual mesh geometry and decoded pixels against preset budgets."""
     preset_obj = get_preset(preset)
-    mesh = source if isinstance(source, MeshData) else load_mesh(source)
-    mesh.validate()
+    mesh = _valid_mesh(source if isinstance(source, MeshData) else load_mesh(source))
     for name, value, cap in (("max_tris", max_tris, None),
                              ("max_tex_bytes", max_tex_bytes, None),
                              ("max_colors", max_colors, 256)):

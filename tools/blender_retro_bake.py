@@ -90,6 +90,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         args_list = args_list[args_list.index("--") + 1:]
     else:
         args_list = args_list[1:]
+        # Without Blender's `--` delimiter, extra leading flags are ambiguous
+        # and must fail loudly instead of being mistaken for adapter options.
+        if any(token.startswith("-") for token in args_list
+               if token not in ("--in", "--out", "--max-tris")):
+            raise ValueError("pass adapter arguments after Blender's '--' delimiter")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--in", dest="in_path", type=Path, required=True)
     parser.add_argument("--out", dest="out_path", type=Path, required=True)
