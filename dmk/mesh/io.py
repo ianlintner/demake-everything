@@ -69,7 +69,7 @@ class MeshData:
                                    ("normal", self.normals, (3,)),
                                    ("uv", self.uvs, (2,))):
             for row in rows:
-                if len(row) not in sizes or any(not math.isfinite(v) for v in row):
+                if len(row) not in sizes or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in row):
                     raise ValueError(f"invalid {label} row")
         if any(not math.isfinite(v) for a in (self.positions, self.normals,
                self.uvs) for p in a for v in p):
@@ -92,9 +92,7 @@ def compute_vertex_normals(
 def _contained(base: Path, rel: str) -> Path:
     """Resolve rel under base, rejecting escapes, absolute paths and symlinks."""
     if not rel or Path(rel).is_absolute(): raise ValueError(f"path escapes directory: {rel!r}")
-    root = base.resolve(); raw = root / rel
-    if any(c.is_symlink() for c in (raw,) + tuple(raw.parents) if c != root): raise ValueError(f"symlink escapes directory: {rel!r}")
-    target = raw.resolve()
+    root = base.resolve(); raw = root / rel; target = raw.resolve()
     if target != root and root not in target.parents: raise ValueError(f"path escapes directory: {rel!r}")
     if "\\" in rel: raise ValueError(f"path escapes directory: {rel!r}")
     return target
@@ -119,8 +117,10 @@ def _open_contained(base: Path, rel: str, *, binary: bool = False):
         with os.fdopen(fd, "r", encoding="utf-8-sig") as fh: return fh.read()
     except UnicodeError as exc:
         raise ValueError(f"invalid UTF-8 in {rel!r}: {exc}") from exc
+def _tokens(text: str) -> list[str]:
+    return [a or b for a, b in re.findall(r'"([^"]*)"|(\S+)', text) if a or b]
 def _mtl_name(rest: str) -> str:
-    """Strip known MTL options by arity, honour quotes including leading '-'."""; tokens = [a or b for a, b in re.findall(r'"([^"]*)"|(\S+)', rest) if a or b]; i = 0
+    """Strip known MTL options by arity, honour quotes including leading '-'."""; tokens = _tokens(rest); i = 0
     # Every option takes one mandatory argument; -s/-o/-t may take two more
     # optional arguments. A quoted token is always the filename, not an option.
     numbers = {"-s", "-o", "-t"}; known = (*numbers, "-b", "-mm", "-bm", "-blendu", "-blendv", "-cc",
@@ -192,7 +192,7 @@ def load_obj(path: Path) -> MeshData:
                         _face_index(vni, len(normals_obj)) if vni else None,
                     ))
                 faces.append(face)
-            elif tag == "mtllib": mtllibs.extend(parts[1:])
+            elif tag == "mtllib": mtllibs.extend(_tokens(line)[1:])
         except (TypeError, ValueError, IndexError) as exc:
             raise ValueError(f"{path}:{lineno}: {exc}") from exc
     if not positions or not faces:

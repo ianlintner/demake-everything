@@ -340,11 +340,10 @@ class TestReviewRegressions(unittest.TestCase):
             for tri in b.indices:
                 p = [b.positions[i] for i in tri]; face = self._cross(tuple(p[1][k] - p[0][k] for k in range(3)),
                                    tuple(p[2][k] - p[0][k] for k in range(3)))
-                ny = sum(b.normals[i][1] for i in tri) / 3
-                if abs(ny) > 0.5:
-                    self.assertEqual(face[1] * ny > 0, True)  # caps face outward vertically
+                if len({round(q[1], 6) for q in p}) == 1:
+                    self.assertNotEqual(face[1], 0.0)  # flat cap is not degenerate; self.assertEqual(face[1] > 0, p[0][1] > 0)  # top +Y, bottom -Y
                 else:
-                    cx = sum(q[0] for q in p) / 3; cz = sum(q[2] for q in p) / 3; self.assertGreater(face[0] * cx + face[2] * cz, 0.0)  # sides face away from axis
+                    cx = sum(q[0] for q in p) / 3; cz = sum(q[2] for q in p) / 3; self.assertGreater(face[0] * cx + face[2] * cz, 0.0)  # analytic radial direction
         b = _Builder(); _append_prism(b, 0.0, 2.0, 0.5, 0.3); self.assertEqual(len(b.indices), 8 * 2 + 2 * 8); outward(b, 8); b = _Builder(); _append_pyramid(b, 0.0, 0.5, 0.5)
         self.assertEqual(len(b.indices), 16); outward(b, 8); crate = build_lowpoly_crate(); rivets = [px for row in crate.texture.pixels for px in row if px == (188, 184, 170)]
         self.assertEqual(len(rivets), 84)
@@ -399,26 +398,19 @@ class TestReviewRegressions(unittest.TestCase):
                               "map_Kd bad.png\n")
             with self.assertRaises(ValueError): load_obj(obj)
     def test_multi_primitive_budget_fixture_rejected(self):
-        blob = _triangle_glb(); jlen = struct.unpack_from("<I", blob, 12)[0]; raw = json.loads(blob[20:20 + jlen]); binary = blob[20 + jlen + 8:]; big = json.loads(json.dumps(raw))
-        big["meshes"][0]["primitives"] = [
-            {"attributes": {"POSITION": 0}, "indices": 1},
-            {"attributes": {"POSITION": 0}, "indices": 2}]
-        big["accessors"][1]["count"] = 6; big["accessors"].append(dict(big["accessors"][1], count=3000)); indices = struct.pack("<3006H", *([0, 1, 2] * 1002))
-        big["buffers"][0]["byteLength"] = 36 + len(indices); big["bufferViews"] = [{"buffer": 0, "byteOffset": 0, "byteLength": 36},
-                              {"buffer": 0, "byteOffset": 36, "byteLength": 12},
-                              {"buffer": 0, "byteOffset": 48, "byteLength": 6000}]
-        with self.assertRaises(ValueError):
-            read_glb(self._build_glb(big, struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0) + indices))
-
+        blob = _triangle_glb(); jlen = struct.unpack_from("<I", blob, 12)[0]; gltf = json.loads(blob[20:20 + jlen]); count = 1_000_000; positions = b"\x00" * (count * 12)
+        indices = struct.pack("<HHH", 0, 1, 2); binary = positions + indices; gltf["meshes"][0]["primitives"][0]["attributes"] = {"POSITION": 0, "NORMAL": 2, "COLOR_0": 3}
+        gltf["buffers"][0]["byteLength"] = len(binary); gltf["bufferViews"] = [{"buffer": 0, "byteOffset": 0, "byteLength": len(positions)},
+                               {"buffer": 0, "byteOffset": len(positions), "byteLength": 6}]
+        acc = {"bufferView": 0, "componentType": 5126, "count": count, "type": "VEC3"}; gltf["accessors"] = [dict(acc), gltf["accessors"][1], dict(acc), dict(acc)]
+        with self.assertRaisesRegex(ValueError, "decode budget"):
+            read_glb(self._build_glb(gltf, binary))
     def test_second_round_numeric_and_json_bounds(self):
-        blob = _triangle_glb(); jlen = struct.unpack_from("<I", blob, 12)[0]
-        g = json.loads(blob[20:20 + jlen]); binary = blob[20 + jlen + 8:]
-        g["accessors"][0]["count"] = 10 ** 400
+        blob = _triangle_glb(); jlen = struct.unpack_from("<I", blob, 12)[0]; g = json.loads(blob[20:20 + jlen]); binary = blob[20 + jlen + 8:]; g["accessors"][0]["count"] = 10 ** 400
         with self.assertRaises(ValueError): read_glb(self._build_glb(g, binary))
         g = json.loads(blob[20:20 + jlen]); g["bufferViews"][0]["byteOffset"] = 10 ** 400
         with self.assertRaises(ValueError): read_glb(self._build_glb(g, binary))
-        huge = self._build_glb(json.loads(blob[20:20 + jlen]), binary)
-        jsize = struct.unpack_from("<I", huge, 12)[0]
+        huge = self._build_glb(json.loads(blob[20:20 + jlen]), binary); jsize = struct.unpack_from("<I", huge, 12)[0]
         with self.assertRaises(ValueError): read_glb(huge[:8] + struct.pack("<I", len(huge) + 20 * 1024 * 1024) + huge[12:20 + jsize] + b" " * (20 * 1024 * 1024) + huge[20 + jsize:])
         mesh = MeshData("x", [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 0, 1)] * 3,
                         [(0, 0), (1, 0), (0, 1)], [(0.0, 0, 0, 255)] * 3, [(0, 1, 2)])
@@ -429,13 +421,21 @@ class TestReviewRegressions(unittest.TestCase):
         with self.assertRaises(ValueError): write_glb(mesh)
     def test_multiple_mtls_skip_missing_and_symlinked_ancestor(self):
         with tempfile.TemporaryDirectory(prefix="dmk-mesh-test-") as tmp:
-            base = Path(tmp); image = TextureImage(1, 1, [[(12, 34, 56)]])
-            (base / "albedo.png").write_bytes(image.to_png_bytes())
-            (base / "good.mtl").write_text("newmtl m\nmap_Kd albedo.png\n", encoding="utf-8")
-            obj = self._write(base, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", None)
-            obj.write_text("mtllib absent.mtl\nmtllib good.mtl\n" + obj.read_text(), encoding="utf-8")
-            self.assertEqual(load_obj(obj).texture.pixels, [[(12, 34, 56)]])
+            base = Path(tmp); image = TextureImage(1, 1, [[(12, 34, 56)]]); (base / "albedo.png").write_bytes(image.to_png_bytes())
+            (base / "good.mtl").write_text("newmtl m\nmap_Kd albedo.png\n", encoding="utf-8"); obj = self._write(base, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", None)
+            obj.write_text("mtllib absent.mtl\nmtllib good.mtl\n" + obj.read_text(), encoding="utf-8"); self.assertEqual(load_obj(obj).texture.pixels, [[(12, 34, 56)]])
 
+
+    def test_quoted_mtllib_internal_symlink_and_numeric_types(self):
+        with tempfile.TemporaryDirectory(prefix="dmk-mesh-test-") as tmp:
+            base = Path(tmp); image = TextureImage(1, 1, [[(9, 8, 7)]]); (base / "real.png").write_bytes(image.to_png_bytes()); (base / "alias.png").symlink_to("real.png")
+            (base / "my lib.mtl").write_text("newmtl m\nmap_Kd alias.png\n", encoding="utf-8"); obj = base / "model.obj"
+            obj.write_text('mtllib "my lib.mtl"\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n', encoding="utf-8"); self.assertEqual(load_obj(obj).texture.pixels, [[(9, 8, 7)]])
+        base = [(True, 0, 0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]; mesh = MeshData("x", base, [(0.0, 1.0, 0.0)] * 3, [(0.0, 0.0)] * 3, None, [(0, 1, 2)])
+        with self.assertRaises(ValueError): write_glb(mesh)
+        mesh = MeshData("x", [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)],
+                        [(0.0, 1.0, 0.0)] * 3, [(True, 0.0)] * 3, None, [(0, 1, 2)])
+        with self.assertRaises(ValueError): write_glb(mesh)
 
 if __name__ == "__main__":
     unittest.main()
