@@ -526,13 +526,12 @@ class TestBlenderAdapter(unittest.TestCase):
         captured = {}
         def fake_run(in_path, out_path, max_tris):
             captured.update(path=in_path, out=out_path, tris=max_tris)
-
         argv = ["blender", "--background", "--factory-startup", "--python",
                 str(TOOL), "--", "--in", "/tmp/a.glb", "--out", "/tmp/b.glb",
                 "--max-tris", "180"]
-        with mock.patch.object(self.module, "_run_bpy", fake_run):
-            with mock.patch.object(sys, "argv", argv):
-                self.module.main()
+        with mock.patch.object(self.module, "_run_bpy", fake_run), \
+             mock.patch.object(sys, "argv", argv):
+            self.module.main()
         self.assertEqual(captured, {"path": Path("/tmp/a.glb"),
                                     "out": Path("/tmp/b.glb"), "tris": 180})
         # Plain argv (no delimiter) still works for direct invocation.
@@ -550,8 +549,8 @@ class TestBlenderAdapter(unittest.TestCase):
 
 class TestDkcInnerMargin(unittest.TestCase):
     def test_all_poses_respect_4px_margin_at_every_frame_size(self):
-        # Regression: pre-rotation max-axis extent let the 45-degree crate
-        # silhouette touch all four cell edges (448/762 edge pixels at 64px).
+        # Regression: pre-rotation max-axis extent let 45-degree crate edges
+        # touch cell borders (448/762 pixels at 64px); fit one constant scale.
         for name in ("builtin:lowpoly_crate", "builtin:retro_totem"):
             mesh = forge.load_mesh(name)
             for frame in (32, 48, 64):
@@ -559,30 +558,22 @@ class TestDkcInnerMargin(unittest.TestCase):
                 for k in range(8):
                     ox, oy = (k % 4) * frame, (k // 4) * frame
                     fg = [(x, y) for y in range(oy, oy + frame)
-                          for x in range(ox, ox + frame)
-                          if b.materials[y][x] is not None]
+                          for x in range(ox, ox + frame) if b.materials[y][x]]
                     self.assertTrue(fg, f"empty view {name} {frame} {k}")
-                    self.assertEqual(
-                        sum(x - ox < 4 or x - ox >= frame - 4
-                            or y - oy < 4 or y - oy >= frame - 4
-                            for x, y in fg), 0,
-                        f"margin violated by {name} frame={frame} view={k}")
-                    # Constant scale: the same silhouette footprint rule holds
-                    # on every axis without per-pose rescaling.
-                    self.assertLessEqual(max(x - ox for x, _ in fg) - min(x - ox for x, _ in fg),
-                                         frame - 8)
-                    self.assertLessEqual(max(y - oy for _, y in fg) - min(y - oy for _, y in fg),
-                                         frame - 8)
-                # Decoded 4bpp map must preserve the same empty 4px border.
+                    edge = sum(x - ox < 4 or x - ox >= frame - 4
+                               or y - oy < 4 or y - oy >= frame - 4 for x, y in fg)
+                    self.assertEqual(edge, 0, f"margin: {name} frame={frame} view={k}")
+                    # One constant scale: footprint fits every pose's inner span.
+                    self.assertLessEqual(max(x - ox for x, _ in fg) - min(x - ox for x, _ in fg), frame - 8)
+                    self.assertLessEqual(max(y - oy for _, y in fg) - min(y - oy for _, y in fg), frame - 8)
                 packed = bake_mesh(mesh, MeshBakeOptions(preset="dkc")).dkc_packed
                 indices, _palette = decode_4bpp(packed)
                 for k in range(8):
                     ox, oy = (k % 4) * 64, (k // 4) * 64
-                    self.assertEqual(
-                        sum(indices[oy + dy][ox + dx] != 0
-                            for dy in range(64) for dx in range(64)
-                            if dx < 4 or dx >= 60 or dy < 4 or dy >= 60), 0,
-                        f"4bpp margin violated by {name} view={k}")
+                    edge = sum(indices[oy + dy][ox + dx] != 0
+                               for dy in range(64) for dx in range(64)
+                               if dx < 4 or dx >= 60 or dy < 4 or dy >= 60)
+                    self.assertEqual(edge, 0, f"4bpp margin: {name} view={k}")
 
 
 if __name__ == "__main__":
