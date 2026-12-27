@@ -1,8 +1,4 @@
-"""Single static mesh: right-handed Y-up, CCW triangles, top-left UVs.
-
-Preserve geometry, vertex colours, one opaque repeating diffuse map and dmk_mesh
-metadata, not full scenes or PBR shading. Import ceilings are in presets.
-"""
+"""Static OBJ/GLB interchange; see dmk.mesh for the supported subset."""
 import json
 import math
 import os
@@ -48,14 +44,13 @@ class TextureImage:
 def decode_png_bytes(data: bytes, name: str = "albedo") -> TextureImage:
     """Give the shared decoder one IDAT, independent of how the encoder split it."""
     _require(len(data) <= presets.MAX_FILE and data.startswith(_PNG), "expected a PNG image")
-    pos, stream, chunks = 8, bytearray(), 0
+    pos, stream = 8, bytearray()
     header, ended, palette, last_idat = bytearray(), False, False, -1
-    while pos + 12 <= len(data):
+    for _ in range(65_536):
+        _require(pos + 12 <= len(data), "missing PNG end")
         size, tag = struct.unpack_from(">I4s", data, pos)
         end = pos + 12 + size
         _require(end <= len(data), "truncated PNG chunk")
-        chunks += 1
-        _require(chunks <= 65_536, "too many PNG chunks")
         crc, = struct.unpack_from(">I", data, end - 4)
         _require(crc == zlib.crc32(memoryview(data)[pos + 4:end - 4]), "invalid PNG checksum")
         if tag == b"IHDR":
@@ -79,7 +74,7 @@ def decode_png_bytes(data: bytes, name: str = "albedo") -> TextureImage:
                 _require(tag != b"tRNS" and tag[0] & 32, "unsupported PNG chunk")
         pos = end
     else:
-        raise ValueError("missing PNG end")
+        raise ValueError("too many PNG chunks")
     _require(header and stream and size == 0 and end == len(data), "invalid PNG structure")
     def chunk(tag, body):
         return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(body, zlib.crc32(tag)))
@@ -131,14 +126,15 @@ class MeshData:
             _require(len(self.colors) == n and presets.valid_rows(self.colors, 4, presets.is_byte), "invalid RGBA8 colours")
         _require(presets.valid_rows(self.indices, 3, lambda i: type(i) is int and 0 <= i < n), "invalid triangle index")
 
-def compute_vertex_normals(positions: Sequence[Vec3], indices: Sequence[tuple[int, int, int]]) -> list[Vec3]:
+def compute_vertex_normals(positions: Sequence[Vec3], indices: Sequence[tuple[int, int, int]],
+                           *, threshold: float = 1e-12) -> list[Vec3]:
     """Accumulate area-weighted face normals; degenerate vertices default to +Y."""
     acc = [[0.] * 3 for _ in positions]
     for a, b, c in indices:
         face = face_cross(positions[a], positions[b], positions[c])
         for i in (a, b, c):
             acc[i] = [v + delta for v, delta in zip(acc[i], face)]
-    return list(map(unit_normal, acc))
+    return [unit_normal(v, threshold) for v in acc]
 
 # Wavefront: resolve inside the owner directory, then open each component once.
 def _asset(anchor: int, root: Path, parent: Path, name: str, limit: int) -> tuple[Path, bytes]:
@@ -146,11 +142,9 @@ def _asset(anchor: int, root: Path, parent: Path, name: str, limit: int) -> tupl
     try:
         path = (parent / name).resolve()
         _require(path.is_relative_to(parent), "sidecar outside its owner directory")
-        relative = path.relative_to(root)
-        _require(relative.parts, "expected sidecar file")
         fd = os.dup(anchor)
         try:
-            for part in relative.parts:
+            for part in path.relative_to(root).parts:
                 nxt = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
                 os.close(fd)
                 fd = nxt
@@ -194,10 +188,10 @@ def _lines(data):
         line = re.fullmatch(r'((?:"[^"]*"|[^"#])*)(?:#.*)?', match[0])
         if not line:
             raise ValueError("unclosed Wavefront quote")
-        yield line[1].split(None, 1)
+        if words := line[1].strip().split(None, 1):
+            yield words[0], words[1] if len(words) > 1 else ""
 
 def _texture(anchor, root, libraries, selected, uvs):
-    """Select one material or, for OBJ without usemtl, the first diffuse map."""
     missing = None
     for name in libraries:
         try:
@@ -206,10 +200,7 @@ def _texture(anchor, root, libraries, selected, uvs):
             missing = exc
             continue
         active, block = None, {}
-        for words in _lines(data):
-            if not words:
-                continue
-            tag, value = words[0], words[1].strip() if len(words) > 1 else ""
+        for tag, value in _lines(data):
             if tag == "newmtl":
                 if "map_Kd" in block or selected and active == selected:
                     break
@@ -219,6 +210,8 @@ def _texture(anchor, root, libraries, selected, uvs):
         if "map_Kd" in block or selected and active == selected:
             _require("map_d" not in block and float(block.get("d", 1)) == 1 and float(block.get("Tr", 0)) == 0,
                      "unsupported material opacity")
+            tint = tuple(map(float, block.get("Kd", "1").split()))
+            _require(tint in ((1.,), (1., 1., 1.)), "unsupported OBJ diffuse tint")
             if "map_Kd" not in block:
                 return None
             filename, opts = _mtl_name(block["map_Kd"])
@@ -235,23 +228,20 @@ def _texture(anchor, root, libraries, selected, uvs):
     return None
 
 def _corner(token, counts):
-    match = re.fullmatch(r"(-?\d+)(?:/(-?\d+)?(?:/(-?\d+)?)?)?", token)
-    if not match:
-        raise ValueError(f"bad OBJ corner: {token!r}")
-    def index(value, count):
-        if value is None:
-            return None
-        i = int(value)
-        _require(i != 0 and -count <= i <= count, "OBJ index out of range")
-        return i - 1 if i > 0 else count + i
-    return tuple(map(index, match.groups(), counts))
+    parts = token.split("/")
+    _require(parts[0] and len(parts) <= 3, "invalid OBJ corner")
+    out: list[int | None] = [None, None, None]
+    for slot, value in enumerate(parts):
+        if value:
+            _require(re.fullmatch(r"-?\d+", value), "invalid OBJ index")
+            i, count = int(value), counts[slot]
+            _require(i != 0 and -count <= i <= count, "OBJ index out of range")
+            out[slot] = i - 1 if i > 0 else count + i
+    return tuple(out)
 
-def _obj_channel(value: float) -> int:
-    return max(0, min(255, round(value if value > 1 else value * 255)))
-
-def load_obj(path: Path) -> MeshData:
-    """Map one vertex per (position, UV, normal) corner; preserve UV seams."""
+def load_obj(path: Path | str) -> MeshData:
     _require(os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW"), "OBJ requires dir_fd support")
+    path = Path(path)
     root = path.parent.resolve()
     anchor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -263,15 +253,12 @@ def load_obj(path: Path) -> MeshData:
 def _parse_obj(path, data, anchor, root):
     vertices, texcoords, normals, colors, libraries, indices = [], [], [], [], [], []
     corners, materials, active = {}, set(), None
-    for words in _lines(data):
-        if not words:
-            continue
-        tag, text = words[0], words[1] if len(words) > 1 else ""
+    for tag, text in _lines(data):
         if tag == "mtllib":
             libraries.extend(t.strip('"') for t in _TOKEN.findall(text))
             _require(len(libraries) <= presets.MAX_LIBRARIES, "too many material libraries")
         elif tag == "usemtl":
-            active = text.strip().strip('"')
+            active = text.strip('"')
             _require(active, "missing material name")
         elif tag in ("v", "vt", "vn"):
             values = tuple(map(float, text.split()))
@@ -282,7 +269,7 @@ def _parse_obj(path, data, anchor, root):
                 normals.append(unit_normal(values[:3]))
             else:
                 if len(values) >= 6:
-                    colors.append((*map(_obj_channel, values[3:6]), 255))
+                    colors.append((*map(presets.obj_channel, values[3:6]), 255))
                 vertices.append(values[:3])
         elif tag == "f":
             materials.add(active)
@@ -299,7 +286,7 @@ def _parse_obj(path, data, anchor, root):
     uv = [(texcoords[t][0], 1. - texcoords[t][1]) if t is not None else (0., 0.) for _, t, _ in corners]
     rgb = [colors[v] for v, _, _ in corners] if colors else None
     norm = [normals[n] for _, _, n in corners if n is not None]
-    norm = norm if len(norm) == len(pos) else compute_vertex_normals(pos, indices)
+    norm = norm if len(norm) == len(pos) else compute_vertex_normals(pos, indices, threshold=0.)
     return _checked(MeshData(path.stem, pos, norm, uv, rgb, indices, texture, {"source": path.name}))
 
 def _checked(mesh: MeshData) -> MeshData:
@@ -313,8 +300,8 @@ _LAYOUT = {"POSITION": ((5126,), ("VEC3",)), "NORMAL": ((5126,), ("VEC3",)),
            "TEXCOORD_0": ((5121, 5123, 5126), ("VEC2",)), "COLOR_0": ((5121, 5123, 5126), ("VEC3", "VEC4")),
            "indices": ((5121, 5123, 5125), ("SCALAR",))}
 
-def write_glb(mesh: MeshData, path: Path | None = None) -> bytes:
-    """Write one aligned, deterministic glTF 2.0 binary, optionally atomically to disk."""
+def write_glb(mesh: MeshData, path: Path | str | None = None) -> bytes:
+    """Build a deterministic GLB, optionally replacing an owned file with a private copy."""
     mesh.validate()
     data, views, accessors = bytearray(), [], []
 
@@ -359,12 +346,14 @@ def write_glb(mesh: MeshData, path: Path | None = None) -> bytes:
     header = struct.pack("<4sIII4s", b"glTF", 2, 28 + len(text) + len(data), len(text), b"JSON")
     out = header + text + struct.pack("<I4s", len(data), b"BIN\0") + data
     if path is not None:
+        path = Path(path)
         with tempfile.TemporaryDirectory(dir=path.parent, prefix=".mesh-") as tmp:
             staged = Path(tmp) / "output.glb"
             staged.write_bytes(out)
-            mode = path.lstat().st_mode if path.exists() or path.is_symlink() else 0o600
-            _require(mode == 0o600 or mode & 0o170000 == 0o100000, "expected regular GLB destination")
-            staged.chmod(mode & 0o666)
+            old = path.lstat() if path.exists() or path.is_symlink() else None
+            if old:
+                _require(old.st_mode & 0o170000 == 0o100000 and old.st_uid == staged.stat().st_uid, "expected owned file")
+            staged.chmod(old.st_mode & 0o600 if old else 0o600)
             os.replace(staged, path)
     return out
 
@@ -484,15 +473,33 @@ def _color(row, component) -> RGBA8:
         row = tuple(c >> 8 for c in row)
     return row[0], row[1], row[2], row[3] if len(row) == 4 else 255
 
+def _split_creases(pos, indices, uvs, colors):
+    """glTF 2.0: missing NORMAL means flat shading. Split only across distinct face directions."""
+    attributes = [pos, uvs] if colors is None else [pos, uvs, colors]
+    _require(all(len(a) == len(pos) for a in attributes), "inconsistent GLB vertex counts")
+    seams, used = {}, set()
+    for k, tri in enumerate(indices):
+        normal = unit_normal(face_cross(*(pos[i] for i in tri)))
+        face = []
+        for i in tri:
+            index = seams.setdefault((i, normal), len(pos) if i in used else i)
+            if index == len(pos):
+                _require(index < presets.MAX_VERTICES, "flat mesh exceeds vertex budget")
+                for attr in attributes:
+                    attr.append(attr[i])
+            used.add(i)
+            face.append(index)
+        indices[k] = tuple(face)
+
 def _finite(text):
     value = float(text)
     _require(math.isfinite(value), "non-finite GLB JSON number")
     return value
 
-def read_glb(source: Path | bytes) -> MeshData:
-    """Read one non-instanced triangle primitive; no external resources."""
-    if isinstance(source, Path):
-        with source.open("rb") as src:
+def read_glb(source: Path | str | bytes) -> MeshData:
+    if isinstance(source, (str, Path)):
+        with open(source, "rb", opener=lambda p, flags: os.open(p, flags | getattr(os, "O_NONBLOCK", 0))) as src:
+            _require(os.fstat(src.fileno()).st_mode & 0o170000 == 0o100000, "expected regular GLB file")
             data = src.read(presets.MAX_FILE + 1)
     else:
         data = source
@@ -519,8 +526,7 @@ def read_glb(source: Path | bytes) -> MeshData:
         node = _one(nodes, "node")
         _require(_uint(node.get("mesh")) == 0 and "children" not in node, "expected a single mesh node")
     if "scenes" in doc or "scene" in doc:
-        scene = _one(doc.get("scenes"), "scene")
-        roots = scene.get("nodes")
+        roots = _one(doc.get("scenes"), "scene").get("nodes")
         _require(_uint(doc.get("scene", 0)) == 0 and roots == [0] and _uint(roots[0]) == 0, "invalid scene")
     _require(not any(doc.get(k) for k in ("skins", "animations", "extensionsRequired")), "unsupported scene data")
     transforms = {"translation", "rotation", "scale", "matrix", "skin", "weights", "extensions"}
@@ -545,29 +551,26 @@ def read_glb(source: Path | bytes) -> MeshData:
     _require(len(ids) % 3 == 0 and max(ids) < min(len(pos), getattr(reader, "restart", len(pos))),
              "invalid GLB triangle indices")
     indices = list(zip(ids[::3], ids[1::3], ids[2::3]))
-    normals = list(rows["NORMAL"]) if "NORMAL" in rows else compute_vertex_normals(pos, indices)
     uvs = list(rows["TEXCOORD_0"]) if "TEXCOORD_0" in rows else [(0., 0.)] * len(pos)
     colors = None
     if "COLOR_0" in rows:
         component = _ref(doc["accessors"], attrs["COLOR_0"])["componentType"]
         colors = [_color(row, component) for row in rows["COLOR_0"]]
+    if "NORMAL" not in rows:
+        _split_creases(pos, indices, uvs, colors)
+    normals = list(rows["NORMAL"]) if "NORMAL" in rows else compute_vertex_normals(pos, indices, threshold=0.)
     extras = _object(_object(mesh.get("extras", {})).get("dmk_mesh", {}))
     name = mesh.get("name", nodes[0].get("name", "mesh") if nodes else "mesh")
-    _require(isinstance(name, str), "invalid GLB mesh name")
     return _checked(MeshData(name, pos, normals, uvs, colors, indices, reader.texture(prim), dict(extras)))
 
 # Procedural examples. Keep independent vertices across flat faces and UV seams.
-@dataclass
 class _Builder:
-    positions: list[Vec3] = field(default_factory=list)
-    normals: list[Vec3] = field(default_factory=list)
-    uvs: list[Vec2] = field(default_factory=list)
-    indices: list[tuple[int, int, int]] = field(default_factory=list)
+    def __init__(self):
+        self.positions, self.normals, self.uvs, self.indices = [], [], [], []
 
     def emit(self, points, uvs, tris):
         base = len(self.positions)
-        a, b, c = tris[0]
-        normal = unit_normal(face_cross(points[a], points[b], points[c]))
+        normal = unit_normal(face_cross(*(points[i] for i in tris[0])))
         self.positions.extend(points)
         self.normals.extend([normal] * len(points))
         self.uvs.extend(uvs)
@@ -596,9 +599,7 @@ def _cap(b: _Builder, ring: list[Vec3], up: bool) -> None:
     uv = [(.5 + x, .5 + z) for x, _, z in _ring(0, .5, n)]
     # Increasing polar angle in XZ winds towards -Y. Reverse the top fan.
     fan = [(0, i + 1, (i + 1) % n + 1) for i in range(n)]
-    if up:
-        fan = [(i, k, j) for i, j, k in fan]
-    b.emit([(0., ring[0][1], 0.), *ring], [(.5, .5), *uv], fan)
+    b.emit([(0., ring[0][1], 0.), *ring], [(.5, .5), *uv], [(i, k, j) for i, j, k in fan] if up else fan)
 
 def _append_prism(b: _Builder, y0: float, y1: float, r0: float, r1: float, sides: int = 8) -> None:
     bottom, top = _ring(y0, r0, sides), _ring(y1, r1, sides)
@@ -645,6 +646,5 @@ def load_mesh(spec: str | Path) -> MeshData:
     if not path.is_file():
         raise FileNotFoundError(str(path))
     readers = {".obj": load_obj, ".glb": read_glb}
-    ext = path.suffix.lower()
-    _require(ext in readers, f"Unsupported mesh extension: {ext!r}")
-    return readers[ext](path)
+    _require(path.suffix.lower() in readers, f"Unsupported mesh extension: {path.suffix!r}")
+    return readers[path.suffix.lower()](path)

@@ -131,9 +131,9 @@ def face_cross(a: Vec3, b: Vec3, c: Vec3) -> Vec3:
     p, q, r = (v - u for u, v in zip(a, c))
     return y*r - z*q, z*p - x*r, x*q - y*p
 
-def unit_normal(v) -> Vec3:
+def unit_normal(v, threshold=0.) -> Vec3:
     length = math.hypot(*v)
-    return (v[0]/length, v[1]/length, v[2]/length) if length >= 1e-12 else (0., 1., 0.)
+    return (v[0]/length, v[1]/length, v[2]/length) if length and length >= threshold else (0., 1., 0.)
 
 def rgb_rows(raw: bytes, width: int) -> bytearray:
     """Compare filtered alpha bytes to the unique all-opaque plane, before RGB decode."""
@@ -159,6 +159,9 @@ def map_uv(uvs: list[Vec2], opts: dict) -> None:
     sx, sy = (opts.get("-s", []) + [1., 1.])[:2]
     ox, oy = (opts.get("-o", []) + [0., 0.])[:2]
     uvs[:] = [(u * sx + ox, v * sy + oy) for u, v in uvs]
+
+def obj_channel(value: float) -> int:
+    return max(0, min(255, round(value if value > 1 else value * 255)))
 
 def is_byte(value):
     return type(value) is int and 0 <= value <= 255
