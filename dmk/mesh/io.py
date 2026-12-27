@@ -1,9 +1,7 @@
-"""Pure-stdlib OBJ/GLB mesh IR, procedural meshes and glTF helpers."""; from __future__ import annotations
-import base64; import json; import math; import os; import re; import struct; import tempfile; import zlib
-from collections.abc import Callable, Sequence; from dataclasses import dataclass, field; from pathlib import Path
-from typing import Any; from dmk.art.render import encode_png_rgb; from dmk.rules.profiles import _png_pixels
+"""Pure-stdlib OBJ/GLB mesh IR, procedural meshes and glTF helpers."""; from __future__ import annotations; import base64; import json; import math; import os; import re; import struct; import tempfile; import zlib
+from collections.abc import Callable, Sequence; from dataclasses import dataclass, field; from pathlib import Path; from typing import Any; from dmk.art.render import encode_png_rgb; from dmk.rules.profiles import _png_pixels
 from .presets import RGB, RGBA8, Vec2, Vec3; _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"; _COMPONENT_TYPE = {5121: "B", 5123: "H", 5125: "I", 5126: "f"}
-_NUM_COMPONENTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}; _MAX_GLB_BYTES = 256 * 1024 * 1024; _MAX_PNG_IDAT = 64 * 1024 * 1024
+_NUM_COMPONENTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}; _MAX_GLB_BYTES = 256 * 1024 * 1024; _MAX_PNG_IDAT = 64 * 1024 * 1024; _MAX_JSON_BYTES = 16 * 1024 * 1024
 @dataclass
 class TextureImage:
     width: int; height: int; pixels: list[list[RGB]]; name: str = "albedo"
@@ -64,7 +62,8 @@ class MeshData:
         if len(self.normals) != n or len(self.uvs) != n:
             raise ValueError("normals and uvs must match positions")
         if self.colors is not None and (len(self.colors) != n or any(
-            len(c) != 4 or any(not 0 <= v <= 255 for v in c) for c in self.colors)):
+            len(c) != 4 or any(isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 255
+                               for v in c) for c in self.colors)):
             raise ValueError("colors must be RGBA8 and match positions")
         for label, rows, sizes in (("position", self.positions, (3,)),
                                    ("normal", self.normals, (3,)),
@@ -75,7 +74,7 @@ class MeshData:
         if any(not math.isfinite(v) for a in (self.positions, self.normals,
                self.uvs) for p in a for v in p):
             raise ValueError("non-finite vertex attribute")
-        if any(len(t) != 3 or any(not isinstance(i, int) or not 0 <= i < n
+        if any(len(t) != 3 or any(isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < n
                for i in t) for t in self.indices):
             raise ValueError("triangle index out of range")
 def compute_vertex_normals(
@@ -83,8 +82,7 @@ def compute_vertex_normals(
 ) -> list[Vec3]:
     """Area-weighted, unit-length vertex normals with a +Y degenerate fallback."""; acc = [[0.0] * 3 for _ in positions]
     for ia, ib, ic in indices:
-        a, b, c = positions[ia], positions[ib], positions[ic]; u = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
-        v = (c[0] - a[0], c[1] - a[1], c[2] - a[2]); n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
+        a, b, c = positions[ia], positions[ib], positions[ic]; u = (b[0] - a[0], b[1] - a[1], b[2] - a[2]); v = (c[0] - a[0], c[1] - a[1], c[2] - a[2]); n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
              u[0] * v[1] - u[1] * v[0])
         for idx in (ia, ib, ic):
             for k in range(3): acc[idx][k] += n[k]
@@ -101,16 +99,19 @@ def _contained(base: Path, rel: str) -> Path:
     if "\\" in rel: raise ValueError(f"path escapes directory: {rel!r}")
     return target
 def _open_contained(base: Path, rel: str, *, binary: bool = False):
-    """Open a contained sidecar via a directory fd with O_NOFOLLOW (no TOCTOU)."""
-    target = _contained(base, rel); flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    """Open a contained sidecar by walking components with O_NOFOLLOW dirfds."""; target = _contained(base, rel); parts = target.relative_to(base.resolve()).parts
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0); dfd, opened = None, []
     try:
-        dfd = os.open(target.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | flags)
-        fd = os.open(target.name, flags, dir_fd=dfd)
+        dfd = os.open(base.resolve(), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | flags)
+        for name in parts[:-1]:
+            nxt = os.open(name, flags | getattr(os, "O_DIRECTORY", 0), dir_fd=dfd); opened.append(dfd); dfd = nxt
+        fd = os.open(parts[-1], flags, dir_fd=dfd)
     except OSError as exc:
         raise ValueError(f"cannot open contained file {rel!r}: {exc}") from exc
     finally:
-        try: os.close(dfd)
-        except (OSError, UnboundLocalError): pass
+        for f in opened + [dfd]:
+            try: os.close(f)
+            except (OSError, TypeError): pass
     try:
         if os.fstat(fd).st_mode & 0o170000 != 0o100000: raise ValueError(f"not a regular file: {rel!r}")
         if binary:
@@ -150,8 +151,7 @@ def load_obj(path: Path) -> MeshData:
     """Load an OBJ (plus contained MTL/PNG) into the mesh IR."""; path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(str(path))
-    positions: list[Vec3] = []; uvs_obj: list[Vec2] = []; normals_obj: list[Vec3] = []; colors: list[RGBA8] = []
-    faces: list[list[tuple[int, int | None, int | None]]] = []; mtllibs: list[str] = []; color_arity: int | None = None
+    positions: list[Vec3] = []; uvs_obj: list[Vec2] = []; normals_obj: list[Vec3] = []; colors: list[RGBA8] = []; faces: list[list[tuple[int, int | None, int | None]]] = []; mtllibs: list[str] = []; color_arity: int | None = None
     try: obj_text = path.read_text(encoding="utf-8-sig")
     except UnicodeError as exc: raise ValueError(f"invalid UTF-8 in {path}: {exc}") from exc
     for lineno, line in enumerate(obj_text.splitlines(), 1):
@@ -212,16 +212,19 @@ def load_obj(path: Path) -> MeshData:
             indices.append((mapped[0], mapped[i], mapped[i + 1]))
     if not has_normals:
         out_normals = compute_vertex_normals(out_positions, indices)
-    texture = None
+    texture = None; mtl_dir = path.parent; mtl_error: Exception | None = None
     for lib in mtllibs:
-        mtl_dir = path.parent; mtl_text = _open_contained(mtl_dir, lib)
-        for line in mtl_text.splitlines():
-            parts = line.split("#", 1)[0].strip().split(None, 1)
-            if len(parts) >= 2 and parts[0] == "map_Kd":
-                rel = _mtl_name(parts[1]); image_path = _contained(mtl_dir, rel); texture = decode_png_bytes(_open_contained(mtl_dir, rel, binary=True),
-                                           image_path.stem)
-                break
+        try:
+            mtl_text = _open_contained(mtl_dir, lib)
+            for line in mtl_text.splitlines():
+                parts = line.split("#", 1)[0].strip().split(None, 1)
+                if len(parts) >= 2 and parts[0] == "map_Kd":
+                    rel = _mtl_name(parts[1]); image_path = _contained(mtl_dir, rel); texture = decode_png_bytes(_open_contained(mtl_dir, rel, binary=True), image_path.stem)
+                    break
+        except ValueError as exc:
+            if mtl_error is None: mtl_error = exc
         if texture is not None: break
+    if texture is None and mtl_error is not None: raise mtl_error
     mesh = MeshData(
         path.stem, out_positions, out_normals, out_uvs,
         out_colors or None, indices, texture, {"source": str(path.name)},
@@ -252,10 +255,8 @@ def _accessor(buf: _Buffer, values: Sequence[Sequence[float]], type_: str,
         acc["min"] = [min(row[i] for row in values) for i in range(len(values[0]))]; acc["max"] = [max(row[i] for row in values) for i in range(len(values[0]))]
     return acc
 def write_glb(mesh: MeshData, path: Path | None = None) -> bytes:
-    """Serialize a mesh to a single-primitive GLB with embedded PNG."""; mesh.validate(); buf = _Buffer()
-    accessors: list[dict[str, Any]] = []; pos = _accessor(buf, mesh.positions, "VEC3", 5126, minmax=True)
-    nrm = _accessor(buf, mesh.normals, "VEC3", 5126); uv = _accessor(buf, mesh.uvs, "VEC2", 5126)
-    component = 5123 if mesh.vertex_count <= 65535 else 5125; code = _COMPONENT_TYPE[component]; flat = [i for tri in mesh.indices for i in tri]
+    """Serialize a mesh to a single-primitive GLB with embedded PNG."""; mesh.validate(); buf = _Buffer(); accessors: list[dict[str, Any]] = []; pos = _accessor(buf, mesh.positions, "VEC3", 5126, minmax=True)
+    nrm = _accessor(buf, mesh.normals, "VEC3", 5126); uv = _accessor(buf, mesh.uvs, "VEC2", 5126); component = 5123 if mesh.vertex_count <= 65535 else 5125; code = _COMPONENT_TYPE[component]; flat = [i for tri in mesh.indices for i in tri]
     try:
         idx_payload = struct.pack(f"<{len(flat)}{code}", *flat)
     except struct.error as exc:
@@ -308,7 +309,13 @@ def write_glb(mesh: MeshData, path: Path | None = None) -> bytes:
     return out
 def _gltf_int(value: Any, label: str) -> int:
     """Coerce a glTF JSON number to a non-negative int with a clear error."""
-    if (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or int(value) != value or int(value) < 0):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"invalid GLB {label}: {value!r}")
+    if isinstance(value, int):
+        if value < 0 or value > _MAX_GLB_BYTES:
+            raise ValueError(f"invalid GLB {label}: {value!r}")
+        return value
+    if not math.isfinite(value) or value != int(value) or value < 0 or value > _MAX_GLB_BYTES:
         raise ValueError(f"invalid GLB {label}: {value!r}")
     return int(value)
 def _gltf_ref(container: Any, index: Any, label: str) -> dict[str, Any]:
@@ -320,8 +327,7 @@ _MAX_DECODE = 32 * 1024 * 1024
 class _AccessorReader:
     """Lazily decodes only referenced accessors with a global work budget."""
     def __init__(self, gltf: dict[str, Any], binary: bytes) -> None:
-        self.views = gltf.get("bufferViews", []); self.accessors = gltf.get("accessors", []); self.binary = binary
-        self.cache: dict[int, list[tuple[float, ...]]] = {}; self.work = 0
+        self.views = gltf.get("bufferViews", []); self.accessors = gltf.get("accessors", []); self.binary = binary; self.cache: dict[int, list[tuple[float, ...]]] = {}; self.work = 0
         if not isinstance(self.views, list) or not isinstance(self.accessors, list):
             raise ValueError("GLB bufferViews/accessors must be arrays")
         buffers = gltf.get("buffers", [])
@@ -350,8 +356,7 @@ class _AccessorReader:
         if count < 1: raise ValueError("GLB accessor count must be positive")
         width = ncomp * struct.calcsize(comp); stride = _gltf_int(view.get("byteStride", width), "byteStride")
         if stride < width: raise ValueError("GLB byteStride smaller than element size")
-        offset = _gltf_int(view.get("byteOffset", 0), "byteOffset"); start = offset + _gltf_int(acc.get("byteOffset", 0), "accessor byteOffset")
-        length = _gltf_int(view.get("byteLength", 0), "byteLength")
+        offset = _gltf_int(view.get("byteOffset", 0), "byteOffset"); start = offset + _gltf_int(acc.get("byteOffset", 0), "accessor byteOffset"); length = _gltf_int(view.get("byteLength", 0), "byteLength")
         if offset + length > self.limit or start < offset or (
             start + (count - 1) * stride + width > offset + length):
             raise ValueError("GLB accessor out of bounds")
@@ -396,14 +401,15 @@ def read_glb(source: Path | bytes) -> MeshData:
         raise ValueError("GLB must be JSON then at most one BIN chunk")
     if len(chunks) == 2 and chunks[1][0] != b"BIN\x00":
         raise ValueError("GLB second chunk must be BIN")
+    if len(chunks[0][1]) > _MAX_JSON_BYTES:
+        raise ValueError("GLB JSON chunk too large")
     try:
         gltf = json.loads(chunks[0][1].decode("utf-8"))
     except (UnicodeError, ValueError) as exc:
         raise ValueError(f"invalid GLB JSON chunk: {exc}") from exc
     if not isinstance(gltf, dict):
         raise ValueError("GLB JSON chunk must be an object")
-    binary = chunks[1][1] if len(chunks) == 2 else b""; meshes, nodes = gltf.get("meshes"), gltf.get("nodes", [])
-    prims = meshes[0].get("primitives") if isinstance(meshes, list) and len(
+    binary = chunks[1][1] if len(chunks) == 2 else b""; meshes, nodes = gltf.get("meshes"), gltf.get("nodes", []); prims = meshes[0].get("primitives") if isinstance(meshes, list) and len(
         meshes) == 1 and isinstance(meshes[0], dict) else None
     if not isinstance(prims, list) or len(prims) != 1 or not isinstance(prims[0], dict):
         raise ValueError("GLB must contain exactly one mesh and one primitive")
@@ -463,13 +469,11 @@ def read_glb(source: Path | bytes) -> MeshData:
            else [(0.0, 0.0)] * len(positions))
     texture = None
     if prim.get("material") is not None:
-        material = _gltf_ref(gltf.get("materials", []), prim["material"], "material"); pbr = material.get("pbrMetallicRoughness", {})
-        base = pbr.get("baseColorTexture") if isinstance(pbr, dict) else None
+        material = _gltf_ref(gltf.get("materials", []), prim["material"], "material"); pbr = material.get("pbrMetallicRoughness", {}); base = pbr.get("baseColorTexture") if isinstance(pbr, dict) else None
         if base is not None:
             if not isinstance(base, dict):
                 raise ValueError("GLB baseColorTexture must be an object")
-            tex = _gltf_ref(gltf.get("textures", []), base.get("index"), "texture"); image = _gltf_ref(gltf.get("images", []), tex.get("source"), "image")
-            texture = decode_png_bytes(reader.image(image))
+            tex = _gltf_ref(gltf.get("textures", []), base.get("index"), "texture"); image = _gltf_ref(gltf.get("images", []), tex.get("source"), "image"); texture = decode_png_bytes(reader.image(image))
     name = meshes[0].get("name")
     if not isinstance(name, str):
         name = nodes[0].get("name", "mesh") if nodes and isinstance(
@@ -587,8 +591,7 @@ def build_lowpoly_crate() -> MeshData:
         pixels.append(row)
     return _finalize(b, "lowpoly_crate", TextureImage(64, 64, pixels))
 def build_retro_totem() -> MeshData:
-    """Deterministic 372-triangle carved totem with a 64x64 stone texture."""; b = _Builder()
-    _append_prism(b, -0.90, -0.62, 0.62, 0.54); _append_prism(b, -0.62, -0.40, 0.54, 0.44)
+    """Deterministic 372-triangle carved totem with a 64x64 stone texture."""; b = _Builder(); _append_prism(b, -0.90, -0.62, 0.62, 0.54); _append_prism(b, -0.62, -0.40, 0.54, 0.44)
     for y0, y1, r0, r1 in ((-0.40, -0.10, 0.40, 0.38),
                            (-0.10, 0.18, 0.38, 0.41),
                            (0.18, 0.42, 0.41, 0.44)):
