@@ -107,34 +107,26 @@ static const uint8_t BG_PAL[3][16] = {
     {0x26, 0x37, 0x27, 0x06, 0x26, 0x19, 0x0A, 0x0F, 0x26, 0x27, 0x17, 0x07, 0x26, 0x10, 0x00, 0x0F},
     {0x02, 0x10, 0x00, 0x0F, 0x02, 0x0A, 0x09, 0x0F, 0x02, 0x17, 0x07, 0x0F, 0x02, 0x10, 0x2D, 0x0F},
 };
-/* Sprite palettes: entries 1..3 of each (entry 0 is transparent). */
-static const uint8_t SPR_PAL[12] = {
-    0x0F, 0x12, 0x36, /* miner */
-    0x28, 0x28, 0x28, /* reticle */
-    0x3A, 0x2A, 0x0A, /* slime */
-    0x06, 0x16, 0x0F, /* heart */
+/* Sprite palettes, four entries each; entry 0 is transparent and the library skips it. */
+static const uint8_t SPR_PAL[16] = {
+    0x0F, 0x0F, 0x12, 0x36, /* miner */
+    0x0F, 0x28, 0x28, 0x28, /* reticle */
+    0x0F, 0x3A, 0x2A, 0x0A, /* slime */
+    0x0F, 0x06, 0x16, 0x0F, /* heart */
 };
-extern uint8_t _crt0_paletteShadow[32];
 extern uint8_t attribute_row_dirty, attribute_column_dirty;
-static uint8_t pal_idx = 16; /* next background entry to write; 16 = done */
-static uint8_t spr_idx = 12; /* next sprite entry to write; 12 = done */
+static uint8_t bg_pal_pending = 0;
+static uint8_t spr_pal_pending = 0;
 
-/* The library's palette entry setter mis-addresses entries on this build, so the palette
- * shadow RAM that crt0 uploads every vblank is written directly. */
+/* The bulk setters fill the library's packed palette shadow, which crt0 uploads every vblank. */
 static void pal_step(void) {
-    uint8_t i;
-    if (pal_idx < 16U) {
-        for (i = 0; i < 16U; i++) _crt0_paletteShadow[i] = BG_PAL[day_phase][i];
-        pal_idx = 16;
+    if (bg_pal_pending) {
+        set_bkg_palette(0, 4, BG_PAL[day_phase]);
+        bg_pal_pending = 0;
     }
-    if (spr_idx < 12U) {
-        for (i = 0; i < 4U; i++) {
-            _crt0_paletteShadow[16U + i * 4U] = BG_PAL[day_phase][0];
-            _crt0_paletteShadow[17U + i * 4U] = SPR_PAL[i * 3U];
-            _crt0_paletteShadow[18U + i * 4U] = SPR_PAL[i * 3U + 1U];
-            _crt0_paletteShadow[19U + i * 4U] = SPR_PAL[i * 3U + 2U];
-        }
-        spr_idx = 12;
+    if (spr_pal_pending) {
+        set_sprite_palette(0, 4, SPR_PAL);
+        spr_pal_pending = 0;
     }
 }
 
@@ -772,7 +764,7 @@ static void update_play(uint8_t cur_pad, uint8_t pressed) {
     if (day_tick >= DAY_FRAMES) {
         day_tick = 0;
         day_phase = (uint8_t)((day_phase + 1U) % 3U);
-        pal_idx = 0;
+        bg_pal_pending = 1;
         draw_hud();
     }
     player_tx = (uint8_t)(px >> 4);
@@ -851,8 +843,8 @@ void main(void) {
     px = 36U;
     py = (int16_t)((int16_t)surf_y[2] * 16 - 16);
     sx = 224U;
-    pal_idx = 0;
-    spr_idx = 0;
+    bg_pal_pending = 1;
+    spr_pal_pending = 1;
     draw_title_screen();
 
     while (1) {

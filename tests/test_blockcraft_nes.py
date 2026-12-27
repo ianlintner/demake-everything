@@ -1,7 +1,9 @@
 """BlockCraft NES (showcases/blockcraft-nes): IR, symbol-addressed QA, ROM, clip, cut sheet and hub entry."""
 from __future__ import annotations
 
+import importlib.util
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -122,6 +124,73 @@ class TestBlockCraftNes(unittest.TestCase):
             self.assertTrue(sc["clip_url"])
             self.assertTrue((site / sc["clip_url"]).is_file(), "clip not copied into the bundle")
             self.assertTrue((site / sc["rom_url"]).is_file(), "ROM not copied into the bundle")
+
+
+def gbdk_upload(data: list[int]) -> list[str]:
+    """Pixels the PPU shows for one tile sent through GBDK's set_bkg_data / set_sprite_data.
+
+    The mos6502 uploader (set_data.s) writes source bytes 0,2,..14 to pattern plane 0 and
+    bytes 1,3,..15 to plane 1. This models that routine, not our encoder.
+    """
+    pattern = data[0:16:2] + data[1:16:2]
+    return [
+        "".join(str((pattern[y] >> (7 - x) & 1) | (pattern[y + 8] >> (7 - x) & 1) << 1) for x in range(8))
+        for y in range(8)
+    ]
+
+
+def c_array(path: Path, name: str) -> list[int]:
+    """Bytes of a `uint8_t NAME[..] = {...};` initialiser."""
+    match = re.search(rf"\b{name}(?:\[\d*\])+\s*=\s*\{{(.*?)\}};", path.read_text(encoding="utf-8"), re.S)
+    assert match, f"{name} not found in {path.name}"
+    body = re.sub(r"/\*.*?\*/", "", match.group(1), flags=re.S)
+    return [int(value, 16) for value in re.findall(r"0x[0-9A-Fa-f]+", body)]
+
+
+class TestNesTileUpload(unittest.TestCase):
+    def test_encoder_rows_survive_the_gbdk_uploader(self) -> None:
+        spec = importlib.util.spec_from_file_location("nes_gen_tiles", NES / "tools" / "gen_tiles.py")
+        assert spec and spec.loader
+        gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen)
+        rows = ["1.......", ".2......", "..3.....", "11......", "222.....", "3333....", "123.....", ".......1"]
+        self.assertEqual(gbdk_upload(gen.encode_tile(rows)), [row.replace(".", "0") for row in rows])
+
+    def test_committed_font_glyph_uploads_legibly(self) -> None:
+        tiles = c_array(NES / "src" / "tiles.h", "BG_TILES")
+        offset = ord("F") * 16
+        self.assertEqual(
+            gbdk_upload(tiles[offset:offset + 16]),
+            ["33333333", "31111133", "31333333", "31333333", "31111333", "31333333", "31333333", "31333333"],
+        )
+
+    def test_committed_sprite_uploads_with_its_colour_indices(self) -> None:
+        tiles = c_array(NES / "src" / "tiles.h", "SPR_TILES")
+        offset = 4 * 16  # SPR_SLIME0
+        self.assertEqual(
+            gbdk_upload(tiles[offset:offset + 16]),
+            ["00000000", "00001111", "00112222", "01222222", "12212222", "12222222", "12222222", "03333333"],
+        )
+
+
+class TestNesPalettes(unittest.TestCase):
+    """The bulk setters read four groups of four; the library owns the packed shadow behind them."""
+
+    MAIN = NES / "src" / "main.c"
+
+    def test_palettes_go_through_the_public_bulk_setters(self) -> None:
+        source = self.MAIN.read_text(encoding="utf-8")
+        self.assertNotIn("_crt0_paletteShadow", source)
+        self.assertRegex(source, r"set_bkg_palette\(0, 4, BG_PAL\[day_phase\]\);")
+        self.assertRegex(source, r"set_sprite_palette\(0, 4, SPR_PAL\);")
+
+    def test_sprite_palettes_have_a_stride_of_four(self) -> None:
+        colours = c_array(self.MAIN, "SPR_PAL")
+        self.assertEqual(len(colours), 16)
+        self.assertEqual(
+            [colours[group * 4 + 1:group * 4 + 4] for group in range(4)],
+            [[0x0F, 0x12, 0x36], [0x28, 0x28, 0x28], [0x3A, 0x2A, 0x0A], [0x06, 0x16, 0x0F]],
+        )
 
 
 if __name__ == "__main__":
