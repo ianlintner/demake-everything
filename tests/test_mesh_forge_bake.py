@@ -3,6 +3,7 @@ import importlib.util
 import json
 import math
 import struct
+import sys
 import tempfile
 import unittest
 from dataclasses import replace
@@ -32,7 +33,7 @@ def decode_4bpp(packed):
     grid = [[0] * width for _ in range(height)]
     for ty in range(height // 8):
         for tx in range(width // 8):
-            entry = struct.unpack_from("<H", packed.tilemap_bytes, (ty * width // 8 + tx) * 2)[0]
+            entry = struct.unpack_from("<H", packed.tilemap_bytes, (ty * (width // 8) + tx) * 2)[0]
             tile = tiles[entry & 0x3FF]
             for y in range(8):
                 for x in range(8):
@@ -519,11 +520,69 @@ class TestBlenderAdapter(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Blender could not be executed"):
                 bake_mesh(crate, MeshBakeOptions(use_blender=True, blender_bin="blender"))
 
+    def test_main_parses_only_arguments_after_blender_delimiter(self):
+        # Blender's own flags precede `--`; parse_args() over all of sys.argv
+        # makes every valid bake_mesh(use_blender=True) call exit with code 2.
+        captured = {}
+        def fake_run(in_path, out_path, max_tris):
+            captured.update(path=in_path, out=out_path, tris=max_tris)
+
+        argv = ["blender", "--background", "--factory-startup", "--python",
+                str(TOOL), "--", "--in", "/tmp/a.glb", "--out", "/tmp/b.glb",
+                "--max-tris", "180"]
+        with mock.patch.object(self.module, "_run_bpy", fake_run):
+            with mock.patch.object(sys, "argv", argv):
+                self.module.main()
+        self.assertEqual(captured, {"path": Path("/tmp/a.glb"),
+                                    "out": Path("/tmp/b.glb"), "tris": 180})
+        # Plain argv (no delimiter) still works for direct invocation.
+        with mock.patch.object(self.module, "_run_bpy", fake_run):
+            self.module.main(["prog", "--in", "/tmp/c.glb", "--out",
+                              "/tmp/d.glb", "--max-tris", "64"])
+        self.assertEqual(captured["tris"], 64)
+
     def test_max_tris_validation_reaches_blender(self):
         # The option validator rejects non-positive budgets before any
         # subprocess is spawned, so no invalid argv can reach Blender.
         with self.assertRaises(ValueError):
             MeshBakeOptions(use_blender=True, blender_bin="blender", max_tris=0)
+
+
+class TestDkcInnerMargin(unittest.TestCase):
+    def test_all_poses_respect_4px_margin_at_every_frame_size(self):
+        # Regression: pre-rotation max-axis extent let the 45-degree crate
+        # silhouette touch all four cell edges (448/762 edge pixels at 64px).
+        for name in ("builtin:lowpoly_crate", "builtin:retro_totem"):
+            mesh = forge.load_mesh(name)
+            for frame in (32, 48, 64):
+                b = render_dkc_spritesheet(mesh, frame_size=frame)
+                for k in range(8):
+                    ox, oy = (k % 4) * frame, (k // 4) * frame
+                    fg = [(x, y) for y in range(oy, oy + frame)
+                          for x in range(ox, ox + frame)
+                          if b.materials[y][x] is not None]
+                    self.assertTrue(fg, f"empty view {name} {frame} {k}")
+                    self.assertEqual(
+                        sum(x - ox < 4 or x - ox >= frame - 4
+                            or y - oy < 4 or y - oy >= frame - 4
+                            for x, y in fg), 0,
+                        f"margin violated by {name} frame={frame} view={k}")
+                    # Constant scale: the same silhouette footprint rule holds
+                    # on every axis without per-pose rescaling.
+                    self.assertLessEqual(max(x - ox for x, _ in fg) - min(x - ox for x, _ in fg),
+                                         frame - 8)
+                    self.assertLessEqual(max(y - oy for _, y in fg) - min(y - oy for _, y in fg),
+                                         frame - 8)
+                # Decoded 4bpp map must preserve the same empty 4px border.
+                packed = bake_mesh(mesh, MeshBakeOptions(preset="dkc")).dkc_packed
+                indices, _palette = decode_4bpp(packed)
+                for k in range(8):
+                    ox, oy = (k % 4) * 64, (k // 4) * 64
+                    self.assertEqual(
+                        sum(indices[oy + dy][ox + dx] != 0
+                            for dy in range(64) for dx in range(64)
+                            if dx < 4 or dx >= 60 or dy < 4 or dy >= 60), 0,
+                        f"4bpp margin violated by {name} view={k}")
 
 
 if __name__ == "__main__":

@@ -6,6 +6,8 @@ executed by Blender itself via ``blender --background --python <this file> --``.
 from __future__ import annotations
 
 import argparse
+import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 
@@ -56,12 +58,18 @@ def _run_bpy(in_path: Path, out_path: Path, max_tris: int) -> None:
                               use_selection=False)
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
+    args_list = list(sys.argv if argv is None else argv)
+    # Blender passes its own flags before `--`; parse only our arguments after it.
+    if "--" in args_list:
+        args_list = args_list[args_list.index("--") + 1:]
+    else:
+        args_list = args_list[1:]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--in", dest="in_path", type=Path, required=True)
     parser.add_argument("--out", dest="out_path", type=Path, required=True)
     parser.add_argument("--max-tris", type=int, required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(args_list)
     _run_bpy(args.in_path.resolve(), args.out_path.resolve(), args.max_tris)
 
 

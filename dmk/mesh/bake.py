@@ -264,8 +264,20 @@ def render_dkc_spritesheet(mesh: MeshData, *, frame_size: int = 64,
     margin = 4
     span = frame_size - 2 * margin
     low, high = mesh.bounds()
-    extent = max(high[i] - low[i] for i in range(3)) or 1.
     center = tuple((lo + hi) * .5 for lo, hi in zip(low, high))
+    # Fit ONE constant scale to the XY extrema of every turntable pose about
+    # the same center; a per-axis or per-pose scale breaks the 4px inner margin.
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    half_extent = 0.
+    for k in range(angles):
+        theta = math.tau * k / angles
+        ct, st = math.cos(theta), math.sin(theta)
+        for p in mesh.positions:
+            x, y, z = (p[i] - center[i] for i in range(3))
+            x, z = x * ct + z * st, -x * st + z * ct
+            y, z = y * cp - z * sp, y * sp + z * cp
+            half_extent = max(half_extent, abs(x), abs(y))
+    half_extent = max(half_extent, 1e-6)
     tex = mesh.texture
     count = 0
     for k in range(angles):
@@ -286,8 +298,8 @@ def render_dkc_spritesheet(mesh: MeshData, *, frame_size: int = 64,
             if ((pts[1][0] - pts[0][0]) * (pts[2][1] - pts[0][1])
                     - (pts[1][1] - pts[0][1]) * (pts[2][0] - pts[0][0])) <= 1e-12:
                 continue
-            screen = [(ox + margin + (x / extent + .5) * span,
-                       oy + margin + (.5 - y / extent) * span, z) for x, y, z in pts]
+            screen = [(ox + margin + (x / (2. * half_extent) + .5) * span,
+                       oy + margin + (.5 - y / (2. * half_extent)) * span, z) for x, y, z in pts]
             (ax, ay, az), (bx, by, bz), (cx, cy, cz) = screen
             # Screen Y is inverted, so screen winding of a front face is CW.
             area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
