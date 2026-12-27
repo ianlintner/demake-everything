@@ -66,6 +66,24 @@ class TestLayout(unittest.TestCase):
             self.assertIn(figure, lowered, figure)
 
 
+class TestHubLink(unittest.TestCase):
+    """The hub links to the room; it never embeds the room in the showcase page."""
+
+    def test_hub_links_the_room_without_embedding_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # Import here so the module is usable without dmk.web's dependencies.
+            from dmk.web import build_web_showcase
+            hub = (REPO / "web" / "index.html").read_text(encoding="utf-8")
+            self.assertRegex(hub, r'<a [^>]*id="nav-punch"[^>]*href="\./punch/"')
+            self.assertIn("Punch-Card Room", hub)
+            self.assertNotRegex(hub, r"<(iframe|embed|object)\b[^>]*punch/")
+            site = Path(tmp) / "site"
+            build_web_showcase(site)
+            built = (site / "index.html").read_text(encoding="utf-8")
+            self.assertIn('href="./punch/"', built)
+            self.assertTrue((site / "punch" / "index.html").is_file())
+
+
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class TestNodeSuite(unittest.TestCase):
     def test_node_tests_pass(self) -> None:

@@ -97,6 +97,7 @@ a:hover {
 
 .topbar-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
@@ -129,6 +130,7 @@ a:hover {
 
 #hub-wiki-search input:focus-visible, #wiki-search input:focus-visible,
 #hub-wiki-search a:focus-visible, #wiki-search a:focus-visible,
+#nav-tty:focus-visible, #nav-punch:focus-visible,
 #gb-canvas:focus-visible, #snes-canvas:focus-visible {
   outline: 2px solid var(--amber);
   outline-offset: 2px;
@@ -200,8 +202,8 @@ a:hover {
   border-color: var(--amber);
 }
 
-/* Link to the Teleprinter Room (tty/): a plain link, never an embedded player. */
-#nav-tty {
+/* Links to the rooms (tty/ and punch/): plain links, never embedded players. */
+#nav-tty, #nav-punch {
   white-space: nowrap;
   text-decoration: none;
 }

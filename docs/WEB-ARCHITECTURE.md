@@ -89,3 +89,24 @@ character set, key names), in the style of a target pack's `SOURCES.md`. Say whe
   PNG: the paper drawn from a canvas with the room's own seeded ink, encoded by `png.js` as 8-bit RGB with
   stored (uncompressed) deflate blocks, so a file is large (about 1 MB for 25 lines) but needs no compressor.
 - Downloads are `Blob` object URLs offered as links in the page; nothing leaves the browser.
+
+## Punch-Card room (`web/punch/`)
+
+The hub links to this room with `#nav-punch` (`./punch/`), a plain link like `#nav-tty`; it is never
+embedded in the showcase. `dmk web` ships the directory as-is, and `site/punch/index.html` is a direct
+target of that link.
+
+- The room models an IBM 029 keypunch (80-column, 12-row cards, upper-left corner cut) and a clean-room
+  FORTRAN IV batch core: fixed-form cards, a documented language subset, a step debugger, ASA carriage
+  controls and job framing. The card table in `hollerith.js` and the five original sample decks are
+  clean-room; figures and their sources are in `web/punch/SOURCES.md`.
+- The printout is a 132-column fanfold green-bar renderer (`fanfold.js`, `cardrender.js`), paced by a
+  clock handed to the view as in the teleprinter room. Tear-off writes text, an RGB PNG and a landscape
+  Courier PDF (`pdf.js`) entirely in the browser; no font, image or compiled code is bundled.
+- The room reuses the teleprinter's `web/tty/{ink,png,scroll}.js` by import only; none of those files is
+  modified here. All other modules are plain ES modules under `web/punch/` with `{"type": "module"}`
+  in its `package.json`; there is no bundler, npm dependency, build step, CDN or foreign request.
+- Test entrypoints: `tests/test_web_punch.py` drives `node --test tests/js/punch/*.test.mjs` (explicit
+  files, DOM-free core, byte-exact golden printouts) and checks the built hub link; with
+  `DMK_BROWSER_TESTS=1` it also runs `tools/verify_web_punch.mjs` in headless Chromium against the built
+  site, including CDP console/foreign-request checks and browser interaction.

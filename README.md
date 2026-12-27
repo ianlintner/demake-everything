@@ -74,6 +74,13 @@ Tests: `node --test tests/js/tty/*.test.mjs` (core, pacing, faults, station, exp
 headless-Chromium check `DMK_BROWSER_TESTS=1 python3 -m unittest tests.test_web_tty_browser` after
 `python3 -m dmk web -o site` (it runs `tools/verify_web_tty.mjs`).
 
+## Punch-Card Room
+
+The hub links to [`punch/`](https://ianlintner.github.io/demake-everything/punch/): an IBM 029 keypunch
+and FORTRAN IV batch room with a 132-column fanfold printer, plain ES modules under `web/punch/`, no
+build step and no network request (tests: `tests/test_web_punch.py`, `tests/js/punch/*.test.mjs`, and
+`DMK_BROWSER_TESTS=1` verification via `tools/verify_web_punch.mjs`).
+
 ## New target packs and conformance
 
 ```bash
