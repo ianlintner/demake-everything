@@ -178,11 +178,16 @@ if (allowZoomFalseOnly) {
     await p.until('ready', async () => (await p.state()).ready === true);
     for (const dpr of [1, 1.25, 1.5, 2]) {
       const fit = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 300, ${dpr}, null, 'auto', false, true)`);
-      const scale = Math.floor((300 * dpr) / 160);
-      ok(fit.useResponsiveFit === false && fit.scale === scale, `computeCanvasFit(300, ${dpr}) expected scale ${scale}: ${JSON.stringify(fit)}`);
+      ok(fit.useResponsiveFit === false && fit.scale === 1, `computeCanvasFit(300, ${dpr}) expected CSS scale 1: ${JSON.stringify(fit)}`);
       const zero = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 0, ${dpr}, null, 'auto', false, true)`);
       ok(zero.useResponsiveFit === false && zero.scale >= 1, `computeCanvasFit(0, ${dpr}) invalid: ${JSON.stringify(zero)}`);
     }
+    // A max_integer_scale cap is a CSS factor, not a device-pixel multiple.
+    const capped = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 1024, 2, 3, 3, false, true)`);
+    ok(capped.scale === 3 && capped.width === '480px' && capped.height === '432px',
+      `computeCanvasFit must cap at 3 CSS steps at dpr 2: ${JSON.stringify(capped)}`);
+    const cappedRequest = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 1024, 2, 3, 99, false, true)`);
+    ok(cappedRequest.scale === 3, `requested zoom above cap leaked through: ${JSON.stringify(cappedRequest)}`);
     const narrow = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 120, 1, 4, 'auto', true, true)`);
     ok(narrow.useResponsiveFit === true, 'narrow host should use responsive fit');
     const fitMode = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 300, 1, 4, 'fit', false, true)`);

@@ -85,15 +85,19 @@
     return true;
   }
 
-  /** Largest integer multiple of the 256x224 picture that fits `availCssWidth`. */
+  /**
+   * Largest integer CSS-pixel multiple of the 256x224 picture that fits `availCssWidth`.
+   * maxScale/requestedScale bound the CSS factor (the manifest contract); the
+   * device-pixel factor is rounded separately so fractional DPRs stay crisp.
+   */
   function integerScale(availCssWidth, dpr, maxScale = null, requestedScale = null) {
     const safeDpr = dpr > 0 ? dpr : 1;
-    const maxFitDev = Math.max(1, Math.floor((availCssWidth * safeDpr) / WIDTH));
-    const maxDev = maxScale != null ? Math.max(1, Math.floor(maxScale * safeDpr)) : maxFitDev;
-    const capDev = Math.min(maxFitDev, maxDev);
-    const reqDev = requestedScale != null ? Math.max(1, Math.floor(requestedScale * safeDpr)) : capDev;
-    const scale = Math.max(1, Math.min(reqDev, capDev));
-    return { scale, cssWidth: (WIDTH * scale) / safeDpr, cssHeight: (HEIGHT * scale) / safeDpr };
+    const fitScale = Math.max(1, Math.floor(availCssWidth / WIDTH));
+    const cap = maxScale != null ? Math.max(1, Math.min(Math.floor(maxScale), fitScale)) : fitScale;
+    const req = requestedScale != null ? Math.max(1, Math.floor(requestedScale)) : cap;
+    const scale = Math.max(1, Math.min(req, cap));
+    const deviceFactor = Math.max(1, Math.round(scale * safeDpr));
+    return { scale, cssWidth: (WIDTH * deviceFactor) / safeDpr, cssHeight: (HEIGHT * deviceFactor) / safeDpr };
   }
 
   class SnesPlayer {

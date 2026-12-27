@@ -71,9 +71,9 @@ test('integerScale honours dpr, maxScale and requestedScale', () => {
   const { Snes } = makeEnv((mod) => () => Promise.resolve(mod));
   for (const dpr of [1, 1.25, 1.5, 2]) {
     const fit = Snes.integerScale(300, dpr);
-    assert.equal(fit.scale, Math.max(1, Math.floor((300 * dpr) / Snes.WIDTH)));
-    assert.equal(fit.cssWidth, (Snes.WIDTH * fit.scale) / dpr);
-    assert.equal(fit.cssHeight, (Snes.HEIGHT * fit.scale) / dpr);
+    assert.equal(fit.scale, 1);
+    assert.equal(fit.cssWidth, (Snes.WIDTH * Math.round(dpr)) / dpr);
+    assert.equal(fit.cssHeight, (Snes.HEIGHT * Math.round(dpr)) / dpr);
   }
   assert.equal(Snes.integerScale(300, 1, 1).scale, 1);
   assert.equal(Snes.integerScale(300, 1, 1).cssWidth, Snes.WIDTH);
@@ -83,6 +83,14 @@ test('integerScale honours dpr, maxScale and requestedScale', () => {
   assert.equal(Snes.integerScale(532, 1, 3, 99).scale, 2);
   assert.equal(Snes.integerScale(768, 1, 3, 3).scale, 3);
   assert.equal(Snes.integerScale(200, 1, 3, 2).scale, 1);
+  // maxScale caps the CSS factor, never a device pixel multiple: at dpr=2 a cap
+  // of 3 must not render at 3 CSS px per source px (6 device px per source px).
+  const hiDpi = Snes.integerScale(1024, 2, 3, 3);
+  assert.equal(hiDpi.scale, 3);
+  assert.equal(hiDpi.cssWidth, Snes.WIDTH * 3);
+  assert.equal(hiDpi.cssHeight, Snes.HEIGHT * 3);
+  assert.equal(Snes.integerScale(1024, 2, 3, 99).scale, 3);
+  assert.equal(Snes.integerScale(768, 2, 2, 3).scale, 2);
 });
 
 test('fit uses responsive sizing only with a host and a fitting trigger', async () => {
@@ -96,11 +104,12 @@ test('fit uses responsive sizing only with a host and a fitting trigger', async 
     assert.equal(env.canvas.style.width, '100%');
     assert.equal(env.canvas.style.aspectRatio, '256 / 224');
   }
-  for (const [dpr, avail, expected] of [[1, 532, 2], [2, 532, 4]]) {
+  // The cap is a CSS-pixel factor: at dpr=2 a 532px host fits 2 CSS steps, not 4.
+  for (const [dpr, avail, expected] of [[1, 532, 2], [2, 532, 2]]) {
     const env = makeEnv((mod) => () => Promise.resolve(mod), { dpr, parentWidth: avail, innerWidth: 1280 });
     await env.Snes.start({ canvas: env.canvas, slug: 'x', maxScale: 4 }, new ArrayBuffer(8));
-    assert.equal(env.canvas.style.width, (env.Snes.WIDTH * expected) / dpr + 'px');
-    assert.equal(env.canvas.style.height, (env.Snes.HEIGHT * expected) / dpr + 'px');
+    assert.equal(env.canvas.style.width, env.Snes.WIDTH * expected + 'px');
+    assert.equal(env.canvas.style.height, env.Snes.HEIGHT * expected + 'px');
   }
 
   const narrow = makeEnv((mod) => () => Promise.resolve(mod), { parentWidth: 532, innerWidth: 390, dpr: 2 });
@@ -142,7 +151,7 @@ test('setScaleMode applies native and integer caps, fit responds to orientationc
 
   const nativeOnly = makeEnv((mod) => () => Promise.resolve(mod), { parentWidth: 120, innerWidth: 390, dpr: 2 });
   const native = await nativeOnly.Snes.start({ canvas: nativeOnly.canvas, slug: 'x', maxScale: 1 }, new ArrayBuffer(8));
-  assert.equal(nativeOnly.canvas.style.width, nativeOnly.Snes.WIDTH / 2 + 'px');
+  assert.equal(nativeOnly.canvas.style.width, nativeOnly.Snes.WIDTH + 'px');
   assert.equal(nativeOnly.canvas.style.aspectRatio, '');
   native.destroy();
 });

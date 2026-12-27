@@ -328,13 +328,14 @@
       return { useResponsiveFit: true, width: "100%", height: "auto", aspectRatio: nativeW + " / " + nativeH, scale: null };
     }
     const safeDpr = dpr > 0 ? dpr : 1;
-    const maxFitDev = Math.max(1, Math.floor((safeAvail * safeDpr) / nativeW));
-    const maxDev = maxScale != null ? Math.max(1, Math.floor(maxScale * safeDpr)) : maxFitDev;
-    const capDev = Math.min(maxFitDev, maxDev);
-    const reqDev = typeof scaleMode === "number" ? Math.max(1, Math.floor(scaleMode * safeDpr)) : capDev;
-    const scale = Math.max(1, Math.min(reqDev, capDev));
-    const cssWidth = (nativeW * scale) / safeDpr;
-    const cssHeight = (nativeH * scale) / safeDpr;
+    // maxScale bounds the CSS-pixel zoom factor; DPR only affects device-pixel rounding.
+    const fitScale = Math.max(1, Math.floor(safeAvail / nativeW));
+    const cap = maxScale != null ? Math.max(1, Math.min(Math.floor(maxScale), fitScale)) : fitScale;
+    const req = typeof scaleMode === "number" ? Math.max(1, Math.floor(scaleMode)) : cap;
+    const scale = Math.max(1, Math.min(req, cap));
+    const deviceFactor = Math.max(1, Math.round(scale * safeDpr));
+    const cssWidth = (nativeW * deviceFactor) / safeDpr;
+    const cssHeight = (nativeH * deviceFactor) / safeDpr;
     return { useResponsiveFit: false, width: cssWidth + "px", height: cssHeight + "px", aspectRatio: "", scale };
   }
 
