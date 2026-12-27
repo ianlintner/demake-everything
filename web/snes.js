@@ -286,8 +286,10 @@
       const avail = (host && host.clientWidth > 0) ? host.clientWidth : WIDTH;
       const isNarrow = Boolean(window.innerWidth && window.innerWidth <= 640);
       const allowResponsiveAuto = this.maxScale === null || this.maxScale > 1;
-      const useResponsiveFit = Boolean(host) && (
-        avail < WIDTH || this.scaleMode === "fit" || (this.scaleMode === "auto" && isNarrow && allowResponsiveAuto)
+      // A policy that disables zoom (maxScale === 1) pins the canvas to native pixels;
+      // responsive fit would otherwise win on narrow hosts or small viewports.
+      const useResponsiveFit = allowResponsiveAuto && Boolean(host) && (
+        avail < WIDTH || this.scaleMode === "fit" || (this.scaleMode === "auto" && isNarrow)
       );
       if (useResponsiveFit) {
         this.canvas.style.width = "100%";

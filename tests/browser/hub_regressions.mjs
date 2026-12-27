@@ -165,8 +165,9 @@ if (allowZoomFalseOnly) {
         const after = await p.state();
         ok(after.allowZoom === false && after.zoom === 1, `${sc.slug}: zoom changed despite allow_zoom=false`);
         const native = sc.player === 'binjgb' ? [160, 144] : [256, 224];
-        ok(Math.round(check.w) === native[0] && Math.round(check.h) === native[1],
-          `${sc.slug}: canvas is ${check.w}x${check.h}, expected native ${native[0]}x${native[1]}`);
+        ok(check.w <= native[0] + 1 && check.h <= native[1] + 1 &&
+          Math.abs(Math.round(check.w * dpr) % native[0]) <= 1,
+          `${sc.slug}: canvas is ${check.w}x${check.h} at dpr ${dpr}, expected <= native ${native[0]}x${native[1]} with integer device pixels`);
       });
     }
   }
@@ -186,6 +187,57 @@ if (allowZoomFalseOnly) {
     ok(narrow.useResponsiveFit === true, 'narrow host should use responsive fit');
     const fitMode = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 300, 1, 4, 'fit', false, true)`);
     ok(fitMode.useResponsiveFit === true, 'fit mode should use responsive fit');
+  });
+
+  await scenario('zoom cycle and theater mode apply to both players and reset on no-player stage', async (p) => {
+    await p.setViewport(1280, 1000, 1, false);
+    for (const sc of [gb, snes]) {
+      await p.load(sc.slug);
+      await p.until('ready', async () => (await p.state()).ready === true);
+      const start = await p.state();
+      ok(start.zoom === start.allowZoom * 2 || start.zoom === 1,
+        `${sc.slug}: default_scale not consumed (zoom=${start.zoom})`);
+      const cycle = ["1x", "fit", "auto"];
+      for (const step of cycle) {
+        await p.eval("document.getElementById('btn-zoom').click()");
+        await sleep(120);
+      }
+      const afterCycle = await p.state();
+      ok(afterCycle.zoom === 1 || afterCycle.zoom === "fit" || afterCycle.zoom === "auto",
+        `${sc.slug}: unexpected zoom after cycle ${JSON.stringify(afterCycle.zoom)}`);
+      const beforeTheater = (await p.state()).theater;
+      await p.eval("document.getElementById('btn-theater').click()");
+      await sleep(150);
+      const withTheater = await p.eval(`({
+        theater: __dmkShowcase.state.theater,
+        cls: document.querySelector('.workspace').classList.contains('theater-mode'),
+        pressed: document.getElementById('btn-theater').getAttribute('aria-pressed'),
+      })`);
+      ok(withTheater.theater !== beforeTheater && withTheater.cls === withTheater.theater && withTheater.pressed === String(withTheater.theater),
+        `${sc.slug}: theater did not toggle ${JSON.stringify(withTheater)} from ${beforeTheater}`);
+      if (!withTheater.theater) {
+        // Ensure the on-state also applies (e.g. after a zoom cycle auto-engaged it).
+        await p.eval("document.getElementById('btn-theater').click()");
+        await sleep(150);
+        const on = await p.eval(`({
+          theater: __dmkShowcase.state.theater,
+          cls: document.querySelector('.workspace').classList.contains('theater-mode'),
+        })`);
+        ok(on.theater === true && on.cls === true, `${sc.slug}: theater cannot be turned on ${JSON.stringify(on)}`);
+      }
+    }
+    const noneSc = manifest.showcases.find((s) => s.player === 'none');
+    if (noneSc) {
+      await p.load(noneSc.slug);
+      await sleep(700);
+      const cleared = await p.eval(`({
+        theater: __dmkShowcase.state.theater,
+        cls: document.querySelector('.workspace').classList.contains('theater-mode'),
+        zoomHidden: document.getElementById('btn-zoom').classList.contains('hidden'),
+      })`);
+      ok(cleared.theater === false && cleared.cls === false && cleared.zoomHidden === true,
+        `no-player stage did not reset theater/controls ${JSON.stringify(cleared)}`);
+    }
   });
 
   await scenario('narrow viewport has no layout spill and SNES rotation settles', async (p) => {

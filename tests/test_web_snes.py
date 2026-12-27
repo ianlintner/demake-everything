@@ -204,7 +204,10 @@ class TestDisplayPolicy(unittest.TestCase):
             manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
             self.assertTrue(manifest["showcases"])
             for sc in manifest["showcases"]:
-                self.assertEqual(set(sc["display_policy"]), keys, sc["slug"])
+                policy = sc["display_policy"]
+                self.assertEqual(set(policy), keys, sc["slug"])
+                self.assertLessEqual(1, policy["default_scale"], sc["slug"])
+                self.assertLessEqual(policy["default_scale"], policy["max_integer_scale"], sc["slug"])
 
 
 class TestNoThirdPartyPlayer(unittest.TestCase):

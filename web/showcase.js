@@ -70,8 +70,12 @@
   const btnTheater = document.getElementById("btn-theater");
 
   let zoomPref = "auto";
+  let zoomUserSet = false; // explicit Zoom button choice; otherwise use the target's default_scale
   let theaterMode = false;
-  let touchPadMode = "auto";
+  let touchPadMode = "auto"; // reserved by later tickets; no UI in Ticket 1
+  let uploadPolicy = null; // policy of the target a user ROM was uploaded over
+
+  // Default to the selected target's manifest default_scale once its policy is known.
 
   let binjgbModule = null;
   let emulator = null;
@@ -315,8 +319,10 @@
   function computeCanvasFit(nativeW, nativeH, availCssWidth, dpr, maxScale, scaleMode, isNarrow, hasHost) {
     const safeAvail = availCssWidth > 0 ? availCssWidth : nativeW;
     const allowResponsiveAuto = maxScale === null || maxScale > 1;
-    const useResponsiveFit = Boolean(hasHost) && (
-      safeAvail < nativeW || scaleMode === "fit" || (scaleMode === "auto" && isNarrow && allowResponsiveAuto)
+    // allow_zoom=false (maxScale 1) always means native resolution, even on narrow hosts
+    // or when the host is smaller than the canvas backing store.
+    const useResponsiveFit = allowResponsiveAuto && Boolean(hasHost) && (
+      safeAvail < nativeW || scaleMode === "fit" || (scaleMode === "auto" && isNarrow)
     );
     if (useResponsiveFit) {
       return { useResponsiveFit: true, width: "100%", height: "auto", aspectRatio: nativeW + " / " + nativeH, scale: null };
@@ -334,6 +340,7 @@
 
   function getDisplayPolicy(sc) {
     if (sc && sc.display_policy) return sc.display_policy;
+    if (!sc && uploadPolicy) return uploadPolicy;
     const isTv = Boolean(sc && playerFor(sc) === "lakesnes");
     return {
       shell: isTv ? "tube_tv" : "handheld",
@@ -377,9 +384,9 @@
     playerMode = mode;
     snesMode = isSnes;
     cgbMode = Boolean(cgb) && isBinjgb;
+    if (isNone) theaterMode = false;
     dmgShell.classList.toggle("hidden", !isBinjgb);
     workspace.classList.toggle("snes-active", isSnes);
-    workspace.classList.toggle("theater-mode", Boolean(theaterMode) && !isNone);
     snesStage.classList.toggle("hidden", !isSnes);
     clipStage.classList.toggle("hidden", !isNone);
     document.querySelectorAll(".gb-only").forEach((el) => el.classList.toggle("hidden", !isBinjgb));
@@ -387,8 +394,17 @@
     document.querySelectorAll(".snes-only").forEach((el) => el.classList.toggle("hidden", !isSnes));
     for (const el of [btnAudio, btnPause, btnReset, btnZoom, btnTheater]) el.classList.toggle("hidden", isNone);
     if (!policy.allow_zoom) zoomPref = 1;
-    else if (typeof zoomPref === "number" && zoomPref > policy.max_integer_scale) zoomPref = "auto";
+    else {
+      // Honour the manifest's default_scale for a fresh target while preserving an
+      // explicit user choice when it is still valid for this target.
+      const defaultPref = Number(policy.default_scale);
+      if (Number.isInteger(defaultPref) && defaultPref >= 1 && defaultPref <= policy.max_integer_scale) {
+        if (!zoomUserSet && defaultPref > 1) zoomPref = defaultPref;
+      }
+      if (typeof zoomPref === "number" && zoomPref > policy.max_integer_scale) zoomPref = "auto";
+    }
     syncZoomButton(policy);
+    syncTheater();
     if (isBinjgb) fitGbCanvas();
     else if (isSnes && snesPlayer) snesPlayer.fit();
     if (!isBinjgb) document.querySelectorAll("[data-btn].pressed").forEach((el) => el.classList.remove("pressed"));
@@ -631,6 +647,9 @@
     const sc = manifest.showcases.find((s) => s.slug === slug) || manifest.showcases[0];
     if (!sc) return;
     currentShowcase = sc;
+    zoomPref = "auto";
+    zoomUserSet = false;
+    uploadPolicy = null;
     filterAction = "all";
     cartTabsEl.querySelectorAll(".cart-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.slug === sc.slug);
@@ -851,8 +870,16 @@
 
   btnReset.addEventListener("click", resetCurrent);
 
+  function syncTheater() {
+    const enabled = Boolean(theaterMode) && playerMode !== "none";
+    workspace.classList.toggle("theater-mode", enabled);
+    btnTheater.setAttribute("aria-pressed", String(enabled));
+    btnTheater.textContent = enabled ? "Theater: On" : "Theater: Off";
+  }
+
   function applyZoomOrTheater() {
     const policy = getDisplayPolicy(currentShowcase);
+    syncTheater();
     if (snesPlayer) snesPlayer.setScaleMode(policy.allow_zoom ? zoomPref : 1, policy.allow_zoom ? policy.max_integer_scale : 1);
     else fitGbCanvas();
   }
@@ -864,12 +891,8 @@
     const cycle = ["auto", ...Array.from({ length: policy.max_integer_scale }, (_, i) => i + 1), "fit"];
     const idx = cycle.indexOf(zoomPref);
     zoomPref = cycle[(idx + 1) % cycle.length];
-    if (typeof zoomPref === "number" && zoomPref >= 3 && !theaterMode && window.innerWidth > 920) {
-      theaterMode = true;
-      workspace.classList.add("theater-mode");
-      btnTheater.textContent = "Theater: On";
-      btnTheater.setAttribute("aria-pressed", "true");
-    }
+    zoomUserSet = true;
+    if (typeof zoomPref === "number" && zoomPref >= 3 && !theaterMode && window.innerWidth > 920) theaterMode = true;
     syncZoomButton(policy);
     applyZoomOrTheater();
   });
@@ -879,9 +902,6 @@
     const policy = getDisplayPolicy(currentShowcase);
     theaterMode = !theaterMode;
     if (!theaterMode && typeof zoomPref === "number" && zoomPref >= 3) zoomPref = "auto";
-    workspace.classList.toggle("theater-mode", theaterMode);
-    btnTheater.setAttribute("aria-pressed", String(theaterMode));
-    btnTheater.textContent = theaterMode ? "Theater: On" : "Theater: Off";
     syncZoomButton(policy);
     applyZoomOrTheater();
   });
@@ -900,7 +920,10 @@
     const token = ++loadToken; // a newer switch (or upload) invalidates this read
     stopEmulator();
     currentRomBuffer = null;
+    uploadPolicy = getDisplayPolicy(currentShowcase); // keep the active target's policy for a bare ROM
     currentShowcase = null;
+    zoomPref = "auto";
+    zoomUserSet = false;
     applyMode("binjgb", /\.gbc$/i.test(file.name), null);
     setSnesOverlay("");
     btnHelpCard.classList.add("hidden");

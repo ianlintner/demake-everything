@@ -139,4 +139,10 @@ test('setScaleMode applies native and integer caps, fit responds to orientationc
   env.fire('resize');
   assert.equal(env.canvas.style.width, '512px');
   player.destroy();
+
+  const nativeOnly = makeEnv((mod) => () => Promise.resolve(mod), { parentWidth: 120, innerWidth: 390, dpr: 2 });
+  const native = await nativeOnly.Snes.start({ canvas: nativeOnly.canvas, slug: 'x', maxScale: 1 }, new ArrayBuffer(8));
+  assert.equal(nativeOnly.canvas.style.width, nativeOnly.Snes.WIDTH / 2 + 'px');
+  assert.equal(nativeOnly.canvas.style.aspectRatio, '');
+  native.destroy();
 });
