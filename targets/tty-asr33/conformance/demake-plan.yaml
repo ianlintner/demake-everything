@@ -1,0 +1,31 @@
+schema_version: "2.0"
+id: conformance-tty-asr33
+title: "Teleprinter conformance skeleton"
+source_id: conformance-probe
+target_id: tty-asr33
+artifacts:
+  - {kind: transcript, format: tty-text, path: build/conformance.txt,
+     budget: {max_columns: 72, max_lines: 40, max_seconds: 60, charset: ascii-upper}}
+  - {kind: paper_tape, format: ascii-8level, path: build/conformance.tape, budget: {max_bytes: 64}}
+controls:
+  - {text: line, action: "probe input and save: type a word; RETURN sends it"}
+screens:
+  - {id: probe, title: "Probe", purpose: "Print the title, the replies and the tape read-back."}
+timing_budget: {max_boot_seconds: 8, max_session_seconds: 60}
+not_applicable: {}
+dispositions:
+  - {feature_id: boots, action: keep, rationale: "Every pack must boot."}
+  - {feature_id: input, action: keep, rationale: "Every pack must take input."}
+  - {feature_id: draws, action: keep, rationale: "Every pack must draw."}
+  - {feature_id: sound, action: keep, rationale: "The teleprinter has a bell."}
+  - {feature_id: save, action: keep, rationale: "Paper tape is the storage of an ASR machine."}
+qa_script:
+  - {expect: "READY", within_s: 8, probe: boots}
+  - {type: "AB42\r"}
+  - {expect: "REVERSED", within_s: 5}
+  - {expect: "24BA", within_s: 5, probe: input}
+  - {expect_bell: true, within_s: 5, probe: sound}
+  - {type: "Q7X\r"}
+  - {reset: true}
+  - {expect: "ASR-33 PROBE", within_s: 8, probe: draws}
+  - {expect: "TAPE Q7X", within_s: 8, probe: save}

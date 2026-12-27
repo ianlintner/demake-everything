@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from dmk.adapters.emu_qa import run_emu_qa
+from dmk.adapters.terminal import bound_files, run_terminal
 from dmk.rules.conformance import PROBES, STEP_PROBES, _na_condition
 from dmk.validator import load_yaml, validate_demake
 
@@ -129,6 +130,10 @@ def _pack_status(pack_dir: Path) -> tuple[bool, str]:
         problem = _result_problem(result, platform, plan, profile, artifact)
         if problem:
             return False, f"{name}: {problem}"
+        # A transcript alone does not identify the run: a terminal result binds every file it read.
+        if platform.get("emulator", {}).get("adapter") == "terminal" \
+                and result.get("bindings") != bound_files(pack_dir, plan):
+            return False, f"{name}: a file bound by the result changed (stale result)"
     return True, "conformant"
 
 
@@ -264,12 +269,19 @@ def run_conformance(pack_dir: Path, qa: Callable[..., dict[str, Any]] | None = N
         artifact = artifact_path(pack_dir, plan, profile)
         result["probes"] = {"builds": "pass"}
         script = plan.get("qa_script_by_profile", {}).get(profile, plan["qa_script"]) if profile else plan["qa_script"]
-        with tempfile.TemporaryDirectory() as tmp:
-            rep = qa(artifact, label_steps(script), Path(tmp))
-        result["probes"].update(evaluate_probes({**plan, "qa_script": script}, rep))
+        if result["adapter"] == "terminal":  # transcript evidence: no ROM labels or RAM evaluation
+            rep = run_terminal(pack_dir, conformance, {**plan, "qa_script": script}, platform)
+            result["probes"].update(rep["probes"])
+            result["bindings"] = bound_files(pack_dir, plan)
+            result["metrics"] = {k: v for k, v in rep.items() if k not in ("ok", "probes", "run_id")}
+        else:
+            with tempfile.TemporaryDirectory() as tmp:
+                rep = qa(artifact, label_steps(script), Path(tmp))
+            result["probes"].update(evaluate_probes({**plan, "qa_script": script}, rep))
         result["artifact_sha256"] = sha256_file(artifact)
         result["qa_run_id"] = rep.get("run_id")
-        result["ok"] = all(v in PASSING for v in result["probes"].values())
+        result["ok"] = (all(v in PASSING for v in result["probes"].values())
+                        and (result["adapter"] != "terminal" or rep["ok"]))
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return results

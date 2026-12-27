@@ -89,15 +89,16 @@ class TestProbeUnderHome(unittest.TestCase):
             root = Path(tmp) / "empty"
             root.mkdir()
             with patch.dict(os.environ, {"GBDK_HOME": str(root),
-                                         "PVSNESLIB_HOME": str(root)}):
+                                         "PVSNESLIB_HOME": str(root),
+                                         "DMK_NODE_HOME": str(root)}):
                 rc, out, err = run_cli("doctor", "--targets-dir",
                                        str(Path(__file__).resolve().parent.parent / "targets"),
                                        "--json")
             self.assertEqual(rc, 2, err)
             data = json.loads(out)
             by_id = {p["target"]: p["status"] for p in data["packs"]}
-            for pid in ("gameboy", "gbc", "nes", "snes"):
-                self.assertEqual(by_id[pid], "missing", pid)
+            self.assertEqual(by_id, {"gameboy": "missing", "gbc": "missing", "nes": "missing",
+                                     "snes": "missing", "tty-asr33": "missing"})
 
 
 class TestDoctorNetworkAndMalformedInput(unittest.TestCase):

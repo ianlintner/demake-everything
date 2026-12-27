@@ -1,0 +1,15 @@
+; Conformance skeleton. A blank tape takes the first path, a punched tape jumps to SAVED.
+STRIKE ASR-33 PROBE
+PRINT ______ _____
+PRINT READY
+IFTAPE SAVED
+INPUT
+PRINTREV REVERSED
+BELL
+INPUT
+PUNCH
+PRINT PUNCHED
+HALT
+:SAVED
+TAPE TAPE
+HALT

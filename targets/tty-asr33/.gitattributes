@@ -1,0 +1,2 @@
+conformance/build/* -text
+conformance/expected/* -text

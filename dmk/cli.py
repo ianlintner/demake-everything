@@ -12,6 +12,7 @@ from typing import Any
 import yaml
 
 from dmk.adapters.emu_qa import run_emu_qa
+from dmk.adapters.terminal import TerminalUnavailable, run_terminal
 from dmk.cutsheet import render_cutsheet
 from dmk.doctor import doctor
 from dmk.rules.artifacts import first_rom, merged_budget
@@ -238,6 +239,8 @@ def cmd_qa(args: argparse.Namespace) -> int:
         platform = base
     qa_script = plan.get("qa_script_by_profile", {}).get(profile_id, plan["qa_script"]) \
         if profile_id else plan["qa_script"]
+    if platform["emulator"]["adapter"] == "terminal":
+        return _qa_terminal(targets / plan["target_id"], showcase, {**plan, "qa_script": qa_script}, platform)
     rom_artifact = first_rom(plan["artifacts"])
     if rom_artifact is None:
         print("ERROR: plan has no ROM artifact the QA adapter can run", file=sys.stderr)
@@ -265,6 +268,24 @@ def cmd_qa(args: argparse.Namespace) -> int:
         print(f"Contact sheet: {report['local_contact_sheet']}")
     print(f"Report: {report['local_report']}")
     return 0 if report.get("ok") else 1
+
+
+def _qa_terminal(pack_dir: Path, showcase: Path, plan: dict[str, Any], platform: dict[str, Any]) -> int:
+    """QA for line_printer packs: transcripts and timing, no ROM (ROADMAP B5)."""
+    try:
+        report = run_terminal(pack_dir, showcase, plan, platform)
+    except TerminalUnavailable as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    out = showcase / "qa" / "terminal-report.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(f"QA {'PASS' if report['ok'] else 'FAIL'}: run={report['run_id']} "
+          f"boot_s={report['boot_seconds']} peak_cps={report['peak_cps']} samples={report['samples']}")
+    if report["error"]:
+        print(f"ERROR: {report['error']}", file=sys.stderr)
+    print(f"Report: {out}")
+    return 0 if report["ok"] else 1
 
 
 def cmd_new_target(args: argparse.Namespace) -> int:

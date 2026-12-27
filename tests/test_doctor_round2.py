@@ -77,13 +77,17 @@ class TestCompilerRequiredUnderHome(unittest.TestCase):
             (gb / "ChangeLog").write_text("gbdk-4.6.0\n", encoding="utf-8")
             (snes / "pvsneslib").mkdir(parents=True)
             (snes / "pvsneslib" / "pvsneslib_version.txt").write_text("4.8.0\n", encoding="utf-8")
-            with patch.dict(os.environ, {"GBDK_HOME": str(gb), "PVSNESLIB_HOME": str(snes)}):
+            node = Path(tmp) / "node"  # a version file only, no bin/node
+            node.mkdir()
+            (node / "ChangeLog").write_text("v26.13.1\n", encoding="utf-8")
+            with patch.dict(os.environ, {"GBDK_HOME": str(gb), "PVSNESLIB_HOME": str(snes),
+                                         "DMK_NODE_HOME": str(node)}):
                 rc, out, err = run_cli("doctor", "--targets-dir", str(target_root), "--json")
             self.assertEqual(rc, 2, err)
             data = json.loads(out)
             by_id = {p["target"]: p["status"] for p in data["packs"]}
-            for pid in ("gameboy", "gbc", "nes", "snes"):
-                self.assertEqual(by_id[pid], "missing", pid)
+            self.assertEqual(by_id, {"gameboy": "missing", "gbc": "missing", "nes": "missing",
+                                     "snes": "missing", "tty-asr33": "missing"})
 
 
 class TestBuildGateHomeResolution(unittest.TestCase):

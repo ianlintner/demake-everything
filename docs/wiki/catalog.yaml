@@ -492,8 +492,8 @@
   year: 1963
   wave: '1'
   defining_limits: 72 columns, upper case only, 10 characters per second, paper roll, paper tape, bell
-  status: planned
-  toolchain: dmk simulator
+  status: listed
+  toolchain: Node.js 26.13.1
   qa_emulator: terminal
 - id: tty-la36
   machine: DECwriter II style dot-matrix terminal

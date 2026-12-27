@@ -1,0 +1,44 @@
+{
+  "schema_version": "2.0",
+  "target": "tty-asr33",
+  "profile": null,
+  "ok": true,
+  "artifact_sha256": "22854b60d5f17cffe6d44c5659075c3d6e1851085c46f051a8e606328b15d18c",
+  "qa_run_id": "tty-9945e8b6d0e84b53a55e2e74de3a5e6a",
+  "adapter": "terminal",
+  "probes": {
+    "builds": "pass",
+    "boots": "pass",
+    "input": "pass",
+    "draws": "pass",
+    "sound": "pass",
+    "save": "pass"
+  },
+  "bindings": {
+    "platform.yaml": "85067e631f864cfdbfe8560a57c2c4a3363ece5cc795cdc2cbea388069fc3ae7",
+    "build.sh": "aee03f2888c9cefd0e9d21807fc824b0c696c0e8f19119e4cf091e75cef619fe",
+    "vm.mjs": "a9d3ed1b84caf485082f609ea107bd2fd4b12d1f2d04819d2d2191a3fdaeb709",
+    "conformance/demake-plan.yaml": "9c1e9641087847c81895d8c935e9f4c2ad4bab9f397962ee2c6b7085acb4cacb",
+    "conformance/source-spec.yaml": "7ac03959c1b18ced40e78eee5b0aeca19fb125c3b2549b81ebfa11d70dbc9ec5",
+    "../../web/tty/device.js": "4736d3528f889d6c198a35bd329e27a7e2fadf11e3548085667db4b96f8884ff",
+    "../../web/tty/pacing.js": "b68cfd2646690e98cf160bbb26e212577f1dcb3c8b509f667b7abf13745eef09",
+    "../../web/tty/charset.js": "e16e3ff22c33e1e1476c72b4882df39aa7a97fedfdb07786e83a3c29a67aa5ba",
+    "conformance/build/conformance.txt": "22854b60d5f17cffe6d44c5659075c3d6e1851085c46f051a8e606328b15d18c",
+    "conformance/expected/conformance.txt": "22854b60d5f17cffe6d44c5659075c3d6e1851085c46f051a8e606328b15d18c",
+    "conformance/build/conformance.tape": "645085ffa377ef4e504f600ff8e1ef361a9280fdf0f3cd655004750fe453f780",
+    "conformance/expected/conformance.tape": "645085ffa377ef4e504f600ff8e1ef361a9280fdf0f3cd655004750fe453f780",
+    "conformance/src/README.md": "d0e6acdcfe3bcb89e962b7cfd0d1ebfa3d5477f617701027efa3cbca947a430d",
+    "conformance/src/input.json": "df6222a9c1f82e0f6e1bf384ce7eddabf96801c2c4c9457310188906d1bd43cf",
+    "conformance/src/program.tty": "f748f173f8755d2731256e222aed4007f36883342b98a26815a67729e2a80562"
+  },
+  "metrics": {
+    "error": null,
+    "boot_seconds": 3.251,
+    "peak_cps": 10.045,
+    "sustained_cps": 9.981,
+    "samples": 123,
+    "session_seconds": 12.439,
+    "transcript_sha256": "22854b60d5f17cffe6d44c5659075c3d6e1851085c46f051a8e606328b15d18c",
+    "tape_sha256": "645085ffa377ef4e504f600ff8e1ef361a9280fdf0f3cd655004750fe453f780"
+  }
+}

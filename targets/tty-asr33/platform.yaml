@@ -1,0 +1,63 @@
+schema_version: "2.0"
+id: tty-asr33
+name: "Teletype Model 33 ASR style teleprinter"
+era: "1963 Teleprinter"
+hardware:
+  cpu: "none in the device; programs run in the dmk tty VM (TTY-ROOM decides)"
+  ram_kb: 4
+  audio_channels: 0
+  bell: true
+display:
+  ui_paradigm: line_printer
+  columns: 72
+  charset: ascii-upper
+  paper: roll
+input:
+  keyboard:
+    layout: asr33
+    keys: ["A..Z", "0..9", SPACE, COMMA, PERIOD, SLASH, SEMICOLON, COLON, MINUS, CTRL, SHIFT, REPT,
+           HERE_IS, BREAK, LINE_FEED, RETURN, RUB_OUT]
+    case: upper_only
+capabilities:
+  network: serial
+  auth: none
+  pointer: none
+  keyboard_full: full
+  filesystem: paper_tape
+  database: none
+  realtime_clock: none
+  gpu_3d: none
+  high_res_text: limited
+  audio_voice: none
+  multitasking: none
+  browser_dom: none
+timing:
+  baud: 110
+  bits_per_char: 11
+  chars_per_second: 10
+  boot_seconds: 10
+artifacts:
+  - {kind: transcript, format: tty-text, ext: .txt, verifier: transcript_text,
+     limits: {max_columns: 72, charset: ascii-upper}}
+  - {kind: paper_tape, format: ascii-8level, ext: .tape, verifier: paper_tape_bytes}
+toolchain:
+  name: "Node.js (dmk TTY program host, Linux x64)"
+  build_script: build.sh
+  version: "26.13.1"
+  home_env: DMK_NODE_HOME
+  probe:
+    command: ["bin/node", "--version"]
+    version_regex: "^v([0-9]+\\.[0-9]+\\.[0-9]+)\\s*$"
+  source:
+    url: "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-x64.tar.xz"
+    sha256: "5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864"
+    licence_spdx: "MIT"
+emulator:
+  adapter: terminal
+  core: "dmk tty core (D1)"
+guidelines:
+  - "Upper case only, 72 columns, 10 characters per second: every printed character costs a tenth of a second."
+  - "The paper cannot be cleared. Return without Line Feed overstrikes; characters past column 72 pile up."
+  - "Storage is paper tape: punch what must survive a reset and read it back through the reader."
+  - "The only sound is the bell."
+  - "Programs are data for the tty-asr33 VM (vm.mjs); see SOURCES.md for the instruction set."
