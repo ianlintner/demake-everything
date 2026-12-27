@@ -237,6 +237,30 @@ if (allowZoomFalseOnly) {
     }
   });
 
+  for (const sc of [gb, snes]) {
+    await scenario(`${sc.slug} keeps its proportions while the bezel shrinks`, async (p) => {
+      await p.setViewport(1280, 1000, 2, false);
+      await p.load(sc.slug);
+      await p.until('running', async () => (await p.state()).frames > 0);
+      const before = await screen(p, sc);
+      // Force layout in the same turn, before a resize event or observer can run.
+      const now = await p.eval(`(() => {
+        const c = document.getElementById('${sc === snes ? 'snes' : 'gb'}-canvas');
+        const host = c.parentElement;
+        host.style.maxWidth = (c.width + 48) + 'px';
+        const { width, height } = c.getBoundingClientRect();
+        return { width, height, host: host.clientWidth, w: c.width, h: c.height };
+      })()`);
+      ok(before.w > now.host && now.host > now.w && now.width > 0 && now.width <= now.host + .5,
+        `expected a constrained canvas: ${JSON.stringify({ before, now })}`);
+      ok(Math.abs(now.width * now.h / now.w - now.height) < .1, `distorted during resize: ${JSON.stringify(now)}`);
+      // No viewport or density change: the host alone must trigger an integer refit.
+      await p.eval('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
+      const after = await screen(p, sc);
+      ok(after.w === now.w && after.h === now.h, `wrong settled size: ${JSON.stringify(after)}`);
+    });
+  }
+
   await scenario('theater increases the screen space on a phone and in landscape', async (p) => {
     await p.setViewport(390, 844, 2, true);
     await p.load(snes.slug);

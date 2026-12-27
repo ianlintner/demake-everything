@@ -892,6 +892,23 @@
   window.addEventListener("resize", refitHandheld);
   window.addEventListener("orientationchange", refitHandheld);
 
+  // A grid or bezel change need not resize the window. Observe the two permanent
+  // hosts, not player instances, and ignore height changes caused by fitting.
+  if (window.ResizeObserver) {
+    const widths = new WeakMap();
+    const observer = new ResizeObserver((entries) => {
+      let changed = false;
+      for (const { target, contentRect } of entries) {
+        if (widths.get(target) === contentRect.width) continue;
+        widths.set(target, contentRect.width);
+        if (contentRect.width > 0) changed = true;
+      }
+      if (changed) requestAnimationFrame(refitPlayer);
+    });
+    observer.observe(canvas.parentElement);
+    observer.observe(snesCanvas.parentElement);
+  }
+
   // Moving the window between displays can change DPR without a CSS resize.
   function watchResolution() {
     if (!window.matchMedia) return;

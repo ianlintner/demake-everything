@@ -441,6 +441,12 @@ a:hover {
   width: 100%;
 }
 
+/* A bezel can shrink before the next resize callback. Clamp both axes in
+   that layout, using the same intrinsic ratios as the two frame buffers. */
+.lcd-frame, .snes-screen { container-type: inline-size; }
+#gb-canvas { max-height: calc(100cqw * 144 / 160); }
+#snes-canvas { max-height: calc(100cqw * 224 / 256); }
+
 #gb-canvas {
   display: block;
   max-width: 100%;
