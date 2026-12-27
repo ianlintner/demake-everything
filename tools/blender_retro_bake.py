@@ -14,16 +14,51 @@ from pathlib import Path
 def build_blender_command(blender_bin: str, in_path: Path, out_path: Path,
                           max_tris: int) -> list[str]:
     """Return the exact argv used to script a headless Blender bake."""
-    if max_tris < 1:
-        raise ValueError("max_tris must be positive")
-    return [blender_bin, "--background", "--python-exit-code", "1",
-            "--python", str(Path(__file__).resolve()),
-            "--", "--in", str(in_path), "--out", str(out_path),
-            "--max-tris", str(max_tris)]
+    # Only the Python host constructs argv. Blender itself needs no dmk installation.
+    from dmk.mesh.bake import _build_blender_command
+    return _build_blender_command(blender_bin, in_path, out_path, max_tris)
 
 
 def _clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
+
+
+def _obj_material(bpy, obj) -> None:
+    # Our single-primitive reader accepts COLOR_0 and one base-color PNG, but
+    # not glTF material extensions. Keep only a neutral material for the map.
+    used = {p.material_index for p in obj.data.polygons}
+    if len(used) != 1:
+        raise ValueError("expected exactly one OBJ material assignment")
+    index = used.pop()
+    mat = obj.material_slots[index].material if obj.material_slots else None
+    tint = mat.diffuse_color[:3] if mat else (1., 1., 1.)
+    image = None
+    if mat and mat.node_tree:
+        shader = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if not shader:
+            raise ValueError("unsupported OBJ material shader")
+        for link in shader.inputs["Base Color"].links:
+            node = link.from_node
+            if node.type != "TEX_IMAGE" or not node.image or not node.image.size[0]:
+                raise ValueError("missing or unsupported OBJ base-color texture")
+            if not obj.data.uv_layers or node.inputs["Vector"].is_linked:
+                raise ValueError("textured OBJ requires untransformed UVs")
+            image = node.image
+    layer = obj.data.color_attributes.new(name="COLOR_0", type="FLOAT_COLOR", domain="CORNER")
+    color = tuple(round(_clamp(c, 0., 1.) * 255) / 255 for c in tint) + (1.,)
+    for datum in layer.data:
+        datum.color = color
+    obj.data.materials.clear()
+    if image is not None:
+        clean = bpy.data.materials.new("Base Color")
+        if not clean.node_tree:
+            clean.use_nodes = True
+        tree = clean.node_tree
+        bsdf = next(n for n in tree.nodes if n.type == "BSDF_PRINCIPLED")
+        tex = tree.nodes.new("ShaderNodeTexImage")
+        tex.image, tex.interpolation = image, "Closest"
+        tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+        obj.data.materials.append(clean)
 
 
 def _run_bpy(in_path: Path, out_path: Path, max_tris: int) -> None:
@@ -51,16 +86,10 @@ def _run_bpy(in_path: Path, out_path: Path, max_tris: int) -> None:
     # mesh data: read_glb only accepts untransformed single-root nodes.
     bpy.context.view_layer.objects.active = obj
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    export_args = {}
     if in_path.suffix.lower() == ".obj":
-        # OBJ MTL materials emit unsupported KHR_materials_specular in glTF;
-        # fold diffuse tint into COLOR_0 and export a material-free mesh.
-        diffuse = (obj.active_material.diffuse_color[:3]
-                   if obj.active_material else (1., 1., 1.))
-        tint = [int(round(_clamp(c, 0., 1.) * 255)) for c in diffuse]
-        layer = obj.data.color_attributes.new(name="COLOR_0", type="FLOAT_COLOR", domain="CORNER")
-        for datum in layer.data:
-            datum.color = (*(c / 255 for c in tint), 1.)
-        obj.data.materials.clear()
+        _obj_material(bpy, obj)
+        export_args["export_vertex_color"] = "ACTIVE"
     tris = sum(max(1, len(poly.vertices) - 2) for poly in obj.data.polygons)
     if tris > max_tris:
         modifier = obj.modifiers.new("RetroDecimate", "DECIMATE")
@@ -80,7 +109,7 @@ def _run_bpy(in_path: Path, out_path: Path, max_tris: int) -> None:
     bpy.ops.object.mode_set(mode="OBJECT")
     bpy.ops.export_scene.gltf(filepath=str(out_path), export_format="GLB",
                               use_selection=False, export_yup=True,
-                              export_original_specular=False)
+                              export_original_specular=False, **export_args)
 
 
 def main(argv: Sequence[str] | None = None) -> None:

@@ -5,7 +5,6 @@ Y-up coordinates, CCW front faces and top-left glTF UVs.
 """
 from __future__ import annotations
 
-import importlib.util
 import math
 import re
 import shutil
@@ -35,6 +34,9 @@ def _valid_mesh(mesh: MeshData) -> MeshData:
     mesh.validate()
     if not all(math.isfinite(_dot(p, p)) for p in mesh.positions):
         raise ValueError("invalid vertex data: non-finite positions")
+    low, high = mesh.bounds()
+    if low == high:
+        raise ValueError("mesh needs geometry with nonzero extent")
     return mesh
 
 
@@ -48,14 +50,11 @@ def _int_limit(name: str, value: int | None, minimum: int, maximum: int | None =
     return value
 
 
-# Backwards-compatible alias for callers that imported the earlier helper.
-_finite_limit = _int_limit
-
-
 def _positive_int(name: str, value: int, minimum: int = 1,
                   maximum: int | None = None) -> int:
     checked = _int_limit(name, value, minimum, maximum)
-    assert checked is not None
+    if checked is None:
+        raise ValueError(f"{name} must be specified")
     return checked
 
 
@@ -149,7 +148,7 @@ def quantize_positions(positions: Sequence[Vec3], snap_bits: int) -> list[Vec3]:
         center = (0., 0., 0.)
     else:
         center = tuple(l + s * .5 for l, s in zip(lo, span))
-    half = max(extent, extent * 1e-6, 1e-6) * .5
+    half = max(extent, 1e-6) * .5
     steps = (1 << checked_bits) - 1
     out: list[Vec3] = []
     for p in positions:
@@ -174,9 +173,9 @@ def bake_gouraud_ao(
         raise ValueError("vertex arrays must have matching lengths")
     if not all(len(v) == 3 and math.isfinite(_dot(v, v)) for v in (*positions, *normals)):
         raise ValueError("positions and normals must be finite 3D vectors")
-    if any(not 0 <= i < len(positions) or not 0 <= j < len(positions) or not 0 <= k < len(positions)
-           for i, j, k in indices):
-        raise ValueError("triangle index out of range")
+    if not all(isinstance(face, (list, tuple)) and len(face) == 3 and
+               all(type(i) is int and 0 <= i < len(positions) for i in face) for face in indices):
+        raise ValueError("expected three integer vertex indices in range")
     neighbors: list[set[int]] = [set() for _ in positions]
     for a, b, c in indices:
         for i, j in ((a, b), (b, c), (c, a), (b, a), (c, b), (a, c)):
@@ -284,7 +283,8 @@ def quantize_texture(
         for x, px in enumerate(row):
             if dither == "bayer4x4":
                 delta = ((BAYER_4X4[y & 3][x & 3] + .5) / 16. - .5) * 24.
-                sample = tuple(int(round(_clamp(c + delta, 0, 255))) for c in px)
+                # Keep the fractional Bayer perturbation until nearest-palette lookup.
+                sample = tuple(_clamp(c + delta, 0, 255) for c in px)
             else:
                 sample = px
             newrow.append(palette[quantize_rgb_to_palette(sample, palette)])
@@ -296,7 +296,7 @@ def quantize_texture(
 def render_dkc_spritesheet(mesh: MeshData, *, frame_size: int = 64,
                            angles: int = 8) -> RenderBuffers:
     """Rasterize 8 turntable views into a 4x2 SNES-sized indexed spritesheet."""
-    if angles != 8 or frame_size not in (32, 48, 64):
+    if type(angles) is not int or type(frame_size) is not int or angles != 8 or frame_size not in (32, 48, 64):
         raise ValueError("expected 8 angles and frame_size in (32, 48, 64)")
     _valid_mesh(mesh)
     width, height = frame_size * 4, frame_size * 2
@@ -424,13 +424,13 @@ def render_dkc_spritesheet(mesh: MeshData, *, frame_size: int = 64,
                          bg_color=(0, 0, 0), sources=None)
 
 
-def _blender_command_builder():
-    """Load the bpy-free command builder from the optional Blender adapter."""
+def _build_blender_command(blender_bin: str, in_path: Path, out_path: Path,
+                           max_tris: int) -> list[str]:
+    """The host and the standalone command helper must pass identical flags."""
+    _positive_int("max_tris", max_tris)
     tool = REPO_ROOT / "tools" / "blender_retro_bake.py"
-    spec = importlib.util.spec_from_file_location("blender_retro_bake", tool)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.build_blender_command
+    return [blender_bin, "--background", "--python-exit-code", "1", "--python", str(tool),
+            "--", "--in", str(in_path), "--out", str(out_path), "--max-tris", str(max_tris)]
 
 
 def _blender_bake(mesh: MeshData, options: MeshBakeOptions) -> MeshData:
@@ -449,7 +449,7 @@ def _blender_bake(mesh: MeshData, options: MeshBakeOptions) -> MeshData:
         tmp = Path(folder)
         source, dest = tmp / "in.glb", tmp / "out.glb"
         source.write_bytes(write_glb(mesh))
-        command = _blender_command_builder()(found, source, dest, max_tris)
+        command = _build_blender_command(found, source, dest, max_tris)
         try:
             subprocess.run(command, check=True, capture_output=True)
         except subprocess.CalledProcessError as exc:
@@ -461,26 +461,9 @@ def _blender_bake(mesh: MeshData, options: MeshBakeOptions) -> MeshData:
         return load_mesh(dest)
 
 
-@dataclass
-class _BakeState:
-    preset: RetroMeshPreset
-    options: MeshBakeOptions
-    max_tris: int
-    tex_size: int
-    max_colors: int
-    max_tex_bytes: int
-
-
 def bake_mesh(mesh: MeshData, options: MeshBakeOptions | None = None) -> BakeResult:
     """Bake one MeshData into deterministic, budget-checked retro assets."""
     opts = options or MeshBakeOptions()
-    # Re-check at the call boundary: callers can mutate the dataclass after
-    # construction, so validation must not rely solely on __post_init__.
-    for name, value, minimum, ceiling in (
-            ("tex_size", opts.tex_size, 1, None), ("max_colors", opts.max_colors, 2, 256),
-            ("max_tris", opts.max_tris, 1, None), ("max_tex_bytes", opts.max_tex_bytes, 1, None),
-            ("vertex_snap_bits", opts.vertex_snap_bits, 4, 16)):
-        _int_limit(name, value, minimum, ceiling)
     _valid_mesh(mesh)
     preset = PRESETS[opts.preset]
     blender_used = False
@@ -499,7 +482,7 @@ def bake_mesh(mesh: MeshData, options: MeshBakeOptions | None = None) -> BakeRes
         raise MeshBudgetError(
             f"texture budget {max_tex_bytes} exceeds hardware limit {preset.hard_max_tex_bytes}")
     if mesh.texture is not None:
-        requested_bpp, requested_bytes = compute_texture_bytes(tex_size, tex_size, max_colors)
+        _, requested_bytes = compute_texture_bytes(tex_size, tex_size, max_colors)
         if requested_bytes > max_tex_bytes:
             raise MeshBudgetError(
                 f"requested texture of {requested_bytes} B exceeds limit {max_tex_bytes} B")
@@ -533,6 +516,8 @@ def bake_mesh(mesh: MeshData, options: MeshBakeOptions | None = None) -> BakeRes
                                           angles=preset.dkc_angles)
         fg_pixels = [buffers.rgb[y][x] for y in range(buffers.height)
                      for x in range(buffers.width) if buffers.materials[y][x] is not None]
+        if not fg_pixels:
+            raise ValueError("DKC mesh produced no visible pixels")
         fg_colors = build_median_cut_palette(fg_pixels, 15)
         # Index 0 is reserved for the transparent background. Never let a
         # foreground entry collide with it, or dark pixels quantize to alpha 0.
@@ -584,7 +569,7 @@ def check_mesh(source: Path | MeshData, *, preset: str,
     for name, value, cap in (("max_tris", max_tris, None),
                              ("max_tex_bytes", max_tex_bytes, None),
                              ("max_colors", max_colors, 256)):
-        _finite_limit(name, value, 1, cap)
+        _int_limit(name, value, 1, cap)
     eff_max_tris = max_tris if max_tris is not None else preset_obj.max_tris
     eff_max_colors = max_colors if max_colors is not None else preset_obj.max_colors
     eff_max_tex_bytes = max_tex_bytes if max_tex_bytes is not None else preset_obj.max_tex_bytes
