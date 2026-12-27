@@ -36,6 +36,7 @@ function findChromium() {
 
 const args = process.argv.slice(2);
 const arg = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
+const allowZoomFalseOnly = args.includes('--allow-zoom-false-only');
 const site = resolve(arg('--site', 'site'));
 const chromiumPath = arg('--chromium') ?? findChromium();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -110,7 +111,21 @@ class Page {
     })()`);
   }
   async advances(ms = 600) { const a = (await this.state()).frames; await sleep(ms); return (await this.state()).frames > a; }
-  async load(slug) { await this.send('Page.navigate', { url: `http://${origin}/#${slug}` }); await sleep(500); }
+  async setViewport(width, height, deviceScaleFactor = 1, mobile = false) {
+    await this.send('Emulation.setDeviceMetricsOverride', {
+      width, height, deviceScaleFactor, mobile, screenWidth: width, screenHeight: height,
+    });
+  }
+  async load(slug) {
+    await this.send('Page.navigate', { url: `http://${origin}/#${slug}` });
+    await sleep(500);
+    for (let i = 0; i < 100; i += 1) {
+      try {
+        if (await this.eval('typeof window.__dmkShowcase !== "undefined"')) return;
+      } catch { /* navigation in progress */ }
+      await sleep(100);
+    }
+  }
 }
 
 const results = [];
@@ -126,6 +141,90 @@ const slowRom = join(tmp, 'slow.gb');
 copyFileSync(gbRom, slowRom);
 const userRom = join(tmp, 'mine.gb');
 copyFileSync(gbRom, userRom);
+
+if (allowZoomFalseOnly) {
+  // Non-pixel / wide target: zoom must be disabled and the canvas must stay at native resolution.
+  for (const [w, h, dpr, mobile] of [[1280, 1000, 1, false], [390, 844, 2, true]]) {
+    for (const sc of [snes, gb]) {
+      if (!sc) continue;
+      await scenario(`allow_zoom=false: ${sc.slug} at ${w}x${h}`, async (p) => {
+        await p.setViewport(w, h, dpr, mobile);
+        await p.load(sc.slug);
+        await p.until('ready', async () => (await p.state()).ready === true);
+        const check = await p.eval(`(() => {
+          const btn = document.getElementById('btn-zoom');
+          const c = document.getElementById(${sc.player === 'binjgb' ? '"gb-canvas"' : '"snes-canvas"'});
+          return { disabled: btn.disabled, label: btn.textContent,
+            w: c.getBoundingClientRect().width, h: c.getBoundingClientRect().height };
+        })()`);
+        ok(check.disabled === true, `${sc.slug}: #btn-zoom is not disabled`);
+        ok(check.label === 'Zoom: Native (1x)', `${sc.slug}: unexpected zoom label ${check.label}`);
+        const before = await p.state();
+        await p.eval("document.getElementById('btn-zoom').click()");
+        await sleep(150);
+        const after = await p.state();
+        ok(after.allowZoom === false && after.zoom === 1, `${sc.slug}: zoom changed despite allow_zoom=false`);
+        const native = sc.player === 'binjgb' ? [160, 144] : [256, 224];
+        ok(Math.round(check.w) === native[0] && Math.round(check.h) === native[1],
+          `${sc.slug}: canvas is ${check.w}x${check.h}, expected native ${native[0]}x${native[1]}`);
+      });
+    }
+  }
+} else {
+  await scenario('computeCanvasFit honours dpr and responsive triggers', async (p) => {
+    await p.load(gb.slug);
+    await p.until('showcase api', async () => p.eval('typeof window.__dmkShowcase !== "undefined"'));
+    await p.until('ready', async () => (await p.state()).ready === true);
+    for (const dpr of [1, 1.25, 1.5, 2]) {
+      const fit = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 300, ${dpr}, null, 'auto', false, true)`);
+      const scale = Math.floor((300 * dpr) / 160);
+      ok(fit.useResponsiveFit === false && fit.scale === scale, `computeCanvasFit(300, ${dpr}) expected scale ${scale}: ${JSON.stringify(fit)}`);
+      const zero = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 0, ${dpr}, null, 'auto', false, true)`);
+      ok(zero.useResponsiveFit === false && zero.scale >= 1, `computeCanvasFit(0, ${dpr}) invalid: ${JSON.stringify(zero)}`);
+    }
+    const narrow = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 120, 1, 4, 'auto', true, true)`);
+    ok(narrow.useResponsiveFit === true, 'narrow host should use responsive fit');
+    const fitMode = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 300, 1, 4, 'fit', false, true)`);
+    ok(fitMode.useResponsiveFit === true, 'fit mode should use responsive fit');
+  });
+
+  await scenario('narrow viewport has no layout spill and SNES rotation settles', async (p) => {
+    await p.setViewport(390, 844, 2, true);
+    await p.load(snes.slug);
+    await p.until('SNES running', async () => { const s = await p.state(); return s.backend === 'snes' && s.ready && s.frames > 0; });
+    const noSpill = async (width) => {
+      const metrics = await p.eval(`(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+        canvas: (() => { const c = document.getElementById('snes-canvas'); const host = c.parentElement;
+          return { cw: c.getBoundingClientRect().width, pw: host.getBoundingClientRect().width }; })(),
+        btnOverflow: [...document.querySelectorAll('.topbar-actions .btn')].filter((b) => {
+          const r = b.getBoundingClientRect(); return r.width > 0 && (b.scrollWidth > b.clientWidth || b.scrollHeight > b.clientHeight);
+        }).map((b) => b.id || b.textContent),
+      }))()`);
+      ok(metrics.scrollWidth <= width, `${width}px: document scrollWidth=${metrics.scrollWidth}`);
+      ok(metrics.clientWidth <= width, `${width}px: document clientWidth=${metrics.clientWidth}`);
+      ok(metrics.canvas.cw <= metrics.canvas.pw + 1, `${width}px: SNES canvas wider than its host`);
+      ok(metrics.btnOverflow.length === 0, `${width}px: header buttons overflow ${JSON.stringify(metrics.btnOverflow)}`);
+    };
+    await noSpill(390);
+    await p.setViewport(320, 640, 2, true);
+    await sleep(400);
+    await noSpill(320);
+    await p.setViewport(844, 390, 2, true);
+    await sleep(400);
+    await p.until('frames advance after landscape', async () => p.advances(300));
+    await noSpill(844);
+    await p.setViewport(320, 640, 2, true);
+    await sleep(500);
+    await p.until('frames advance after returning to portrait', async () => p.advances(300));
+    await noSpill(320);
+    for (const sc of [gb, manifest.showcases.find((s) => s.player === 'none')].filter(Boolean)) {
+      await p.load(sc.slug);
+      await sleep(700);
+      await noSpill(320);
+    }
+  });
 
 for (const how of ['reset button', 'R key']) {
   await scenario(`upload a .gb over a SNES showcase, then ${how}`, async (p) => {
@@ -206,6 +305,8 @@ for (const from of [gb, snes]) {
     await sleep(800);
     await check('after Reset and R');
   });
+}
+
 }
 
 let failed = false;

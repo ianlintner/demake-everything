@@ -298,6 +298,31 @@ class TestHeadlessVerify(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
+    def test_allow_zoom_disabled_in_browser(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            targets = Path(tmp) / "targets"
+            showcases = Path(tmp) / "showcases"
+            targets.mkdir()
+            showcases.mkdir()
+            for target, showcase in (("snes", "blockcraft-snes"), ("gameboy", "blockcraft-gb")):
+                shutil.copytree(REPO_ROOT / "targets" / target, targets / target)
+                shutil.copytree(REPO_ROOT / "showcases" / showcase, showcases / showcase)
+                platform = targets / target / "platform.yaml"
+                text = platform.read_text(encoding="utf-8")
+                text = re.sub(r"(?m)^  width: \d+$", "  width: 640", text, count=1)
+                text = re.sub(r"(?m)^  height: \d+$", "  height: 240", text, count=1)
+                platform.write_text(text, encoding="utf-8")
+            site = Path(tmp) / "site"
+            manifest = build_web_showcase(site, targets_dir=targets, showcases_dir=showcases)
+            for sc in manifest["showcases"]:
+                self.assertFalse(sc["display_policy"]["allow_zoom"], sc["slug"])
+            res = subprocess.run(
+                ["node", str(REPO_ROOT / "tests" / "browser" / "hub_regressions.mjs"),
+                 "--site", str(site), "--allow-zoom-false-only", "--chromium", CHROMIUM],
+                capture_output=True, text=True, timeout=300,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
     def test_wiki_headless(self) -> None:
         from tests.test_helpcards import mixed_controls_fixture
 

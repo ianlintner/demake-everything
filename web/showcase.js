@@ -386,7 +386,8 @@
     btnPalette.classList.toggle("hidden", !isBinjgb || cgbMode);
     document.querySelectorAll(".snes-only").forEach((el) => el.classList.toggle("hidden", !isSnes));
     for (const el of [btnAudio, btnPause, btnReset, btnZoom, btnTheater]) el.classList.toggle("hidden", isNone);
-    if (!policy.allow_zoom || (typeof zoomPref === "number" && zoomPref > policy.max_integer_scale)) zoomPref = "auto";
+    if (!policy.allow_zoom) zoomPref = 1;
+    else if (typeof zoomPref === "number" && zoomPref > policy.max_integer_scale) zoomPref = "auto";
     syncZoomButton(policy);
     if (isBinjgb) fitGbCanvas();
     else if (isSnes && snesPlayer) snesPlayer.fit();
