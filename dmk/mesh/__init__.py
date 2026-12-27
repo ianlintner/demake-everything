@@ -9,18 +9,23 @@ and dmk_mesh metadata. Import ceilings are separate from baked budgets.
   deliberately not glTF's implicit flat shading: supply normals or separate
   face vertices to keep sharp edges, and use model units above that threshold.
 - OBJ unifies (position, UV, normal) corners. The selected material's map
-  wins; otherwise use the first diffuse map. A material name without a
-  library is just a label. Apply map scale/offset before flipping V.
-  No tint, transparency, nonidentity gain, or varying-map clamp/turbulence.
+  wins; otherwise use the first diffuse map. Without a library a material
+  name is just a label. Only one active material is supported. Apply scale
+  and offset before flipping V, and multiply diffuse Kd into vertex RGB.
+  Nonidentity gain, transparency and varying-map turbulence are unsupported.
 - GLB reads one untransformed root mesh with one triangle primitive. Extra
-  marker nodes are fine, but not a node hierarchy. Missing UVs become (0,0).
-  Images and buffers are embedded. Only a single texel can ignore wrapping.
+  root markers are fine, but not hierarchies, material extensions, nonwhite
+  baseColorFactor or alpha blending. UVs default to (0,0); images and
+  buffers are embedded. This is geometry import, not renderer emulation:
+  doubleSided does not change the mesh. Output uses nearest repeat sampling.
+  Clamp or mirror is accepted on axes with UVs in [0,1] or a single texel;
+  the source's filtering and boundary sampling are not preserved.
 - PNG input accepts grayscale rows up to 4096 pixels, RGB/opaque RGBA up
   to 1365 pixels. RGB output always requires the smaller width limit.
-- OBJ and atomic GLB writes require POSIX directory descriptors. Write into
-  a directory owned by you, not writable by other users, with one writer
-  per path. Only regular files owned by you may be replaced. Only owner
-  read/write bits are retained; new files use 0600. Share a separate copy.
+- OBJ and atomic GLB writes use POSIX directory handles. Use a trusted
+  output directory and serialize writes to a path. Only owned regular files
+  can be replaced; only owner read/write bits are retained. New files use
+  0600. Set permissions on a separate copy for publication.
 """
 
 from .io import (

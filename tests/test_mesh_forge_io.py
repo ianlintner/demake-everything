@@ -16,6 +16,7 @@ from dmk.mesh import MeshData, TextureImage, load_mesh, load_obj, read_glb, writ
 POINTS: list[tuple[float, float, float]] = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
 TRI = MeshData("tri", POINTS, [(0, 0, 1)] * 3, [(0, 0), (1, 0), (0, 1)], indices=[(0, 1, 2)])
 BLUE = TextureImage(1, 1, [[(37, 82, 159)]])
+SWATCH = TextureImage(2, 1, [[(1, 2, 3), (4, 5, 6)]])
 
 def pack(doc, data, extra=b"", spaces=0, *, pad_bin=True):
     def chunk(tag, body, pad):
@@ -132,8 +133,7 @@ class TestMeshData(unittest.TestCase):
         self.assertAlmostEqual(normals[0][1], 2 / math.sqrt(5))
 
     def test_texture_validation_and_png(self):
-        image = TextureImage(2, 1, [[(1, 2, 3), (4, 5, 6)]])
-        self.assertEqual(forge.decode_png_bytes(image.to_png_bytes()), image)
+        self.assertEqual(forge.decode_png_bytes(SWATCH.to_png_bytes()), SWATCH)
         for args in [(2, 2, [[(0, 0, 0)]]), (1, 1, [[(1, 2)]]), (1, 1, [[(0, 0, 256)]])]:
             self.assertRaises(ValueError, TextureImage, *args)
         self.assertRaises(ValueError, forge.decode_png_bytes, b"not png")
@@ -168,7 +168,7 @@ class TestMeshData(unittest.TestCase):
 class TestGLB(unittest.TestCase):
     def setUp(self):
         self.doc, self.data, self.prim = triangle()
-        self.mesh = replace(TRI, name="sample", texture=BLUE, extras={"style": "ps1", "level": 3},
+        self.mesh = replace(TRI, name="sample", texture=SWATCH, extras={"style": "ps1", "level": 3},
                             colors=[(255, 0, 0, 255), (0, 255, 0, 128), (0, 0, 255, 64)])
 
     def test_roundtrip(self):
@@ -183,6 +183,7 @@ class TestGLB(unittest.TestCase):
         self.assertTrue(all(v["byteOffset"] % 4 == 0 for v in doc["bufferViews"]))
         self.assertEqual(read_glb(raw), self.mesh)
         self.assertEqual(read_glb(write_glb(replace(TRI, normals=[(0, 0, .999990001)] * 3))), TRI)
+        doc["materials"][0]["doubleSided"] = True
         doc["nodes"].append({"name": "marker"})
         doc["nodes"][0]["scale"] = [1, 1, 1]
         for acc in doc["accessors"]:
@@ -198,6 +199,7 @@ class TestGLB(unittest.TestCase):
 
     def test_atomic_file_write(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "asset.glb"
+        path.parent.chmod(0o775)  # ordinary mkdir under umask 0002
         self.assertEqual(write_glb(self.mesh, path), path.read_bytes())
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         for mode, expect in ((0o400, 0o400), (0o644, 0o600), (0o640, 0o600)):
@@ -206,8 +208,6 @@ class TestGLB(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777, expect)
         self.assertEqual(load_mesh(path), self.mesh)
         self.assertEqual(list(path.parent.iterdir()), [path])
-        path.parent.chmod(0o770)
-        self.assertRaises(ValueError, write_glb, self.mesh, path)
         self.assertRaisesRegex(ValueError, "regular", read_glb, Path(os.devnull))
 
     def test_inline_buffer_without_bin(self):
@@ -235,10 +235,10 @@ class TestGLB(unittest.TestCase):
             field[key] = value
             self.assertRaises(ValueError, read_glb, pack(doc, body))
             field.pop(key)
-        doc["images"] = [{"uri": "data:image/png;base64," + base64.b64encode(BLUE.to_png_bytes()).decode()}]
+        doc["images"] = [{"uri": "data:image/png;base64," + base64.b64encode(SWATCH.to_png_bytes()).decode()}]
+        doc["samplers"][0]["wrapS"] = 33071
         self.assertEqual(read_glb(pack(doc, body)), self.mesh)
         del doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"]
-        doc["samplers"][0]["wrapS"] = 33071
         self.assertEqual(read_glb(pack(doc, body)).uvs, [(0, 0)] * 3)
         for uri in ("https://example.org/texture.png", "other.png"):
             doc["images"] = [{"uri": uri}]
@@ -409,13 +409,13 @@ class TestOBJ(unittest.TestCase):
 
     def test_material_mapping(self):
         source = "mtllib model.mtl\nusemtl fabric\n" + self.vertices + self.uvs + "f 1/1 2/2 3/3"
-        desc = "newmtl fabric\nKd 1 1 1\nmap_Kd -s .5 .25 -o .125 .25 blue.png\n"
+        (self.root / "pair.png").write_bytes(SWATCH.to_png_bytes())
+        desc = "newmtl fabric\nKd 1 1 1\nmap_Kd -clamp on -s .5 .25 -o .125 .25 pair.png\n"
         self.mtl.write_text(desc)
         self.assertEqual(self.load(source).uvs, [(.125, .75), (.625, .75), (.125, .5)])
         for material in (desc, desc.split("map_Kd")[0]):
             self.mtl.write_text(material.replace("Kd 1 1 1", "Kd .5 1 1"))
-            self.assertRaisesRegex(ValueError, "tint", self.load, source)
-
+            self.assertEqual(self.load(source).colors, [(128, 255, 255, 255)] * 3)
         self.assertIsNone(self.load("usemtl clay\n" + self.face).texture)
         self.assertRaises(ValueError, self.load, "mtllib model.mtl\nusemtl missing\n" + self.face)
         self.assertRaises(FileNotFoundError, self.load, "mtllib absent.mtl\n" + self.face)

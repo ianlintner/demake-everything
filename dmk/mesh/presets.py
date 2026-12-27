@@ -1,7 +1,5 @@
 """Retro asset budgets, demo materials and colour/texture accounting (stdlib only)."""
 
-from __future__ import annotations
-
 import math
 from dataclasses import dataclass
 from typing import Literal
@@ -12,12 +10,10 @@ Vec3 = tuple[float, float, float]
 RGBA8 = tuple[int, int, int, int]
 
 def snap_rgb555_channel(c: int) -> int:
-    """Snap an 8-bit channel to the nearest RGB555-representable value."""
     b5 = max(0, min(255, int(c))) >> 3
     return (b5 << 3) | (b5 >> 2)
 
 def snap_rgb555(rgb: RGB) -> RGB:
-    """Snap an RGB triple with :func:`snap_rgb555_channel`."""
     return tuple(snap_rgb555_channel(c) for c in rgb)  # type: ignore[return-value]
 
 @dataclass(frozen=True)
@@ -49,11 +45,9 @@ DKC_PRESET = RetroMeshPreset("dkc", 1200, 150, 64, (32, 64, 128), 16, 32768, Non
 PRESETS: dict[str, RetroMeshPreset] = {p.name: p for p in (PS1_PRESET, N64_PRESET, DKC_PRESET)}
 
 def get_preset(name: str) -> RetroMeshPreset:
-    """Look up a pinned preset by name."""
-    try:
-        return PRESETS[name]
-    except KeyError:
-        raise ValueError(f"Unknown retro mesh preset: {name!r}") from None
+    if name not in PRESETS:
+        raise ValueError(f"Unknown retro mesh preset: {name!r}")
+    return PRESETS[name]
 
 def compute_texture_bytes(width: int, height: int, color_count: int) -> tuple[int, int]:
     """Return (bpp, total texture bytes incl. a full hardware CLUT bank)."""
@@ -68,8 +62,7 @@ def compute_texture_bytes(width: int, height: int, color_count: int) -> tuple[in
 # Bound the number of Python records as well as the stored byte counts.
 MAX_VERTICES, MAX_TRIANGLES = 131_072, 262_144
 MAX_FILE, MAX_JSON = 32 << 20, 4 << 20
-MAX_LIBRARIES, MAX_MTL = 16, 256 << 10
-MAX_OBJ = 8 << 20
+MAX_LIBRARIES, MAX_MTL, MAX_OBJ = 16, 256 << 10, 8 << 20
 MAX_LINES, MAX_LINE = 300_000, 65_536
 
 def check_image_size(width: int, height: int, channels: int = 3) -> None:
@@ -159,6 +152,13 @@ def map_uv(uvs: list[Vec2], opts: dict) -> None:
     sx, sy = (opts.get("-s", []) + [1., 1.])[:2]
     ox, oy = (opts.get("-o", []) + [0., 0.])[:2]
     uvs[:] = [(u * sx + ox, v * sy + oy) for u, v in uvs]
+
+def check_wrap(uvs, size, wraps):
+    for axis, (wrap, side) in enumerate(zip(wraps, size)):
+        if wrap == 10497:  # repeat is the baked sampler
+            continue
+        if wrap not in (33071, 33648) or (side > 1 and any(not 0 <= uv[axis] <= 1 for uv in uvs)):
+            raise ValueError("cannot convert tiled UVs to repeat wrapping")
 
 def obj_channel(value: float) -> int:
     return max(0, min(255, round(value if value > 1 else value * 255)))

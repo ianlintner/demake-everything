@@ -42,7 +42,6 @@ class TextureImage:
         return encode_png_rgb(self.pixels)
 
 def decode_png_bytes(data: bytes, name: str = "albedo") -> TextureImage:
-    """Give the shared decoder one IDAT, independent of how the encoder split it."""
     _require(len(data) <= presets.MAX_FILE and data.startswith(_PNG), "expected a PNG image")
     pos, stream = 8, bytearray()
     header, ended, palette, last_idat = bytearray(), False, False, -1
@@ -218,18 +217,20 @@ def _texture(anchor, root, libraries, selected, uvs):
     block = chosen[1] if chosen else first[1] if first else {}
     _require("map_d" not in block and float(block.get("d", 1)) == 1 and float(block.get("Tr", 0)) == 0,
              "unsupported material opacity")
-    _require(tuple(map(float, block.get("Kd", "1").split())) in ((1.,), (1., 1., 1.)), "unsupported OBJ diffuse tint")
+    tint = list(map(float, block.get("Kd", "1").split()))
+    _require(len(tint) in (1, 3) and all(0 <= c <= 1 for c in tint), "invalid diffuse tint")
     if not first:
-        return None
+        return None, tint
     owner, block = chosen if chosen and "map_Kd" in block else first
     filename, opts = _mtl_name(block["map_Kd"])
     png, blob = _asset(anchor, root, owner, filename, presets.MAX_FILE)
     texture = decode_png_bytes(blob, png.stem)
-    repeat = opts.get("-clamp", "off") == "off" and not any(opts.get("-t", []))
-    _require(repeat or texture.width == texture.height == 1, "unsupported map wrapping or turbulence")
+    _require(not any(opts.get("-t", [])) or texture.width == texture.height == 1, "unsupported turbulence")
     _require(opts.get("-mm", [0., 1.]) == [0., 1.], "unsupported material gain")
     presets.map_uv(uvs, opts)
-    return texture
+    wrap = 33071 if opts.get("-clamp") == "on" else 10497
+    presets.check_wrap(uvs, (texture.width, texture.height), (wrap, wrap))
+    return texture, tint
 
 def _corner(token, counts):
     parts = token.split("/")
@@ -285,9 +286,12 @@ def _parse_obj(path, data, anchor, root):
     _require(indices, "OBJ has no faces")
     _require(not colors or len(colors) == len(vertices), "mixed OBJ vertex colours")
     pos = [vertices[v] for v, _, _ in corners]
-    texture = _texture(anchor, root, libraries, materials.pop(), texcoords)
+    texture, tint = _texture(anchor, root, libraries, materials.pop(), texcoords)
     uv = [(texcoords[t][0], 1. - texcoords[t][1]) if t is not None else (0., 0.) for _, t, _ in corners]
     rgb = [colors[v] for v, _, _ in corners] if colors else None
+    if min(tint) < 1:
+        r, g, b = tint if len(tint) == 3 else tint * 3
+        rgb = [(round(x*r), round(y*g), round(z*b), a) for x, y, z, a in (rgb or [(255,)*4] * len(pos))]
     norm = [normals[n] for _, _, n in corners if n is not None]
     norm = norm if len(norm) == len(pos) else compute_vertex_normals(pos, indices)
     return _checked(MeshData(path.stem, pos, norm, uv, rgb, indices, texture, {"source": path.name}))
@@ -353,11 +357,9 @@ def write_glb(mesh: MeshData, path: Path | str | None = None) -> bytes:
 def _publish(path, data):
     fd = _walk(path.parent.resolve())
     try:
-        parent = os.fstat(fd)
-        _require(parent.st_uid == os.geteuid() and not parent.st_mode & 0o022, "use a private output directory")
         try:
             old = os.stat(path.name, dir_fd=fd, follow_symlinks=False)
-            _require(old.st_mode & 0o170000 == 0o100000 and old.st_uid == parent.st_uid, "expected owned file")
+            _require(old.st_mode & 0o170000 == 0o100000 and old.st_uid == os.geteuid(), "expected owned file")
             mode = old.st_mode & 0o600
         except FileNotFoundError:
             mode = 0o600
@@ -455,11 +457,11 @@ class _Reader:
             return ((u / scale, v / scale) for u, v in rows)
         return rows
 
-    def texture(self, prim):
+    def texture(self, prim, uvs):
         if "material" not in prim:
             return None
         mat = _ref(self.doc.get("materials"), prim["material"])
-        _require(mat.get("alphaMode", "OPAQUE") == "OPAQUE" and mat.get("doubleSided", False) is False, "unsupported material")
+        _require(mat.get("alphaMode", "OPAQUE") == "OPAQUE" and type(mat.get("doubleSided", False)) is bool, "bad material")
         _require("extensions" not in mat, "unsupported material extension")
         pbr = _object(mat.get("pbrMetallicRoughness", {}))
         _require(pbr.get("baseColorFactor", [1]*4) == [1]*4, "unsupported base colour factor")
@@ -478,8 +480,7 @@ class _Reader:
             _require(isinstance(uri, str) and uri.startswith("data:image/png;base64,"), "expected inline PNG")
             raw = b64decode(uri.split(",", 1)[1], validate=True)
         texture = decode_png_bytes(raw)
-        wraps = (10497, 33071, 33648) if texture.width == texture.height == 1 else (10497,)
-        _require(all(sampler.get(k, 10497) in wraps for k in ("wrapS", "wrapT")), "expected repeat wrapping")
+        presets.check_wrap(uvs, (texture.width, texture.height), (sampler.get("wrapS", 10497), sampler.get("wrapT", 10497)))
         return texture
 
 def _color(row, component) -> RGBA8:
@@ -561,9 +562,8 @@ def read_glb(source: Path | str | bytes) -> MeshData:
     normals = list(rows["NORMAL"]) if "NORMAL" in rows else compute_vertex_normals(pos, indices)
     extras = _object(_object(mesh.get("extras", {})).get("dmk_mesh", {}))
     name = mesh.get("name", node.get("name", "mesh"))
-    return _checked(MeshData(name, pos, normals, uvs, colors, indices, reader.texture(prim), dict(extras)))
+    return _checked(MeshData(name, pos, normals, uvs, colors, indices, reader.texture(prim, uvs), dict(extras)))
 
-# Procedural examples. Keep independent vertices across flat faces and UV seams.
 class _Builder:
     def __init__(self):
         self.positions, self.normals, self.uvs, self.indices = [], [], [], []
