@@ -66,15 +66,11 @@ def compute_texture_bytes(width: int, height: int, color_count: int) -> tuple[in
 
 # Import ceilings are independent of the smaller *baked* console budgets.
 # Bound the number of Python records as well as the stored byte counts.
-MAX_VERTICES = 131_072
-MAX_TRIANGLES = 262_144
-MAX_FILE = 32 << 20
-MAX_JSON = 4 << 20
-MAX_LIBRARIES = 16
-MAX_MTL = 256 << 10
+MAX_VERTICES, MAX_TRIANGLES = 131_072, 262_144
+MAX_FILE, MAX_JSON = 32 << 20, 4 << 20
+MAX_LIBRARIES, MAX_MTL = 16, 256 << 10
 MAX_OBJ = 8 << 20
-MAX_LINES = 300_000
-MAX_LINE = 65_536
+MAX_LINES, MAX_LINE = 300_000, 65_536
 
 def check_image_size(width: int, height: int) -> None:
     if not (0 < width * 3 <= 4096 and 0 < height <= 4096 and width * height <= 1_048_576):
@@ -139,10 +135,9 @@ def unit_normal(v) -> Vec3:
     length = math.hypot(*v)
     return (v[0]/length, v[1]/length, v[2]/length) if length >= 1e-12 else (0., 1., 0.)
 
-
-def check_opaque_rows(raw: bytes, width: int) -> None:
+def rgb_rows(raw: bytes, width: int) -> bytearray:
     """Compare filtered alpha bytes to the unique all-opaque plane, before RGB decode."""
-    stride = 4 * width + 1
+    stride, rgb = 4 * width + 1, bytearray()
     for start in range(0, len(raw), stride):
         kind, above = raw[start], 255 if start else 0
         if kind > 4:
@@ -153,14 +148,17 @@ def check_opaque_rows(raw: bytes, width: int) -> None:
             predictor = (0, left, above, (left + above) // 2, max(left, above))[kind]
             if alpha != 255 - predictor:
                 raise ValueError("transparent texture not supported")
-
+        # Each PNG filter predicts from the same channel; retain its other residuals intact.
+        row = bytearray(raw[start:start + stride])
+        del row[4::4]
+        rgb.extend(row)
+    return rgb
 
 def map_uv(uvs: list[Vec2], opts: dict) -> None:
     """Apply MTL scale/offset in Wavefront space before the top-left conversion."""
     sx, sy = (opts.get("-s", []) + [1., 1.])[:2]
     ox, oy = (opts.get("-o", []) + [0., 0.])[:2]
-    if (sx, sy, ox, oy) != (1., 1., 0., 0.):
-        uvs[:] = [(u * sx + ox, 1. - ((1. - v) * sy + oy)) for u, v in uvs]
+    uvs[:] = [(u * sx + ox, v * sy + oy) for u, v in uvs]
 
 def is_byte(value):
     return type(value) is int and 0 <= value <= 255

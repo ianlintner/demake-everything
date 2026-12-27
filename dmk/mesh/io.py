@@ -48,8 +48,8 @@ class TextureImage:
 def decode_png_bytes(data: bytes, name: str = "albedo") -> TextureImage:
     """Give the shared decoder one IDAT, independent of how the encoder split it."""
     _require(len(data) <= presets.MAX_FILE and data.startswith(_PNG), "expected a PNG image")
-    pos, stream, chunks = 8, bytearray(b"IDAT"), 0
-    header, ended, palette, last_idat = b"", False, False, -1
+    pos, stream, chunks = 8, bytearray(), 0
+    header, ended, palette, last_idat = bytearray(), False, False, -1
     while pos + 12 <= len(data):
         size, tag = struct.unpack_from(">I4s", data, pos)
         end = pos + 12 + size
@@ -63,9 +63,9 @@ def decode_png_bytes(data: bytes, name: str = "albedo") -> TextureImage:
             w, h, depth, colour, comp, method, interlace = struct.unpack_from(">IIBBBBB", data, pos + 8)
             presets.check_image_size(w, h)
             _require(depth == 8 and colour in (0, 2, 6) and not (comp or method or interlace), "unsupported PNG")
-            header = data[:end]
+            header = bytearray(data[16:29])
         elif tag == b"IDAT":
-            _require(header and not ended and len(stream) - 4 + size <= 8 << 20, "invalid PNG image data")
+            _require(header and not ended and len(stream) + size <= 8 << 20, "invalid PNG image data")
             last_idat = size
             stream.extend(memoryview(data)[pos + 8:end - 4])
         elif tag == b"IEND":
@@ -80,24 +80,24 @@ def decode_png_bytes(data: bytes, name: str = "albedo") -> TextureImage:
         pos = end
     else:
         raise ValueError("missing PNG end")
-    _require(header and len(stream) > 4 and size == 0 and end == len(data), "invalid PNG structure")
-    with tempfile.TemporaryDirectory(prefix="dmk-mesh-png-") as folder:
-        tmp = Path(folder) / "texture.png"
-        with tmp.open("wb") as out:
-            out.write(header + struct.pack(">I", len(stream) - 4))
-            out.write(stream)
-            out.write(struct.pack(">I", zlib.crc32(stream)) + data[pos:end])
-        try:
-            decoder = zlib.decompressobj()
-            expected = h * (1 + w * {0: 1, 2: 3, 6: 4}[colour])
-            rows = decoder.decompress(memoryview(stream)[4:], expected + 1)
-            # PNG 11.2.4: tolerate unused bytes inside the last IDAT, never after IEND.
-            _require(len(rows) == expected and decoder.eof and len(decoder.unused_data) <= last_idat, "bad IDAT")
-            if colour == 6:
-                presets.check_opaque_rows(rows, w)
+    _require(header and stream and size == 0 and end == len(data), "invalid PNG structure")
+    def chunk(tag, body):
+        return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(body, zlib.crc32(tag)))
+    try:
+        decoder = zlib.decompressobj()
+        expected = h * (1 + w * {0: 1, 2: 3, 6: 4}[colour])
+        rows = decoder.decompress(stream, expected + 1)
+        # PNG 11.2.4 permits unused bytes inside the final IDAT, but not after IEND.
+        _require(len(rows) == expected and decoder.eof and len(decoder.unused_data) <= last_idat, "bad IDAT")
+        if colour == 6:
+            header[9] = 2
+            stream = zlib.compress(presets.rgb_rows(rows, w))
+        with tempfile.TemporaryDirectory(prefix="dmk-mesh-png-") as folder:
+            tmp = Path(folder) / "texture.png"
+            tmp.write_bytes(_PNG + chunk(b"IHDR", header) + chunk(b"IDAT", stream) + data[pos:end])
             pixels, w, h = _png_pixels(tmp)
-        except (zlib.error, IndexError, struct.error) as exc:
-            raise ValueError("invalid PNG image data") from exc
+    except (zlib.error, IndexError, struct.error) as exc:
+        raise ValueError("invalid PNG image data") from exc
     return TextureImage(w, h, [pixels[i:i+w] for i in range(0, len(pixels), w)], name)
 
 @dataclass
@@ -205,30 +205,30 @@ def _texture(anchor, root, libraries, selected, uvs):
         except FileNotFoundError as exc:
             missing = exc
             continue
-        active, spec = None, None
+        active, block = None, {}
         for words in _lines(data):
             if not words:
                 continue
             tag, value = words[0], words[1].strip() if len(words) > 1 else ""
             if tag == "newmtl":
-                if spec or selected and active == selected:
+                if "map_Kd" in block or selected and active == selected:
                     break
-                active = value.strip('"')
+                active, block = value.strip('"'), {}
             elif not selected or active == selected:
-                _require(tag != "map_d" and (tag != "d" or float(value) == 1)
-                         and (tag != "Tr" or float(value) == 0), "unsupported material opacity")
-                if tag == "map_Kd" and spec is None:
-                    spec = value
-        if spec is not None:
-            filename, opts = _mtl_name(spec)
+                block.setdefault(tag, value)
+        if "map_Kd" in block or selected and active == selected:
+            _require("map_d" not in block and float(block.get("d", 1)) == 1 and float(block.get("Tr", 0)) == 0,
+                     "unsupported material opacity")
+            if "map_Kd" not in block:
+                return None
+            filename, opts = _mtl_name(block["map_Kd"])
             png, blob = _asset(anchor, root, mtl.parent, filename, presets.MAX_FILE)
             texture = decode_png_bytes(blob, png.stem)
-            _require(opts.get("-clamp", "off") == "off" or texture.width == texture.height == 1,
-                     "expected repeat wrapping")
+            repeat = opts.get("-clamp", "off") == "off" and not any(opts.get("-t", []))
+            _require(repeat or texture.width == texture.height == 1, "unsupported map wrapping or turbulence")
+            _require(opts.get("-mm", [0., 1.]) == [0., 1.], "unsupported material gain")
             presets.map_uv(uvs, opts)
             return texture
-        if selected and active == selected:
-            return None
     if missing:
         raise missing
     _require(not selected, "unknown OBJ material")
@@ -277,7 +277,7 @@ def _parse_obj(path, data, anchor, root):
             values = tuple(map(float, text.split()))
             _require(len(values) >= (2 if tag == "vt" else 3) and all(map(presets.float32, values)), f"bad OBJ {tag}")
             if tag == "vt":
-                texcoords.append((values[0], 1 - values[1]))
+                texcoords.append(values[:2])
             elif tag == "vn":
                 normals.append(unit_normal(values[:3]))
             else:
@@ -295,11 +295,11 @@ def _parse_obj(path, data, anchor, root):
     _require(indices, "OBJ has no faces")
     _require(not colors or len(colors) == len(vertices), "mixed OBJ vertex colours")
     pos = [vertices[v] for v, _, _ in corners]
-    uv = [texcoords[t] if t is not None else (0., 0.) for _, t, _ in corners]
+    texture = _texture(anchor, root, libraries, materials.pop(), texcoords)
+    uv = [(texcoords[t][0], 1. - texcoords[t][1]) if t is not None else (0., 0.) for _, t, _ in corners]
     rgb = [colors[v] for v, _, _ in corners] if colors else None
     norm = [normals[n] for _, _, n in corners if n is not None]
     norm = norm if len(norm) == len(pos) else compute_vertex_normals(pos, indices)
-    texture = _texture(anchor, root, libraries, materials.pop(), uv)
     return _checked(MeshData(path.stem, pos, norm, uv, rgb, indices, texture, {"source": path.name}))
 
 def _checked(mesh: MeshData) -> MeshData:
@@ -364,7 +364,7 @@ def write_glb(mesh: MeshData, path: Path | None = None) -> bytes:
             staged.write_bytes(out)
             mode = path.lstat().st_mode if path.exists() or path.is_symlink() else 0o600
             _require(mode == 0o600 or mode & 0o170000 == 0o100000, "expected regular GLB destination")
-            staged.chmod(mode & 0o600 & staged.stat().st_mode)
+            staged.chmod(mode & 0o666)
             os.replace(staged, path)
     return out
 
@@ -403,8 +403,14 @@ class _Reader:
         _require(padding in (0, -size % 4) and not any(data[size:]), "invalid GLB buffer")
         self.doc, self.data, self.uses = doc, memoryview(data)[:size], {}
 
-    def view(self, index):
+    def view(self, index, target=None):
         view = _ref(self.doc.get("bufferViews"), index)
+        if target is None:
+            _require(not {"byteStride", "target"}.intersection(view), "invalid image view")
+        if index in self.uses:
+            _require(target == self.uses[index] == 34962 and "byteStride" in view, "invalid shared view")
+        self.uses[index] = target
+        _require(view.get("target", target) == target, "invalid GLB view target")
         start = _uint(view.get("byteOffset", 0))
         end = start + _uint(view.get("byteLength"))
         _require(_uint(view.get("buffer")) == 0 and end <= len(self.data), "invalid GLB bufferView")
@@ -421,10 +427,7 @@ class _Reader:
             _require(all(isinstance(acc.get(k), list) and len(acc[k]) == 3 and all(type(v) in (int, float) for v in acc[k])
                          for k in ("min", "max")), "missing or invalid POSITION bounds")
         _require("sparse" not in acc, "sparse GLB data not supported")
-        view, data = self.view(acc.get("bufferView"))
-        target = 34963 if name == "indices" else 34962
-        _require(view.get("target", target) == self.uses.setdefault(acc["bufferView"], target) == target,
-                 f"invalid {name} buffer view usage")
+        view, data = self.view(acc.get("bufferView"), 34963 if name == "indices" else 34962)
         row = struct.Struct("<" + _FORMAT[component] * _WIDTH[shape])
         size = struct.calcsize("<" + _FORMAT[component])
         count, offset = _uint(acc.get("count")), _uint(acc.get("byteOffset", 0))
@@ -438,7 +441,7 @@ class _Reader:
             limit = presets.MAX_VERTICES
         _require(count <= limit, "GLB accessor decode budget exceeded")
         if "byteStride" in view:
-            _require(4 <= stride <= 252 and stride % 4 == 0, "invalid GLB byteStride")
+            _require(4 <= stride <= min(252, len(data)) and stride % 4 == 0, "invalid GLB byteStride")
         start = _uint(view.get("byteOffset", 0)) + offset
         _require(row.size <= stride and offset % size == start % size == 0, "invalid GLB layout")
         _require(count and offset + (count - 1) * stride + row.size <= len(data), "short GLB accessor")

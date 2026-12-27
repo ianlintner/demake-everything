@@ -173,8 +173,7 @@ class TestGLB(unittest.TestCase):
         doc, body = parts(raw)
         self.assertEqual(doc["meshes"][0]["extras"], {"dmk_mesh": self.mesh.extras})
         self.assertEqual(doc["asset"], {"version": "2.0", "generator": "dmk-mesh-forge"})
-        self.assertEqual(doc["images"][0]["mimeType"], "image/png")
-        self.assertEqual(doc["samplers"][0]["magFilter"], 9728)
+        self.assertEqual((doc["images"][0]["mimeType"], doc["samplers"][0]["magFilter"]), ("image/png", 9728))
         self.assertEqual(doc["buffers"][0]["byteLength"], len(body))
         self.assertEqual((doc["accessors"][0]["min"], doc["accessors"][0]["max"]), ([0, 0, 0], [1, 1, 0]))
         self.assertTrue(all(v["byteOffset"] % 4 == 0 for v in doc["bufferViews"]))
@@ -220,6 +219,10 @@ class TestGLB(unittest.TestCase):
 
     def test_inline_vs_external_texture(self):
         doc, body = parts(write_glb(self.mesh))
+        image = doc["bufferViews"][doc["images"][0]["bufferView"]]
+        image["byteStride"] = 4
+        self.assertRaises(ValueError, read_glb, pack(doc, body))
+        image.pop("byteStride")
         doc["images"] = [{"uri": "data:image/png;base64," + base64.b64encode(BLUE.to_png_bytes()).decode()}]
         self.assertEqual(read_glb(pack(doc, body)), self.mesh)
         for uri in ("https://example.org/texture.png", "other.png"):
@@ -282,15 +285,14 @@ class TestGLB(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "indices", read_glb, raw)
             else:
                 self.assertEqual(read_glb(raw).indices, TRI.indices)
-        doc, data, _ = triangle()
-        doc["bufferViews"][1]["byteStride"] = 4
-        self.assertRaisesRegex(ValueError, "strided indices", read_glb, pack(doc, data))
 
     def test_glb_buffer_and_accessor_types(self):
+        self.doc["bufferViews"][1]["byteStride"] = 4
+        self.assertRaisesRegex(ValueError, "strided indices", read_glb, pack(self.doc, self.data))
+        self.doc["bufferViews"][1].pop("byteStride")
         raw = pack(self.doc, self.data)
         self.assertEqual(parts(raw)[1], self.data + bytes(2))
-        self.assertEqual(read_glb(raw).positions, POINTS)
-        self.assertEqual(read_glb(raw).indices, TRI.indices)
+        self.assertEqual((read_glb(raw).positions, read_glb(raw).indices), (POINTS, TRI.indices))
         for target, key, value in (
             ("a", "min", None), ("v", "target", 34963), ("a", "type", "VEC2"), ("a", "componentType", 5121), ("a", "componentType", []),
             ("a", "sparse", {"count": 1}), ("i", "type", "VEC3"), ("p", "indices", 0),
@@ -430,7 +432,6 @@ class TestOBJ(unittest.TestCase):
         (folder / "cloth.mtl").write_text("newmtl red\nmap_Kd red.png\nnewmtl blue\nmap_Kd blue.png\n")
         mesh = self.load("mtllib materials/cloth.mtl\nusemtl blue\n" + self.face)
         self.assertEqual(mesh.texture.pixels, [[(1, 2, 3)]])
-        self.assertRaises(ValueError, self.load, "usemtl\n" + self.face)
 
     def test_quoted_mtllib_internal_symlink(self):
         (self.root / "alias.png").symlink_to("blue.png")
@@ -447,7 +448,7 @@ class TestOBJ(unittest.TestCase):
 
     def test_missing_and_bad_input(self):
         self.assertRaises(FileNotFoundError, load_obj, self.obj)
-        for text in ("v 0 0 0", "v 0 0 0\nv 1 0 0\nf 1 9 2", "v 0 0 0 1 0 0\n" + self.face):
+        for text in ("usemtl\n" + self.face, "v 0 0 0", "v 0 0 0\nv 1 0 0\nf 1 9 2", "v 0 0 0 1 0 0\n" + self.face):
             self.assertRaises(ValueError, self.load, text)
         for record in ("v 0 0", "vt 0", "vn 0 0", "f 1 2", "vt inf 0", "vn 0 nan 0", "v 0 0 0 inf 0 0"):
             self.assertRaises(ValueError, self.load, self.face + record)
