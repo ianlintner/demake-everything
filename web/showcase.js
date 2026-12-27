@@ -70,12 +70,9 @@
   const btnTheater = document.getElementById("btn-theater");
 
   let zoomPref = "auto";
-  let zoomUserSet = false; // explicit Zoom button choice; otherwise use the target's default_scale
+  let gbFitDpr = 1;
   let theaterMode = false;
-  let touchPadMode = "auto"; // reserved by later tickets; no UI in Ticket 1
-  let uploadPolicy = null; // policy of the target a user ROM was uploaded over
-
-  // Default to the selected target's manifest default_scale once its policy is known.
+  let touchPadMode = "auto";
 
   let binjgbModule = null;
   let emulator = null;
@@ -85,7 +82,6 @@
   let currentShowcase = null;
   let currentRomBuffer = null;
   let currentRomName = "";
-  let currentDownload = null; // {href, filename} of the running Game Boy cartridge, null for a user upload
   let playerMode = null; // "binjgb" | "lakesnes" | "none": which stage the page shows (set by applyMode)
   let cgbMode = false; // the binjgb stage holds a Game Boy Color ROM: no DMG palette
   let snesMode = false; // which stage the page is showing; true even while a SNES cartridge is still loading
@@ -256,6 +252,8 @@
 
     step(ms) {
       if (this.paused) return;
+      // Embedded browsers may switch pixel density without a resize or media event.
+      if (gbFitDpr !== (window.devicePixelRatio || 1)) fitGbCanvas();
       this.rafId = requestAnimationFrame((t) => this.step(t));
       const nowSec = ms / 1000;
       const deltaSec = Math.max(nowSec - (this.lastRafSec || nowSec), 0);
@@ -319,29 +317,26 @@
   function computeCanvasFit(nativeW, nativeH, availCssWidth, dpr, maxScale, scaleMode, isNarrow, hasHost) {
     const safeAvail = availCssWidth > 0 ? availCssWidth : nativeW;
     const allowResponsiveAuto = maxScale === null || maxScale > 1;
-    // allow_zoom=false (maxScale 1) always means native resolution, even on narrow hosts
-    // or when the host is smaller than the canvas backing store.
-    const useResponsiveFit = allowResponsiveAuto && Boolean(hasHost) && (
-      safeAvail < nativeW || scaleMode === "fit" || (scaleMode === "auto" && isNarrow)
+    const useResponsiveFit = Boolean(hasHost) && (
+      safeAvail < nativeW || scaleMode === "fit" || (scaleMode === "auto" && isNarrow && allowResponsiveAuto)
     );
     if (useResponsiveFit) {
       return { useResponsiveFit: true, width: "100%", height: "auto", aspectRatio: nativeW + " / " + nativeH, scale: null };
     }
     const safeDpr = dpr > 0 ? dpr : 1;
-    // maxScale bounds the CSS-pixel zoom factor; DPR only affects device-pixel rounding.
-    const fitScale = Math.max(1, Math.floor(safeAvail / nativeW));
-    const cap = maxScale != null ? Math.max(1, Math.min(Math.floor(maxScale), fitScale)) : fitScale;
-    const req = typeof scaleMode === "number" ? Math.max(1, Math.floor(scaleMode)) : cap;
-    const scale = Math.max(1, Math.min(req, cap));
-    const deviceFactor = Math.max(1, Math.round(scale * safeDpr));
-    const cssWidth = (nativeW * deviceFactor) / safeDpr;
-    const cssHeight = (nativeH * deviceFactor) / safeDpr;
+    const maxFitDev = Math.max(1, Math.floor((safeAvail * safeDpr) / nativeW));
+    const maxDev = maxScale != null ? Math.max(1, Math.floor(maxScale * safeDpr)) : maxFitDev;
+    const capDev = Math.min(maxFitDev, maxDev);
+    const reqDev = typeof scaleMode === "number" ? Math.max(1, Math.floor(scaleMode * safeDpr)) : capDev;
+    const scale = Math.max(1, Math.min(reqDev, capDev));
+    const cssWidth = (nativeW * scale) / safeDpr;
+    const cssHeight = (nativeH * scale) / safeDpr;
     return { useResponsiveFit: false, width: cssWidth + "px", height: cssHeight + "px", aspectRatio: "", scale };
   }
 
   function getDisplayPolicy(sc) {
+    // default_scale is a manifest hint. Auto always fits the live container at its current DPR.
     if (sc && sc.display_policy) return sc.display_policy;
-    if (!sc && uploadPolicy) return uploadPolicy;
     const isTv = Boolean(sc && playerFor(sc) === "lakesnes");
     return {
       shell: isTv ? "tube_tv" : "handheld",
@@ -369,7 +364,8 @@
     const host = canvas.parentElement;
     const avail = (host && host.clientWidth > 0) ? host.clientWidth : SCREEN_WIDTH;
     const isNarrow = Boolean(window.innerWidth && window.innerWidth <= 640);
-    const fit = computeCanvasFit(SCREEN_WIDTH, SCREEN_HEIGHT, avail, window.devicePixelRatio || 1,
+    gbFitDpr = window.devicePixelRatio || 1;
+    const fit = computeCanvasFit(SCREEN_WIDTH, SCREEN_HEIGHT, avail, gbFitDpr,
       maxScale, mode, isNarrow, Boolean(host));
     canvas.style.aspectRatio = fit.aspectRatio;
     canvas.style.width = fit.width;
@@ -385,29 +381,19 @@
     playerMode = mode;
     snesMode = isSnes;
     cgbMode = Boolean(cgb) && isBinjgb;
-    if (isNone) theaterMode = false;
     dmgShell.classList.toggle("hidden", !isBinjgb);
     workspace.classList.toggle("snes-active", isSnes);
+    if (isNone) theaterMode = false;
     snesStage.classList.toggle("hidden", !isSnes);
     clipStage.classList.toggle("hidden", !isNone);
     document.querySelectorAll(".gb-only").forEach((el) => el.classList.toggle("hidden", !isBinjgb));
     btnPalette.classList.toggle("hidden", !isBinjgb || cgbMode);
     document.querySelectorAll(".snes-only").forEach((el) => el.classList.toggle("hidden", !isSnes));
     for (const el of [btnAudio, btnPause, btnReset, btnZoom, btnTheater]) el.classList.toggle("hidden", isNone);
-    if (!policy.allow_zoom) zoomPref = 1;
-    else {
-      // Honour the manifest's default_scale for a fresh target while preserving an
-      // explicit user choice when it is still valid for this target.
-      const defaultPref = Number(policy.default_scale);
-      if (Number.isInteger(defaultPref) && defaultPref >= 1 && defaultPref <= policy.max_integer_scale) {
-        if (!zoomUserSet && defaultPref > 1) zoomPref = defaultPref;
-      }
-      if (typeof zoomPref === "number" && zoomPref > policy.max_integer_scale) zoomPref = "auto";
-    }
+    if (!policy.allow_zoom || (typeof zoomPref === "number" && zoomPref > policy.max_integer_scale)) zoomPref = "auto";
     syncZoomButton(policy);
     syncTheater();
-    if (isBinjgb) fitGbCanvas();
-    else if (isSnes && snesPlayer) snesPlayer.fit();
+    refitPlayer();
     if (!isBinjgb) document.querySelectorAll("[data-btn].pressed").forEach((el) => el.classList.remove("pressed"));
   }
 
@@ -436,10 +422,6 @@
       img.src = "./" + encodeURI(sc.contact_sheet_url);
       clipMedia.appendChild(img);
     }
-    btnDownload.href = "./" + sc.rom_url;
-    btnDownload.download = sc.rom_filename;
-    btnDownload.textContent = "Download " + (sc.rom_ext || "ROM");
-    btnDownload.style.display = "inline-flex";
   }
 
   function setSnesOverlay(text) {
@@ -447,23 +429,29 @@
     snesOverlay.classList.toggle("hidden", !text);
   }
 
+  async function fetchRom(sc) {
+    const resp = await fetch("./" + sc.rom_url);
+    if (!resp.ok) throw new Error("ROM HTTP " + resp.status);
+    return resp.arrayBuffer();
+  }
+
   async function bootSnes(sc) {
     const token = ++loadToken;
     stopEmulator();
     setSnesOverlay("Booting " + sc.title + "...");
     try {
-      const resp = await fetch("./" + sc.rom_url);
-      if (!resp.ok) throw new Error("ROM HTTP " + resp.status);
-      const buf = await resp.arrayBuffer();
+      const buf = await fetchRom(sc);
       if (token !== loadToken) return;
       const policy = getDisplayPolicy(currentShowcase || sc);
       const player = await DmkSnes.start({
         canvas: snesCanvas,
+        isCurrent: () => token === loadToken,
         slug: sc.slug,
         getAudioContext: () => (audioEnabled ? audioCtx : null),
         scaleMode: policy.allow_zoom ? zoomPref : 1,
         maxScale: policy.allow_zoom ? policy.max_integer_scale : 1,
       }, buf);
+      if (!player) return; // superseded during WASM initialization
       if (token !== loadToken) {
         player.destroy();
         return;
@@ -481,37 +469,34 @@
     }
   }
 
-  async function bootRomBuffer(romBuffer, label, downloadHref, downloadFilename) {
+  // The source may be a pending network/file read or the buffer retained for Reset.
+  async function bootRomBuffer(source, label) {
     const token = ++loadToken;
-    setOverlay("Booting " + label + "...");
     stopEmulator();
-    currentRomBuffer = romBuffer;
-    currentRomName = label;
-    currentDownload = downloadHref ? { href: downloadHref, filename: downloadFilename || "cartridge.gb" } : null;
-    const shortLabel = label.replace(/\s*\([^)]*\)\s*$/, "").trim();
-    activeCartLabel.textContent = shortLabel.toUpperCase();
-    if (currentDownload) {
-      btnDownload.href = currentDownload.href;
-      btnDownload.download = currentDownload.filename;
-      btnDownload.style.display = "inline-flex";
-    } else {
-      btnDownload.style.display = "none";
+    currentRomBuffer = null;
+    activeCartLabel.textContent = label.replace(/\s*\([^)]*\)\s*$/, "").trim().toUpperCase();
+    setOverlay("Booting " + label + "...");
+    try {
+      const romBuffer = await source;
+      if (token !== loadToken) return;
+      const mod = binjgbModule || await Binjgb({ locateFile: (file) => "./vendor/" + file });
+      if (token !== loadToken) return;
+      binjgbModule = mod;
+      emulator = new DmkEmulator(mod, romBuffer);
+      if (!cgbMode) emulator.setPalette(PALETTES[paletteIndex].id);
+      // Paint the LCD before the first animation frame arrives.
+      emulator.runUntil(emulator.ticks + CPU_TICKS_PER_SECOND / 30);
+      emulator.start();
+      fitGbCanvas();
+      currentRomBuffer = romBuffer;
+      currentRomName = label;
+      btnPause.textContent = "Pause";
+      setOverlay("");
+    } catch (err) {
+      if (token !== loadToken) return;
+      stopEmulator();
+      setOverlay("Failed to start: " + err.message);
     }
-    btnPause.textContent = "Pause";
-    if (!binjgbModule) {
-      binjgbModule = await Binjgb({
-        locateFile: (file) => "./vendor/" + file,
-      });
-    }
-    if (token !== loadToken) return;
-    emulator = new DmkEmulator(binjgbModule, romBuffer);
-    // DMG monochrome palettes only apply to DMG ROMs; Game Boy Color ROMs keep their own colours.
-    if (!cgbMode) emulator.setPalette(PALETTES[paletteIndex].id);
-    // Advance 1 frame immediately so the LCD shows pixels even before rAF settles
-    emulator.runUntil(emulator.ticks + CPU_TICKS_PER_SECOND / 30);
-    emulator.start();
-    fitGbCanvas();
-    setOverlay("");
   }
 
   function escapeHtml(str) {
@@ -527,8 +512,9 @@
       `${sc.target_name} (${sc.target_era}) · ${sc.source_kind.toUpperCase()} DEMAKE`;
     document.getElementById("meta-title").textContent = sc.title;
     document.getElementById("meta-pitch").textContent = sc.pitch;
-    document.getElementById("meta-rom-badge").textContent =
-      `${(sc.rom_bytes / 1024).toFixed(1)} KB / ${sc.max_rom_kb} KB`;
+    const romLimit = sc.max_rom_kb ?? 0;
+    const romSize = Number.isFinite(sc.rom_bytes) ? `${(sc.rom_bytes / 1024).toFixed(1)} KB` : "—";
+    document.getElementById("meta-rom-badge").textContent = romLimit > 0 ? `${romSize} / ${romLimit} KB` : romSize;
 
     const summary = sc.summary || {};
     const counts = summary.dispositions || {};
@@ -585,8 +571,9 @@
   }
 
   function renderControlsPanel(sc) {
+    if (!sc) return;
     const hw = sc.hardware || {};
-    const disp = sc.display || {};
+    const disp = sc.display || { width: 160, height: 144, max_colors: 4 };
     const el = document.getElementById("panel-controls");
     const rows = (sc.controls || []).map((c) => {
       const kind = ["button", "key", "pointer", "text"].find((k) => c[k] !== undefined);
@@ -595,24 +582,32 @@
       <tr>
         <td><code>${escapeHtml(val)}</code></td>
         <td>${escapeHtml(kind || "—")}</td>
-        <td>${escapeHtml(c.action)}</td>
+        <td>${escapeHtml(c.action || "")}</td>
       </tr>
     `;
     }).join("");
     const loopItems = (sc.core_loop || []).map((s) => `<li>${escapeHtml(s)}</li>`).join("");
     const isTextGrid = disp.ui_paradigm === "text_grid" || disp.ui_paradigm === "block_form";
-    const displayText = isTextGrid
-      ? `${disp.columns ?? "?"}&times;${disp.rows ?? "?"} &middot; ${escapeHtml(disp.charset || "text")}`
-      : `${disp.width ?? "?"}&times;${disp.height ?? "?"} &middot; ${disp.max_colors ?? "?"} ${(disp.max_colors || 0) > 4 ? "colours" : "shades"}`;
+    const hasCharset = isTextGrid || disp.ui_paradigm === "line_printer";
+    const detail = hasCharset && disp.charset ? ` title="Character set: ${escapeHtml(disp.charset)}"` : "";
+    let resolution = disp.ui_paradigm || "text";
+    if (disp.width && disp.height) resolution = `${disp.width}×${disp.height}`;
+    else if (disp.columns && disp.rows) resolution = `${disp.columns}×${disp.rows} chars`;
+    else if (disp.columns) resolution = `${disp.columns} cols`;
+    else if (Array.isArray(disp.segments)) resolution = `${disp.segments.length} segments`;
+    const colorText = disp.max_colors == null ? "" : ` · ${disp.max_colors} ${disp.max_colors > 4 ? "colours" : "shades"}`;
+    // Format labels as text, then escape each dynamic field before insertion into the existing template.
+    const persistence = disp.ui_paradigm === "vector" && disp.persistence ? ` · ${disp.persistence}` : "";
+    const displayText = escapeHtml(resolution + persistence + colorText);
     const cpuText = hw.cpu ? escapeHtml(hw.cpu) : "Not specified";
     const audioText = hw.audio_channels != null
       ? `${escapeHtml(hw.audio_channels)} audio channel(s)`
-      : "Not specified";
+      : "—";
     el.innerHTML = `
       <div class="spec-grid">
         <div class="spec-box"><div class="spec-k">CPU</div><div class="spec-v">${cpuText}</div></div>
-        <div class="spec-box"><div class="spec-k">Display</div><div class="spec-v">${displayText}</div></div>
-        <div class="spec-box"><div class="spec-k">RAM / ROM</div><div class="spec-v">${hw.ram_kb ?? "?"} KB RAM / ${sc.max_rom_kb ?? 0} KB ROM</div></div>
+        <div class="spec-box"><div class="spec-k">Display</div><div class="spec-v"${detail}>${displayText}</div></div>
+        <div class="spec-box"><div class="spec-k">RAM / ROM</div><div class="spec-v">${escapeHtml(hw.ram_kb ?? "—")} KB RAM / ${escapeHtml(sc.max_rom_kb ?? "—")} KB ROM</div></div>
         <div class="spec-box"><div class="spec-k">Audio</div><div class="spec-v">${audioText}</div></div>
       </div>
       <h3 class="section-h3">Control Mapping</h3>
@@ -648,9 +643,6 @@
     const sc = manifest.showcases.find((s) => s.slug === slug) || manifest.showcases[0];
     if (!sc) return;
     currentShowcase = sc;
-    zoomPref = "auto";
-    zoomUserSet = false;
-    uploadPolicy = null;
     filterAction = "all";
     cartTabsEl.querySelectorAll(".cart-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.slug === sc.slug);
@@ -667,36 +659,22 @@
     }
     applyMode(player, sc.target_id === "gbc" || sc.rom_ext === ".gbc");
     currentRomBuffer = null; // nothing for Reset to reboot until this cartridge has loaded
+    // A selection owns its tab, URL and download immediately, even while the ROM is in flight.
+    const extension = sc.rom_ext || (isSnes ? ".sfc" : player === "none" ? "ROM" : cgbMode ? ".gbc" : ".gb");
+    btnDownload.href = "./" + sc.rom_url;
+    btnDownload.download = sc.rom_filename;
+    btnDownload.textContent = "Download " + extension;
+    btnDownload.style.display = "inline-flex";
+    if (window.location.hash !== "#" + sc.slug) history.replaceState(null, "", "#" + sc.slug);
     if (player === "none") {
       showClipStage(sc);
-      if (window.location.hash !== "#" + sc.slug) history.replaceState(null, "", "#" + sc.slug);
-      return;
-    }
-    if (isSnes) {
+    } else if (isSnes) {
       setOverlay("");
       snesCartLabel.textContent = sc.title.replace(/\s*\([^)]*\)\s*$/, "").toUpperCase();
-      btnDownload.href = "./" + sc.rom_url;
-      btnDownload.download = sc.rom_filename;
-      btnDownload.textContent = "Download .sfc";
-      btnDownload.style.display = "inline-flex";
-      if (window.location.hash !== "#" + sc.slug) history.replaceState(null, "", "#" + sc.slug);
       await bootSnes(sc);
-      return;
-    }
-    setSnesOverlay("");
-    btnDownload.textContent = "Download " + (sc.rom_ext || (cgbMode ? ".gbc" : ".gb"));
-    const token = ++loadToken;
-    stopEmulator();
-    const resp = await fetch("./" + sc.rom_url);
-    if (!resp.ok) {
-      setOverlay("Failed to load ROM: " + sc.rom_url);
-      return;
-    }
-    const buf = await resp.arrayBuffer();
-    if (token !== loadToken) return;
-    await bootRomBuffer(buf, sc.title, "./" + sc.rom_url, sc.rom_filename);
-    if (window.location.hash !== "#" + sc.slug) {
-      history.replaceState(null, "", "#" + sc.slug);
+    } else {
+      setSnesOverlay("");
+      await bootRomBuffer(fetchRom(sc), sc.title);
     }
   }
 
@@ -705,8 +683,7 @@
     if (snesMode) {
       if (snesPlayer) snesPlayer.reset(); // still loading: nothing to reset, and never boot the old Game Boy
     } else if (currentRomBuffer) {
-      bootRomBuffer(currentRomBuffer, currentRomName,
-        currentDownload && currentDownload.href, currentDownload && currentDownload.filename);
+      bootRomBuffer(currentRomBuffer, currentRomName);
     }
   }
 
@@ -882,7 +859,7 @@
     const policy = getDisplayPolicy(currentShowcase);
     syncTheater();
     if (snesPlayer) snesPlayer.setScaleMode(policy.allow_zoom ? zoomPref : 1, policy.allow_zoom ? policy.max_integer_scale : 1);
-    else fitGbCanvas();
+    else if (playerMode === "binjgb") fitGbCanvas();
   }
 
   btnZoom.addEventListener("click", () => {
@@ -892,7 +869,6 @@
     const cycle = ["auto", ...Array.from({ length: policy.max_integer_scale }, (_, i) => i + 1), "fit"];
     const idx = cycle.indexOf(zoomPref);
     zoomPref = cycle[(idx + 1) % cycle.length];
-    zoomUserSet = true;
     if (typeof zoomPref === "number" && zoomPref >= 3 && !theaterMode && window.innerWidth > 920) theaterMode = true;
     syncZoomButton(policy);
     applyZoomOrTheater();
@@ -907,35 +883,39 @@
     applyZoomOrTheater();
   });
 
-  window.addEventListener("resize", () => {
+  function refitPlayer() {
     if (playerMode === "binjgb") fitGbCanvas();
-    else if (playerMode === "lakesnes" && snesPlayer) snesPlayer.fit();
-  });
-  window.addEventListener("orientationchange", () => {
-    if (playerMode === "binjgb") fitGbCanvas();
-    else if (playerMode === "lakesnes" && snesPlayer) snesPlayer.fit();
-  });
+    else if (playerMode === "lakesnes" && snesPlayer) snesPlayer.onResize();
+  }
+  // The SNES player registers and releases its own resize and orientation listeners.
+  const refitHandheld = () => { if (playerMode === "binjgb") fitGbCanvas(); };
+  window.addEventListener("resize", refitHandheld);
+  window.addEventListener("orientationchange", refitHandheld);
+
+  // Moving the window between displays can change DPR without a CSS resize.
+  function watchResolution() {
+    if (!window.matchMedia) return;
+    const resolution = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    resolution.addEventListener("change", () => {
+      refitPlayer();
+      watchResolution();
+    }, { once: true });
+  }
+  watchResolution();
 
   // Custom .gb upload & drag-drop
-  async function loadUserRomFile(file) {
-    const token = ++loadToken; // a newer switch (or upload) invalidates this read
-    stopEmulator();
-    currentRomBuffer = null;
-    uploadPolicy = getDisplayPolicy(currentShowcase); // keep the active target's policy for a bare ROM
+  function loadUserRomFile(file) {
     currentShowcase = null;
-    zoomPref = "auto";
-    zoomUserSet = false;
     applyMode("binjgb", /\.gbc$/i.test(file.name), null);
     setSnesOverlay("");
     btnHelpCard.classList.add("hidden");
     btnHelpCard.href = "#";
     cartTabsEl.querySelectorAll(".cart-btn").forEach((b) => b.classList.remove("active"));
-    btnDownload.textContent = "Download " + (cgbMode ? ".gbc" : ".gb");
     btnDownload.style.display = "none";
+    btnDownload.removeAttribute("href");
+    btnDownload.removeAttribute("download");
     if (window.location.hash) history.replaceState(null, "", window.location.pathname + window.location.search);
-    const buf = await file.arrayBuffer();
-    if (token !== loadToken) return;
-    await bootRomBuffer(buf, file.name, null, file.name);
+    return bootRomBuffer(file.arrayBuffer(), file.name);
   }
 
   romUpload.addEventListener("change", (ev) => {
@@ -986,7 +966,7 @@
         snesKeyMask: snesPlayer ? snesPlayer.keyMask : 0,
         shell: getDisplayPolicy(currentShowcase).shell,
         allowZoom: Boolean(getDisplayPolicy(currentShowcase).allow_zoom),
-        zoom: zoomPref,
+        zoom: getDisplayPolicy(currentShowcase).allow_zoom ? zoomPref : 1,
         theater: theaterMode,
         crt: "off",
         touchPad: touchPadMode,
@@ -1020,7 +1000,7 @@
         btn.addEventListener("click", () => selectShowcase(btn.dataset.slug));
       });
       const initialSlug = parseShowcaseHash(window.location.hash);
-      await selectShowcase(initialSlug);
+      if (!loadToken) await selectShowcase(initialSlug); // an early local upload wins
     } catch (err) {
       console.error(err);
       setOverlay("Boot error: " + err.message);

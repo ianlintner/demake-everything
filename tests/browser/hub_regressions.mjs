@@ -46,6 +46,10 @@ const gb = manifest.showcases.find((s) => s.player === 'binjgb' || s.target_id =
 const snes = manifest.showcases.find((s) => s.target_id === 'snes');
 const none = manifest.showcases.find((s) => s.player === 'none'); // a target with no browser core, when the site has one
 
+const locked = manifest.showcases.filter(sc => sc.display_policy?.allow_zoom === false &&
+    (sc.player === 'binjgb' || sc.player === 'lakesnes'));
+if (allowZoomFalseOnly && !locked.length) throw new Error('no playable showcase with display_policy.allow_zoom === false');
+
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm',
   '.gb': 'application/octet-stream', '.gbc': 'application/octet-stream', '.sfc': 'application/octet-stream',
   '.nes': 'application/octet-stream', '.mp4': 'video/mp4', '.png': 'image/png' };
@@ -69,6 +73,7 @@ class Page {
   constructor() { this.id = 0; this.pending = new Map(); this.events = []; this.errors = []; this.paused = []; }
   async open() {
     const t = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
+    this.targetId = t.id;
     this.ws = new WebSocket(t.webSocketDebuggerUrl);
     await new Promise((res, rej) => { this.ws.onopen = res; this.ws.onerror = rej; });
     this.ws.onmessage = (ev) => {
@@ -96,6 +101,20 @@ class Page {
     const base = { key, code, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) };
     await this.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
     await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+  }
+  async click(selector) {
+    const { x, y, hit } = await this.eval(`(async () => {
+      const button = document.querySelector(${JSON.stringify(selector)});
+      button.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      await new Promise(requestAnimationFrame);
+      const r = button.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      return { x, y, hit: button.contains(document.elementFromPoint(x, y)) };
+    })()`);
+    if (!hit) throw new Error(`target obscured: ${selector}`);
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    }
   }
   async upload(path) {
     const { root } = await this.send('DOM.getDocument');
@@ -133,20 +152,19 @@ async function scenario(name, fn) {
   const page = new Page();
   try { await page.open(); await fn(page); if (page.errors.length) throw new Error('console errors: ' + page.errors.join(' | ')); results.push([name, null]); }
   catch (e) { results.push([name, e.message]); }
+  finally {
+    // Retire each emulator before the next case; hidden tabs otherwise retain CPU and GPU resources.
+    if (page.targetId) await fetch(`http://127.0.0.1:${port}/json/close/${page.targetId}`);
+    page.ws?.close();
+  }
 }
 const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 
-const gbRom = join(site, gb.rom_url);
-const slowRom = join(tmp, 'slow.gb');
-copyFileSync(gbRom, slowRom);
-const userRom = join(tmp, 'mine.gb');
-copyFileSync(gbRom, userRom);
 
 if (allowZoomFalseOnly) {
   // Non-pixel / wide target: zoom must be disabled and the canvas must stay at native resolution.
   for (const [w, h, dpr, mobile] of [[1280, 1000, 1, false], [390, 844, 2, true]]) {
-    for (const sc of [snes, gb]) {
-      if (!sc) continue;
+    for (const sc of locked) {
       await scenario(`allow_zoom=false: ${sc.slug} at ${w}x${h}`, async (p) => {
         await p.setViewport(w, h, dpr, mobile);
         await p.load(sc.slug);
@@ -160,34 +178,146 @@ if (allowZoomFalseOnly) {
         ok(check.disabled === true, `${sc.slug}: #btn-zoom is not disabled`);
         ok(check.label === 'Zoom: Native (1x)', `${sc.slug}: unexpected zoom label ${check.label}`);
         const before = await p.state();
-        await p.eval("document.getElementById('btn-zoom').click()");
+        ok(!before.allowZoom && before.zoom === 1, `${sc.slug}: wrong native zoom before click`);
+        await p.click('#btn-zoom');
         await sleep(150);
         const after = await p.state();
         ok(after.allowZoom === false && after.zoom === 1, `${sc.slug}: zoom changed despite allow_zoom=false`);
         const native = sc.player === 'binjgb' ? [160, 144] : [256, 224];
-        ok(check.w <= native[0] + 1 && check.h <= native[1] + 1 &&
-          Math.abs(Math.round(check.w * dpr) % native[0]) <= 1,
-          `${sc.slug}: canvas is ${check.w}x${check.h} at dpr ${dpr}, expected <= native ${native[0]}x${native[1]} with integer device pixels`);
+        ok(Math.round(check.w) === native[0] && Math.round(check.h) === native[1],
+          `${sc.slug}: canvas is ${check.w}x${check.h}, expected native ${native[0]}x${native[1]}`);
       });
     }
   }
 } else {
+  const gbRom = join(site, gb.rom_url);
+  const slowRom = join(tmp, 'slow.gb');
+  copyFileSync(gbRom, slowRom);
+  const userRom = join(tmp, 'mine.gb');
+  copyFileSync(gbRom, userRom);
+
+  // Measure the visible canvas, not just the requested scale or a hidden sibling.
+  const screen = async (p, sc) => {
+    const id = sc === snes ? 'snes-canvas' : 'gb-canvas';
+    const m = await p.eval(`(() => {
+      const c = document.getElementById('${id}');
+      const r = c.getBoundingClientRect();
+      return { w: r.width, h: r.height, host: c.parentElement.clientWidth, dpr: devicePixelRatio };
+    })()`);
+    const [w, h] = sc === snes ? [256, 224] : [160, 144];
+    ok(m.w > 0 && m.w <= m.host + .5 && Math.abs(m.w * h / w - m.h) < .1,
+      `${id} hidden, stretched or clipped: ${JSON.stringify(m)}`);
+    return m;
+  };
+
+  await scenario('fractional DPR fits the live handheld and SNES canvases', async (p) => {
+    await p.setViewport(320, 640, 1.5, true);
+    await p.load(gb.slug);
+    await p.until('GB ready', async () => (await p.state()).ready);
+    await p.click('#btn-zoom');
+    for (const sc of [gb, snes]) {
+      if (sc === snes) {
+        await p.click(`.cart-btn[data-slug="${sc.slug}"]`);
+        await p.until('SNES ready', async () => (await p.state()).backend === 'snes');
+      }
+      const [w, h] = sc === gb ? [160, 144] : [256, 224];
+      for (const [width, dpr] of [[320, 1.5], [1280, 1.25], [1280, 1.5], [1280, 2]]) {
+        await p.setViewport(width, width === 320 ? 640 : 1000, dpr, width === 320);
+        await p.eval('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
+        const m = await screen(p, sc);
+        const factor = Math.floor(dpr);
+        ok(m.dpr === dpr && (await p.state()).zoom === 1, `expected 1x at DPR ${dpr}`);
+        if (m.host >= w) {
+          ok(Math.abs(m.w * dpr - w * factor) < .1 && Math.abs(m.h * dpr - h * factor) < .1,
+            `${sc.slug} wrong device pixels: ${JSON.stringify(m)}`);
+        } else {
+          ok(Math.abs(m.w - m.host) < .5, `undersized ${sc.slug}: ${JSON.stringify(m)}`);
+        }
+      }
+    }
+  });
+
+  await scenario('theater increases the screen space on a phone and in landscape', async (p) => {
+    await p.setViewport(390, 844, 2, true);
+    await p.load(snes.slug);
+    await p.until('SNES ready', async () => (await p.state()).backend === 'snes');
+    for (const [w, h] of [[390, 844], [844, 390]]) {
+      await p.setViewport(w, h, 2, true);
+      await p.until('emulator advancing', async () => p.advances(200));
+      const before = await screen(p, snes);
+      await p.click('#btn-theater');
+      const after = await screen(p, snes);
+      ok(after.host > before.host && after.w > before.w,
+        `${w}: Theater did not enlarge the picture (${before.w} to ${after.w})`);
+      await p.click('#btn-theater');
+      ok((await screen(p, snes)).w === before.w, 'theater toggle did not restore the original picture');
+    }
+  });
+
+  await scenario('inspector renders non-bitmap displays; a local file does not inherit the TV policy', async (p) => {
+    const catalog = structuredClone(manifest);
+    const handheld = catalog.showcases.find(s => s.slug === gb.slug);
+    const tv = catalog.showcases.find(s => s.slug === snes.slug);
+    // Valid metadata variants injected into a private copy; the served cartridges never change.
+    handheld.display_policy.default_scale = 1;
+    Object.assign(tv.display_policy, { allow_zoom: false, max_integer_scale: 1, default_scale: 1 });
+    const fixtures = [
+      [{ ui_paradigm: 'line_printer', columns: 72, charset: 'ascii-upper' }, '72 cols'],
+      [{ ui_paradigm: 'segment_lcd', segments: ['A', 'B', 'C'] }, '3 segments'],
+      [{ ui_paradigm: 'vector', width: 1024, height: 768, persistence: 'storage' }, '1024×768 · storage'],
+    ];
+    for (const [i, [display]] of fixtures.entries()) {
+      catalog.showcases.push({ ...handheld, slug: `display-${i}`, player: 'none', display });
+    }
+    await p.send('Fetch.enable', { patterns: [{ urlPattern: '*/manifest.json' }] });
+    await p.load(gb.slug);
+    await p.until('manifest held', async () => p.paused.length > 0);
+    await p.send('Fetch.fulfillRequest', { requestId: p.paused[0], responseCode: 200,
+      responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
+      body: Buffer.from(JSON.stringify(catalog)).toString('base64') });
+    await p.until('GB running', async () => (await p.state()).backend === 'gb');
+    ok((await p.state()).zoom === 'auto', 'a manifest hint must not override Auto');
+    await p.click('#btn-zoom');
+    await p.click(`.cart-btn[data-slug="${snes.slug}"]`);
+    await p.until('locked TV', async () => (await p.state()).backend === 'snes');
+    ok(!(await p.state()).allowZoom && (await p.state()).zoom === 1, 'zoom did not lock');
+    await p.upload(userRom);
+    await p.until('upload running', async () => (await p.state()).backend === 'gb');
+    const s = await p.state();
+    ok(s.shell === 'handheld' && s.allowZoom && s.zoom === 'auto' && !s.slug, 'unsafe policy carry-over');
+    ok(await p.eval(`!document.getElementById('btn-zoom').disabled && !location.hash`), 'stale URL or zoom lock');
+    for (const [i, [, expected]] of fixtures.entries()) {
+      await p.click(`.cart-btn[data-slug="display-${i}"]`);
+      const label = await p.eval(`document.querySelectorAll('#panel-controls .spec-v')[1].textContent`);
+      ok(label === expected, `expected ${expected}, got ${label}`);
+    }
+  });
+
   await scenario('computeCanvasFit honours dpr and responsive triggers', async (p) => {
     await p.load(gb.slug);
     await p.until('showcase api', async () => p.eval('typeof window.__dmkShowcase !== "undefined"'));
     await p.until('ready', async () => (await p.state()).ready === true);
     for (const dpr of [1, 1.25, 1.5, 2]) {
+      for (const width of [0, 300]) {
+        const cap = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, ${width}, ${dpr}, 1, 'auto', false, true)`);
+        const pixels = dpr === 2 ? 2 : 1;
+        ok(cap.scale === pixels && cap.width === `${160 * pixels / dpr}px` && cap.height === `${144 * pixels / dpr}px` &&
+          cap.aspectRatio === '' && !cap.useResponsiveFit, `capped (${width}, ${dpr}): ${JSON.stringify(cap)}`);
+      }
       const fit = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 300, ${dpr}, null, 'auto', false, true)`);
-      ok(fit.useResponsiveFit === false && fit.scale === 1, `computeCanvasFit(300, ${dpr}) expected CSS scale 1: ${JSON.stringify(fit)}`);
+      const scale = Math.floor((300 * dpr) / 160);
+      ok(fit.useResponsiveFit === false && fit.scale === scale, `computeCanvasFit(300, ${dpr}) expected scale ${scale}: ${JSON.stringify(fit)}`);
       const zero = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 0, ${dpr}, null, 'auto', false, true)`);
       ok(zero.useResponsiveFit === false && zero.scale >= 1, `computeCanvasFit(0, ${dpr}) invalid: ${JSON.stringify(zero)}`);
     }
-    // A max_integer_scale cap is a CSS factor, not a device-pixel multiple.
     const capped = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 1024, 2, 3, 3, false, true)`);
-    ok(capped.scale === 3 && capped.width === '480px' && capped.height === '432px',
-      `computeCanvasFit must cap at 3 CSS steps at dpr 2: ${JSON.stringify(capped)}`);
-    const cappedRequest = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 1024, 2, 3, 99, false, true)`);
-    ok(cappedRequest.scale === 3, `requested zoom above cap leaked through: ${JSON.stringify(cappedRequest)}`);
+    ok(capped.scale === 6 && capped.width === '480px' && capped.height === '432px',
+       `3 CSS steps at DPR 2 must equal 6 device pixels: ${JSON.stringify(capped)}`);
+    const above = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 1024, 2, 3, 99, false, true)`);
+    ok(above.scale === 6 && above.width === capped.width, 'requested zoom exceeded max');
+    const below = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 120, 1, 1, 'auto', false, true)`);
+    ok(below.useResponsiveFit && below.width === '100%' && below.height === 'auto' &&
+      below.aspectRatio === '160 / 144' && below.scale === null, 'native-only canvas must be able to shrink');
     const narrow = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 120, 1, 4, 'auto', true, true)`);
     ok(narrow.useResponsiveFit === true, 'narrow host should use responsive fit');
     const fitMode = await p.eval(`__dmkShowcase.computeCanvasFit(160, 144, 300, 1, 4, 'fit', false, true)`);
@@ -196,74 +326,111 @@ if (allowZoomFalseOnly) {
 
   await scenario('zoom cycle and theater mode apply to both players and reset on no-player stage', async (p) => {
     await p.setViewport(1280, 1000, 1, false);
+    await p.load(gb.slug);
     for (const sc of [gb, snes]) {
-      await p.load(sc.slug);
-      await p.until('ready', async () => (await p.state()).ready === true);
-      const start = await p.state();
-      ok(start.zoom === start.allowZoom * 2 || start.zoom === 1,
-        `${sc.slug}: default_scale not consumed (zoom=${start.zoom})`);
-      const cycle = ["1x", "fit", "auto"];
+      if (sc !== gb) await p.click(`.cart-btn[data-slug="${sc.slug}"]`);
+      await p.until(sc.slug, async () => { const s = await p.state(); return s.slug === sc.slug && s.ready && s.frames > 0; });
+      const initial = await p.state();
+      const normal = await screen(p, sc);
+      ok(initial.allowZoom && initial.zoom === 'auto' && !initial.theater, `${sc.slug}: not Auto on entry`);
+      const cycle = [...Array.from({ length: sc.display_policy.max_integer_scale }, (_, i) => i + 1), 'fit', 'auto'];
       for (const step of cycle) {
-        await p.eval("document.getElementById('btn-zoom').click()");
-        await sleep(120);
+        await p.click('#btn-zoom');
+        const state = await p.state();
+        ok(state.zoom === step, `${sc.slug}: expected ${step}, got ${state.zoom}`);
+        if (typeof step === 'number') {
+          const m = await screen(p, sc);
+          ok(state.theater === (step >= 3), `${sc.slug}: wrong theater at ${step}`);
+          ok(m.w === (sc === snes ? 256 : 160) * step, `${sc.slug}: ${step}x rendered at ${m.w}`);
+        }
       }
-      const afterCycle = await p.state();
-      ok(afterCycle.zoom === 1 || afterCycle.zoom === "fit" || afterCycle.zoom === "auto",
-        `${sc.slug}: unexpected zoom after cycle ${JSON.stringify(afterCycle.zoom)}`);
-      const beforeTheater = (await p.state()).theater;
-      await p.eval("document.getElementById('btn-theater').click()");
-      await sleep(150);
-      const withTheater = await p.eval(`({
-        theater: __dmkShowcase.state.theater,
-        cls: document.querySelector('.workspace').classList.contains('theater-mode'),
-        pressed: document.getElementById('btn-theater').getAttribute('aria-pressed'),
-      })`);
-      ok(withTheater.theater !== beforeTheater && withTheater.cls === withTheater.theater && withTheater.pressed === String(withTheater.theater),
-        `${sc.slug}: theater did not toggle ${JSON.stringify(withTheater)} from ${beforeTheater}`);
-      if (!withTheater.theater) {
-        // Ensure the on-state also applies (e.g. after a zoom cycle auto-engaged it).
-        await p.eval("document.getElementById('btn-theater').click()");
-        await sleep(150);
-        const on = await p.eval(`({
+      for (const enabled of [false, true, false]) {
+        await p.click('#btn-theater');
+        const result = await p.eval(`({
           theater: __dmkShowcase.state.theater,
           cls: document.querySelector('.workspace').classList.contains('theater-mode'),
+          pressed: document.getElementById('btn-theater').getAttribute('aria-pressed'),
         })`);
-        ok(on.theater === true && on.cls === true, `${sc.slug}: theater cannot be turned on ${JSON.stringify(on)}`);
+        const m = await screen(p, sc);
+        ok(enabled ? m.w > normal.w : m.w === normal.w, `${sc.slug}: theater did not resize the real canvas`);
+        ok(result.theater === enabled && result.cls === enabled && result.pressed === String(enabled),
+          `${sc.slug}: theater control and layout disagree: ${JSON.stringify(result)}`);
       }
     }
-    const noneSc = manifest.showcases.find((s) => s.player === 'none');
-    if (noneSc) {
-      await p.load(noneSc.slug);
-      await sleep(700);
+    if (none) {
+      await p.click('#btn-theater');
+      await p.click(`.cart-btn[data-slug="${none.slug}"]`);
+      await p.until('clip', async () => (await p.state()).backend === 'none');
       const cleared = await p.eval(`({
         theater: __dmkShowcase.state.theater,
         cls: document.querySelector('.workspace').classList.contains('theater-mode'),
         zoomHidden: document.getElementById('btn-zoom').classList.contains('hidden'),
       })`);
-      ok(cleared.theater === false && cleared.cls === false && cleared.zoomHidden === true,
-        `no-player stage did not reset theater/controls ${JSON.stringify(cleared)}`);
+      ok(!cleared.theater && !cleared.cls && cleared.zoomHidden, `clip state ${JSON.stringify(cleared)}`);
     }
+  });
+
+  await scenario('the selected cart owns the pending download and stale HTTP errors stay hidden', async (p) => {
+    await p.load(snes.slug);
+    await p.until('SNES playing', async () => (await p.state()).backend === 'snes');
+    await p.send('Fetch.enable', { patterns: [{ urlPattern: '*' + gb.rom_url }] });
+    await p.click(`.cart-btn[data-slug="${gb.slug}"]`);
+    await p.until('GB cartridge held', async () => p.paused.length > 0);
+    const selection = () => p.eval(`(() => {
+      const link = document.getElementById('btn-download');
+      return { active: document.querySelector('.cart-btn.active')?.dataset.slug, hash: location.hash,
+        path: new URL(link.href).pathname, file: link.download, label: link.textContent };
+    })()`);
+    const pending = await selection();
+    await p.click(`.cart-btn[data-slug="${snes.slug}"]`);
+    await p.until('SNES restarted', async () => (await p.state()).backend === 'snes');
+    await p.send('Fetch.fulfillRequest', { requestId: p.paused[0], responseCode: 404, body: '' });
+    await p.until('GB failure delivered', async () => p.eval(`performance.getEntriesByType('resource').some(e =>
+      e.name.endsWith(${JSON.stringify(gb.rom_url)}) && e.responseEnd > 0)`));
+    ok(await p.advances(), 'emulation stopped after a stale GB failure');
+    ok(await p.eval(`document.getElementById('emu-overlay').classList.contains('hidden')`), 'stale GB error shown');
+    for (const [info, sc] of [[pending, gb], [await selection(), snes]]) {
+      ok(info.active === sc.slug && info.hash === '#' + sc.slug && info.path === '/' + sc.rom_url &&
+        info.file === sc.rom_filename && info.label === 'Download ' + sc.rom_ext,
+        `${sc.slug}: tab, hash and download disagree: ${JSON.stringify(info)}`);
+    }
+  });
+
+  await scenario('a late GB core cannot change the SNES URL', async (p) => {
+    await p.send('Fetch.enable', { patterns: [{ urlPattern: '*/vendor/binjgb.wasm' }] });
+    await p.load(gb.slug);
+    await p.until('GB core held', async () => p.paused.length > 0);
+    await p.click(`.cart-btn[data-slug="${snes.slug}"]`);
+    await p.until('SNES playing', async () => (await p.state()).backend === 'snes');
+    await p.send('Fetch.continueRequest', { requestId: p.paused[0] });
+    await p.until('GB response received', async () => p.eval(`performance.getEntriesByType('resource').some(e =>
+      e.name.endsWith('/vendor/binjgb.wasm') && e.responseEnd > 0)`));
+    ok(await p.advances(), 'SNES frames stopped after GB response');
+    const end = await p.state();
+    ok(end.backend === 'snes' && end.slug === snes.slug && await p.eval('location.hash') === '#' + snes.slug,
+       'tab, player and URL disagree after delayed core');
   });
 
   await scenario('narrow viewport has no layout spill and SNES rotation settles', async (p) => {
     await p.setViewport(390, 844, 2, true);
     await p.load(snes.slug);
     await p.until('SNES running', async () => { const s = await p.state(); return s.backend === 'snes' && s.ready && s.frames > 0; });
-    const noSpill = async (width) => {
+    const noSpill = async (width, sc = snes) => {
+      if (sc !== none) await screen(p, sc);
       const metrics = await p.eval(`(() => ({
         scrollWidth: document.documentElement.scrollWidth,
         clientWidth: document.documentElement.clientWidth,
-        canvas: (() => { const c = document.getElementById('snes-canvas'); const host = c.parentElement;
-          return { cw: c.getBoundingClientRect().width, pw: host.getBoundingClientRect().width }; })(),
         btnOverflow: [...document.querySelectorAll('.topbar-actions .btn')].filter((b) => {
           const r = b.getBoundingClientRect(); return r.width > 0 && (b.scrollWidth > b.clientWidth || b.scrollHeight > b.clientHeight);
         }).map((b) => b.id || b.textContent),
       }))()`);
       ok(metrics.scrollWidth <= width, `${width}px: document scrollWidth=${metrics.scrollWidth}`);
       ok(metrics.clientWidth <= width, `${width}px: document clientWidth=${metrics.clientWidth}`);
-      ok(metrics.canvas.cw <= metrics.canvas.pw + 1, `${width}px: SNES canvas wider than its host`);
       ok(metrics.btnOverflow.length === 0, `${width}px: header buttons overflow ${JSON.stringify(metrics.btnOverflow)}`);
     };
+    await p.setViewport(921, 775, 2, false);
+    await noSpill(921);
+    await p.setViewport(390, 844, 2, true);
     await noSpill(390);
     await p.setViewport(320, 640, 2, true);
     await sleep(400);
@@ -276,10 +443,13 @@ if (allowZoomFalseOnly) {
     await sleep(500);
     await p.until('frames advance after returning to portrait', async () => p.advances(300));
     await noSpill(320);
-    for (const sc of [gb, manifest.showcases.find((s) => s.player === 'none')].filter(Boolean)) {
-      await p.load(sc.slug);
-      await sleep(700);
-      await noSpill(320);
+    for (const sc of [gb, manifest.showcases.find((s) => s.target_id === 'gbc'), none].filter(Boolean)) {
+      await p.click(`.cart-btn[data-slug="${sc.slug}"]`);
+      await p.until(sc.slug, async () => {
+        const s = await p.state();
+        return s.slug === sc.slug && (sc === none ? s.backend === 'none' : s.backend === 'gb' && s.ready);
+      });
+      await noSpill(320, sc);
     }
   });
 
@@ -288,8 +458,11 @@ for (const how of ['reset button', 'R key']) {
     await p.load(snes.slug);
     await p.until('SNES running', async () => { const s = await p.state(); return s.backend === 'snes' && s.ready && s.frames > 0; });
     ok(await p.advances(), 'SNES frame count (QA state) does not advance while SNES runs');
+    await p.click('#btn-zoom');
     await p.upload(userRom);
     await p.until('GB backend', async () => (await p.state()).backend === 'gb');
+    const uploaded = await p.state();
+    ok(uploaded.shell === 'handheld' && uploaded.zoom === 1, 'upload kept prior shell or lost zoom');
     const check = async (when) => {
       const l = await p.layout();
       ok(l.gbVisible, `${when}: Game Boy canvas is not visible`);

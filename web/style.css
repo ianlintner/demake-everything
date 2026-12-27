@@ -614,6 +614,7 @@ a:hover {
 }
 
 .speaker-grille {
+  pointer-events: none;
   display: flex;
   justify-content: flex-end;
   gap: 6px;
@@ -697,9 +698,22 @@ kbd {
 
 .showcase-header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
   gap: 12px;
+}
+
+.showcase-header > :first-child {
+  flex: 1 1 14rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.showcase-header .rom-badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .eyebrow {
@@ -1003,6 +1017,12 @@ kbd {
 .clip-note { margin: 0; font-size: 0.85rem; opacity: 0.8; text-align: center; }
 
 .snes-stage { width: 100%; max-width: 596px; margin: 0 auto; }
+/* Theater uses a single wide stage. Narrow screens already stack, so recover bezel space there. */
+.workspace.theater-mode .snes-stage { max-width: 860px; }
+@media (max-width: 920px) {
+  .workspace.theater-mode .dmg-shell,
+  .workspace.theater-mode .snes-shell { padding-inline: 8px; }
+}
 /* Wider console column while a SNES cartridge is loaded, so the 256x224 picture can run at 2x. */
 @media (min-width: 921px) {
   .workspace.snes-active { grid-template-columns: minmax(320px, 596px) minmax(0, 1fr); }
@@ -1011,7 +1031,6 @@ kbd {
   .workspace.theater-mode .console-column,
   .workspace.snes-active.theater-mode .console-column { max-width: 860px; width: 100%; margin: 0 auto; }
   .workspace.theater-mode .dmg-shell { max-width: 780px; width: 100%; margin: 0 auto; }
-  .workspace.theater-mode .snes-stage { max-width: 860px; }
 }
 .snes-shell {
   background: linear-gradient(180deg, #d9d6e3 0%, #bdb9c9 100%);

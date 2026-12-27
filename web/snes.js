@@ -85,19 +85,15 @@
     return true;
   }
 
-  /**
-   * Largest integer CSS-pixel multiple of the 256x224 picture that fits `availCssWidth`.
-   * maxScale/requestedScale bound the CSS factor (the manifest contract); the
-   * device-pixel factor is rounded separately so fractional DPRs stay crisp.
-   */
+  /** Largest integer multiple of the 256x224 picture that fits `availCssWidth`. */
   function integerScale(availCssWidth, dpr, maxScale = null, requestedScale = null) {
     const safeDpr = dpr > 0 ? dpr : 1;
-    const fitScale = Math.max(1, Math.floor(availCssWidth / WIDTH));
-    const cap = maxScale != null ? Math.max(1, Math.min(Math.floor(maxScale), fitScale)) : fitScale;
-    const req = requestedScale != null ? Math.max(1, Math.floor(requestedScale)) : cap;
-    const scale = Math.max(1, Math.min(req, cap));
-    const deviceFactor = Math.max(1, Math.round(scale * safeDpr));
-    return { scale, cssWidth: (WIDTH * deviceFactor) / safeDpr, cssHeight: (HEIGHT * deviceFactor) / safeDpr };
+    const maxFitDev = Math.max(1, Math.floor((availCssWidth * safeDpr) / WIDTH));
+    const maxDev = maxScale != null ? Math.max(1, Math.floor(maxScale * safeDpr)) : maxFitDev;
+    const capDev = Math.min(maxFitDev, maxDev);
+    const reqDev = requestedScale != null ? Math.max(1, Math.floor(requestedScale * safeDpr)) : capDev;
+    const scale = Math.max(1, Math.min(reqDev, capDev));
+    return { scale, cssWidth: (WIDTH * scale) / safeDpr, cssHeight: (HEIGHT * scale) / safeDpr };
   }
 
   class SnesPlayer {
@@ -134,14 +130,13 @@
       };
       this.onVisibility = () => this.syncRunning();
       this.onPageHide = () => this.flushSram();
-      this.onResize = () => this.fit();
-      this.onOrientationChange = () => this.fit();
+      this.onResize = this.fit.bind(this);
       window.addEventListener("keydown", this.onKeyDown);
       window.addEventListener("keyup", this.onKeyUp);
       window.addEventListener("blur", this.onBlur);
       window.addEventListener("pagehide", this.onPageHide);
       window.addEventListener("resize", this.onResize);
-      window.addEventListener("orientationchange", this.onOrientationChange);
+      window.addEventListener("orientationchange", this.onResize);
       document.addEventListener("visibilitychange", this.onVisibility);
       if (typeof this.canvas.addEventListener === "function") {
         this.canvas.addEventListener("pointerdown", this.onCanvasPointerDown);
@@ -282,18 +277,17 @@
     setScaleMode(mode, maxScale = this.maxScale) {
       this.scaleMode = mode;
       this.maxScale = maxScale;
-      this.fit();
+      this.onResize();
     }
 
     fit() {
+      this.fitDpr = window.devicePixelRatio || 1;
       const host = this.canvas.parentElement;
       const avail = (host && host.clientWidth > 0) ? host.clientWidth : WIDTH;
       const isNarrow = Boolean(window.innerWidth && window.innerWidth <= 640);
       const allowResponsiveAuto = this.maxScale === null || this.maxScale > 1;
-      // A policy that disables zoom (maxScale === 1) pins the canvas to native pixels;
-      // responsive fit would otherwise win on narrow hosts or small viewports.
-      const useResponsiveFit = allowResponsiveAuto && Boolean(host) && (
-        avail < WIDTH || this.scaleMode === "fit" || (this.scaleMode === "auto" && isNarrow)
+      const useResponsiveFit = Boolean(host) && (
+        avail < WIDTH || this.scaleMode === "fit" || (this.scaleMode === "auto" && isNarrow && allowResponsiveAuto)
       );
       if (useResponsiveFit) {
         this.canvas.style.width = "100%";
@@ -301,7 +295,7 @@
         this.canvas.style.aspectRatio = `${WIDTH} / ${HEIGHT}`;
       } else {
         const req = typeof this.scaleMode === "number" ? this.scaleMode : null;
-        const { cssWidth, cssHeight } = integerScale(avail, window.devicePixelRatio || 1, this.maxScale, req);
+        const { cssWidth, cssHeight } = integerScale(avail, this.fitDpr, this.maxScale, req);
         this.canvas.style.aspectRatio = "";
         this.canvas.style.width = cssWidth + "px";
         this.canvas.style.height = cssHeight + "px";
@@ -343,6 +337,7 @@
 
     tick(nowMs) {
       if (this.dead || this.paused || document.hidden) { this.rafId = null; return; }
+      if (this.fitDpr !== (window.devicePixelRatio || 1)) this.onResize();
       this.rafId = requestAnimationFrame((t) => this.tick(t));
       const t = nowMs / 1000;
       const dt = this.lastT ? Math.min(t - this.lastT, MAX_CATCHUP_FRAMES * FRAME_SEC) : 0;
@@ -398,7 +393,7 @@
       window.removeEventListener("blur", this.onBlur);
       window.removeEventListener("pagehide", this.onPageHide);
       window.removeEventListener("resize", this.onResize);
-      window.removeEventListener("orientationchange", this.onOrientationChange);
+      window.removeEventListener("orientationchange", this.onResize);
       document.removeEventListener("visibilitychange", this.onVisibility);
       if (typeof this.canvas.removeEventListener === "function") {
         this.canvas.removeEventListener("pointerdown", this.onCanvasPointerDown);
@@ -414,6 +409,8 @@
   /** Create and start a player. opts: canvas, slug, getAudioContext(). */
   async function start(opts, romBuffer) {
     const mod = await loadCore();
+    // Joining a pending load must not let a superseded cart touch the singleton or its canvas.
+    if (opts.isCurrent && !opts.isCurrent()) return null;
     const player = new SnesPlayer(mod, opts);
     try {
       player.load(romBuffer);
