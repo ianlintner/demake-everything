@@ -11,17 +11,14 @@ Vec2 = tuple[float, float]
 Vec3 = tuple[float, float, float]
 RGBA8 = tuple[int, int, int, int]
 
-
 def snap_rgb555_channel(c: int) -> int:
     """Snap an 8-bit channel to the nearest RGB555-representable value."""
     b5 = max(0, min(255, int(c))) >> 3
     return (b5 << 3) | (b5 >> 2)
 
-
 def snap_rgb555(rgb: RGB) -> RGB:
     """Snap an RGB triple with :func:`snap_rgb555_channel`."""
     return tuple(snap_rgb555_channel(c) for c in rgb)  # type: ignore[return-value]
-
 
 @dataclass(frozen=True)
 class RetroMeshPreset:
@@ -42,33 +39,14 @@ class RetroMeshPreset:
     dkc_angles: int = 0
     dkc_frame_size: int = 0
 
-
-PS1_PRESET = RetroMeshPreset(
-    name="ps1", max_tris=800, min_tris_hint=150, tex_size=64,
-    allowed_tex_sizes=(32, 64, 128), max_colors=256, max_tex_bytes=16384,
-    hard_max_tex_bytes=None, tex_bpp=8, vertex_snap_bits=8,
-    filter_mode="nearest", affine_uv=True, bake_vertex_colors=True,
-)
-
-N64_PRESET = RetroMeshPreset(
-    name="n64", max_tris=1200, min_tris_hint=300, tex_size=64,
-    allowed_tex_sizes=(16, 32, 64), max_colors=16, max_tex_bytes=4096,
-    hard_max_tex_bytes=4096, tex_bpp=4, vertex_snap_bits=10,
-    filter_mode="n64_3point", affine_uv=False, bake_vertex_colors=True,
-)
-
-DKC_PRESET = RetroMeshPreset(
-    name="dkc", max_tris=1200, min_tris_hint=150, tex_size=64,
-    allowed_tex_sizes=(32, 64, 128), max_colors=16, max_tex_bytes=32768,
-    hard_max_tex_bytes=None, tex_bpp=4, vertex_snap_bits=10,
-    filter_mode="nearest", affine_uv=False, bake_vertex_colors=True,
-    dkc_angles=8, dkc_frame_size=64,
-)
-
-PRESETS: dict[str, RetroMeshPreset] = {
-    "ps1": PS1_PRESET, "n64": N64_PRESET, "dkc": DKC_PRESET,
-}
-
+# Geometry, palette and texture limits follow the field order above.
+PS1_PRESET = RetroMeshPreset("ps1", 800, 150, 64, (32, 64, 128), 256, 16384, None,
+                             8, 8, "nearest", affine_uv=True, bake_vertex_colors=True)
+N64_PRESET = RetroMeshPreset("n64", 1200, 300, 64, (16, 32, 64), 16, 4096, 4096,
+                             4, 10, "n64_3point", affine_uv=False, bake_vertex_colors=True)
+DKC_PRESET = RetroMeshPreset("dkc", 1200, 150, 64, (32, 64, 128), 16, 32768, None,
+                             4, 10, "nearest", False, True, dkc_angles=8, dkc_frame_size=64)
+PRESETS: dict[str, RetroMeshPreset] = {p.name: p for p in (PS1_PRESET, N64_PRESET, DKC_PRESET)}
 
 def get_preset(name: str) -> RetroMeshPreset:
     """Look up a pinned preset by name."""
@@ -76,7 +54,6 @@ def get_preset(name: str) -> RetroMeshPreset:
         return PRESETS[name]
     except KeyError:
         raise ValueError(f"Unknown retro mesh preset: {name!r}") from None
-
 
 def compute_texture_bytes(width: int, height: int, color_count: int) -> tuple[int, int]:
     """Return (bpp, total texture bytes incl. a full hardware CLUT bank)."""
@@ -99,11 +76,9 @@ MAX_OBJ = 8 << 20
 MAX_LINES = 300_000
 MAX_LINE = 65_536
 
-
 def check_image_size(width: int, height: int) -> None:
     if not (0 < width * 3 <= 4096 and 0 < height <= 4096 and width * height <= 1_048_576):
         raise ValueError("mesh texture exceeds RGB row or pixel budget")
-
 
 # Material recipes are pure RGB samplers; mesh construction stays in io.py.
 def plank_pixel(x: int, y: int) -> RGB:
@@ -116,7 +91,6 @@ def plank_pixel(x: int, y: int) -> RGB:
     fleck = int(4 * math.sin(x * 1.7 + y * .53))
     return 126 + grain + fleck, 88 + grain // 2 + fleck // 2, 48 + grain // 3 + fleck // 3
 
-
 def stone_pixel(x: int, y: int) -> RGB:
     if 12 <= y <= 19 and x in (17, 18, 19, 44, 45, 46):
         return 244, 168, 60
@@ -127,7 +101,6 @@ def stone_pixel(x: int, y: int) -> RGB:
     strata = int(9 * math.sin(y * .42 + 2 * math.sin(x * .07)))
     grit = int(7 * math.sin(x * .87 + y * .31) + 4 * math.cos(x * 1.63 - y * .77))
     return 94 + strata + grit, 106 + strata + grit // 2, 118 + strata + grit // 3
-
 
 def crate_boxes():
     """Bounds for the core, corner posts, paired rails and braces, in assembly order."""
@@ -144,7 +117,6 @@ def crate_boxes():
         yield (-.5, -.05, v - .06), (.5, .09, v + .06)
         yield (v - .06, -.05, -.5), (v + .06, .09, .5)
 
-
 def totem_boxes():
     """Wings and raised facial detail, from brow to jaw."""
     for side in (-1, 1):
@@ -158,13 +130,45 @@ def totem_boxes():
     yield (.09, .24, .50), (.25, .33, .55)
     yield (-.23, -.05, .42), (.23, .08, .52)
 
-
 def face_cross(a: Vec3, b: Vec3, c: Vec3) -> Vec3:
     x, y, z = (v - u for u, v in zip(a, b))
     p, q, r = (v - u for u, v in zip(a, c))
     return y*r - z*q, z*p - x*r, x*q - y*p
 
-
 def unit_normal(v) -> Vec3:
     length = math.hypot(*v)
     return (v[0]/length, v[1]/length, v[2]/length) if length >= 1e-12 else (0., 1., 0.)
+
+
+def check_opaque_rows(raw: bytes, width: int) -> None:
+    """Compare filtered alpha bytes to the unique all-opaque plane, before RGB decode."""
+    stride = 4 * width + 1
+    for start in range(0, len(raw), stride):
+        kind, above = raw[start], 255 if start else 0
+        if kind > 4:
+            raise ValueError("unknown PNG filter")
+        # Earlier samples are opaque by induction. Paeth picks 255 if either neighbour exists.
+        for x, alpha in enumerate(raw[start + 4:start + stride:4]):
+            left = 255 if x else 0
+            predictor = (0, left, above, (left + above) // 2, max(left, above))[kind]
+            if alpha != 255 - predictor:
+                raise ValueError("transparent texture not supported")
+
+
+def map_uv(uvs: list[Vec2], opts: dict) -> None:
+    """Apply MTL scale/offset in Wavefront space before the top-left conversion."""
+    sx, sy = (opts.get("-s", []) + [1., 1.])[:2]
+    ox, oy = (opts.get("-o", []) + [0., 0.])[:2]
+    if (sx, sy, ox, oy) != (1., 1., 0., 0.):
+        uvs[:] = [(u * sx + ox, 1. - ((1. - v) * sy + oy)) for u, v in uvs]
+
+def is_byte(value):
+    return type(value) is int and 0 <= value <= 255
+
+def valid_rows(rows, width, valid):
+    return all(isinstance(r, tuple) and len(r) == width and all(map(valid, r)) for r in rows)
+
+FLOAT_MAX = float.fromhex("0x1.fffffep127")
+
+def float32(v):
+    return type(v) in (int, float) and abs(v) <= FLOAT_MAX

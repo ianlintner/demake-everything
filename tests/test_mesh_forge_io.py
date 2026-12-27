@@ -296,7 +296,7 @@ class TestGLB(unittest.TestCase):
             ("a", "sparse", {"count": 1}), ("i", "type", "VEC3"), ("p", "indices", 0),
             ("v", "buffer", 9), ("v", "byteLength", 4), ("v", "byteStride", 4),
             ("v", "byteOffset", -4), ("v", "byteOffset", 10**400), ("b", "byteLength", 4),
-            ("a", "count", 0), ("a", "count", -1), ("a", "count", math.inf), ("a", "count", 10**400),
+            ("i", "bufferView", 0), ("a", "count", 0), ("a", "count", -1), ("a", "count", math.inf), ("a", "count", 10**400),
             ("a", "byteOffset", -32), ("a", "bufferView", 9), ("i", "count", 6), ("p", "attributes", {}),
             ("p", "indices", 9), ("p", "material", 0), ("a", "normalized", 1), ("i", "normalized", True),
         ):
@@ -415,6 +415,7 @@ class TestOBJ(unittest.TestCase):
                 self.assertEqual(self.mapped(spec), BLUE.pixels)
 
     def test_missing_sidecars_and_fallback(self):
+        self.assertRaises(ValueError, self.load, "usemtl missing\n" + self.face)
         self.assertRaises(FileNotFoundError, self.load, "mtllib absent.mtl\n" + self.face)
         self.assertRaises(FileNotFoundError, self.mapped, "absent.png")
         self.mtl.write_text("map_Kd blue.png\n")
@@ -429,6 +430,7 @@ class TestOBJ(unittest.TestCase):
         (folder / "cloth.mtl").write_text("newmtl red\nmap_Kd red.png\nnewmtl blue\nmap_Kd blue.png\n")
         mesh = self.load("mtllib materials/cloth.mtl\nusemtl blue\n" + self.face)
         self.assertEqual(mesh.texture.pixels, [[(1, 2, 3)]])
+        self.assertRaises(ValueError, self.load, "usemtl\n" + self.face)
 
     def test_quoted_mtllib_internal_symlink(self):
         (self.root / "alias.png").symlink_to("blue.png")
@@ -455,6 +457,3 @@ class TestOBJ(unittest.TestCase):
         self.assertRaises(ValueError, load_mesh, self.root / "model.fbx")
         (self.root / "bad.png").write_bytes(BLUE.to_png_bytes()[:-12] + b"\xff" * 12)
         self.assertRaises(ValueError, self.mapped, "bad.png")
-
-if __name__ == "__main__":
-    unittest.main()
