@@ -7,8 +7,8 @@
 //
 // This is a program host for a peripheral that has no processor. It is not hardware emulation.
 import {
-  appendFileSync, closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync,
-  writeFileSync,
+  appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync,
+  realpathSync, writeFileSync,
 } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -246,10 +246,16 @@ export function runBuild(ops, sessions) {
   return { transcript, tape: tape.bytes() };
 }
 
-const load = (srcDir) => assemble(readBounded(join(srcDir, 'program.tty'), MAX_SOURCE).toString('latin1'));
+// O_NOFOLLOW covers only the last name, so the directory is checked too.
+function readSource(srcDir, name, max) {
+  if (lstatSync(srcDir).isSymbolicLink()) throw new Error('the source directory is a link');
+  return readBounded(join(srcDir, name), max);
+}
+
+const load = (srcDir) => assemble(readSource(srcDir, 'program.tty', MAX_SOURCE).toString('latin1'));
 
 function build(srcDir, outPath) {
-  const input = readBounded(join(srcDir, 'input.json'), MAX_INPUT_JSON).toString('utf8');
+  const input = readSource(srcDir, 'input.json', MAX_INPUT_JSON).toString('utf8');
   const sessions = JSON.parse(input)?.sessions;
   if (!Array.isArray(sessions) || sessions.length > 4
       || !sessions.every((s) => Array.isArray(s) && s.length <= 16 && s.every((l) => typeof l === 'string'))) {

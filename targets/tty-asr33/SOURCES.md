@@ -16,7 +16,7 @@ device, not a real machine.
 
 ```bash
 python3 -m dmk build targets/tty-asr33/conformance
-python3 -m dmk qa targets/tty-asr33/conformance    # about 25 s of real printing
+python3 -m dmk qa targets/tty-asr33/conformance    # about 50 s of real printing
 python3 -m dmk conformance tty-asr33
 ```
 
@@ -89,7 +89,9 @@ Reading the last record is a choice of this host: a real reader reads wherever t
 `dmk qa` and `dmk conformance` run the plan through the `terminal` adapter (`dmk/adapters/terminal.py`),
 which timestamps each printed character itself and fails a run faster than 10.5 characters per second
 over any ten in a row (at least one such window must exist). An `input` or `save` probe needs two
-different expected values, `save` after two resets, so a printed literal cannot pass it. Expected output and tape are hand-written in `conformance/expected/`. A result
+different expected values, `save` after two resets and before anything is typed in that power-on.
+A passing run is then challenged: the script runs again on a blank tape with every typed letter and
+digit moved on by one, and each `input` and `save` text must be gone, so printed literals fail. Expected output and tape are hand-written in `conformance/expected/`. A result
 records the SHA-256 of every file it depends on, including `web/tty` (`device.js`, `pacing.js`,
 `charset.js`, `package.json`) and the adapter that judged it: after changing any of them, rebuild and run `python3 -m dmk conformance tty-asr33`.
 The check is about timing on a loaded computer: a stall long enough to make the pacer catch up fails

@@ -6,6 +6,10 @@ for its own speed. Steps run in order (``type``, ``expect``, ``expect_bell``, ``
 sees only what the program printed since the last step consumed it, never the echo of typed keys.
 ``reset: true`` is a cold reset: the process ends and a new one gets nothing but the tape file.
 
+``input`` and ``save`` are proved by a second, challenge run of the same script on a blank tape with
+different keys: every text asserted for those probes must then be absent. Only the tape survives a
+reset, so a ``save`` text that follows the earlier keys was punched and read back.
+
 The pack's evidence is compared with hand-written files in ``<showcase>/expected/``.
 """
 from __future__ import annotations
@@ -44,6 +48,16 @@ INTERPRETERS = {"dmk/adapters/terminal.py": Path(__file__), "dmk/rules/timing.py
                 "dmk/paths.py": Path(paths.__file__)}
 
 
+def _frame_text(code: int) -> tuple[str | None, str]:
+    """(event type, text) the device core produces for one code (web/tty/device.js, charset.js)."""
+    controls = {0x07: ("bell", "\a"), 0x0A: ("line_feed", "\n"), 0x0D: ("carriage_return", "\r"),
+                0x20: ("space", " ")}
+    if code in controls:
+        return controls[code]
+    glyph = code - 0x20 if 0x60 <= code <= 0x7E else code
+    return ("print", chr(glyph)) if 0x21 <= glyph <= 0x5F else (None, "")
+
+
 class TerminalUnavailable(ValueError):
     """The pinned host is not installed; nothing was run and nothing may be recorded."""
 
@@ -70,6 +84,14 @@ def _read(path: Path, root: Path) -> bytes:
     return data
 
 
+def _shared_root(pack_dir: Path) -> Path:
+    """The repository's own web/tty, the one place outside the pack a run may read."""
+    root = pack_dir.resolve().parent.parent / "web" / "tty"
+    if root.resolve() != root:
+        raise ValueError("web/tty is a link; the shared sources must be inside the repository")
+    return root
+
+
 def _artifact_names(plan: Mapping[str, Any], profile: str | None) -> list[tuple[str, str]]:
     """(kind, path relative to the showcase) of every artifact, for one profile."""
     return [(a["kind"], a["path"].replace("{profile}", profile) if profile else a["path"])
@@ -86,7 +108,7 @@ def bound_files(pack_dir: Path, plan: Mapping[str, Any], profile: str | None = N
     if profile:
         files[f"profiles/{profile}.yaml"] = (pack_dir / "profiles" / f"{profile}.yaml", pack_dir)
     # Shared inputs are the one thing outside the pack: the repository's device core.
-    shared = pack_dir.resolve().parent.parent / "web" / "tty"
+    shared = _shared_root(pack_dir)
     files.update((name, (pack_dir / name, shared)) for name in SHARED_SOURCES)
     names = ["demake-plan.yaml", "source-spec.yaml"]
     for _, path in _artifact_names(plan, profile):
@@ -104,6 +126,7 @@ def validate_steps(script: list[Mapping[str, Any]]) -> list[str]:
         return ["qa_script: must be a list of steps"]
     proofs: dict[str, set[tuple[int, str]]] = {"input": set(), "save": set()}
     power_on = 0
+    typed = False  # in this power-on
     for index, step in enumerate(script):
         where = f"qa_script[{index}]"
         actions = [key for key in ("type", "expect", "expect_bell", "reset") if key in step]
@@ -122,6 +145,7 @@ def validate_steps(script: list[Mapping[str, Any]]) -> list[str]:
         if actions[0] == "type":
             body = value[:-1] if isinstance(value, str) and value.endswith("\r") else None
             # Codes 32..126: lower case folds onto the device set.
+            typed = True
             if body is None or len(body) > MAX_LINE or not all(" " <= c <= "~" for c in body):
                 errors.append(f"{where}.type: one line of at most {MAX_LINE} keys ending in Return")
         elif actions[0] == "expect":
@@ -129,10 +153,14 @@ def validate_steps(script: list[Mapping[str, Any]]) -> list[str]:
                 errors.append(f"{where}.expect: non-blank text of the device set")
             elif probe in proofs:
                 proofs[probe].add((power_on, value))
+                if probe == "save" and typed:
+                    errors.append(f"{where}: a save text is asserted before anything is typed after "
+                                  "the reset")
         elif value is not True:
             errors.append(f"{where}.{actions[0]}: must be true")
         elif actions[0] == "reset":
             power_on += 1
+            typed = False
     # One value could be a literal in the program: input and read-back must each differ between two
     # assertions, and read-back must follow a reset.
     tagged = {step.get("probe") for step in script if isinstance(step.get("probe"), str)}
@@ -187,6 +215,7 @@ class _Session:
         self.pending = b""
         self.printed = ""       # what the program printed; BEL marks a bell the device rang
         self.cursor = 0         # everything before this is stale
+        self.first_key_at: int | None = None  # length of ``printed`` when the first line was typed
         self.stamps: list[float] = []
         self.state: str | None = None
         self.paper: str | None = None
@@ -218,23 +247,16 @@ class _Session:
         require(isinstance(message, dict))
         kind = message.get("ev")
         if kind == "char":
-            events = message.get("events")
-            require(isinstance(events, list) and message.get("src") in ("program", "key"))
-            self.stamps.append(arrived)
+            code, events, source = message.get("code"), message.get("events"), message.get("src")
+            require(type(code) is int and 0 <= code < 0x80 and source in ("program", "key"))
+            what, text = _frame_text(code)
+            require(isinstance(events, list) and all(isinstance(e, dict) for e in events))
+            require([e.get("type") for e in events] == ([what] if what else []))
+            require(what != "print" or events[0].get("char") == text)
+            self.stamps.append(arrived)  # one frame, one character time
             if len(self.stamps) > MAX_CHARS:
                 raise TerminalFailure(f"protocol: more than {MAX_CHARS} characters in one power-on")
-            for event in events:
-                require(isinstance(event, dict))
-                what = event.get("type")
-                if what == "bell":
-                    text = "\a"
-                elif message["src"] != "program":
-                    continue
-                elif what == "print":
-                    text = event.get("char")
-                    require(isinstance(text, str) and len(text) == 1)
-                else:
-                    text = {"space": " ", "line_feed": "\n", "carriage_return": "\r"}.get(str(what), "")
+            if source == "program" or what == "bell":
                 self.printed += text
         elif kind == "idle":
             require(message.get("state") in ("input", "halted"))
@@ -324,6 +346,44 @@ def _timing(plan: Mapping[str, Any], platform: Mapping[str, Any]) -> tuple[float
     return cps, min(boots, default=None), budget.get("max_session_seconds") or DEFAULT_SESSION_S
 
 
+def _other_keys(line: str) -> str:
+    """The same line with every letter and digit moved on by one."""
+    def move(c: str) -> str:
+        for first, size in (("0", 10), ("A", 26), ("a", 26)):
+            if 0 <= ord(c) - ord(first) < size:
+                return chr(ord(first) + (ord(c) - ord(first) + 1) % size)
+        return c
+
+    return "".join(map(move, line))
+
+
+def _challenge(run: _Run, script: list[Mapping[str, Any]]) -> None:
+    """Replay the script with different keys and fail if an input or save text survives."""
+    claims: list[tuple[str, str, int]] = []
+    run.power_on()
+    for step in script:
+        session = run.current
+        if "type" in step:
+            run.wait(lambda: session.state == "input", "the program to ask for input",
+                     step.get("within_s", DEFAULT_STEP_S * 3))
+            if session.first_key_at is None:
+                session.first_key_at = len(session.printed)
+            session.send({"type": _other_keys(step["type"])})
+        elif "reset" in step:
+            run.power_off()
+            run.power_on()
+        elif step.get("probe") in ("input", "save") and "expect" in step:
+            claims.append((step["probe"], step["expect"], len(run.sessions) - 1))
+    run.power_off()
+    for probe, text, power_on in claims:
+        session = run.sessions[power_on]
+        # A save text was asserted before any key of that power-on; only that part counts.
+        seen = session.printed[:session.first_key_at] if probe == "save" else session.printed
+        if text in seen:
+            raise TerminalFailure(f"{probe}: '{text}' does not depend on the typed keys; "
+                                  "it was printed again after different ones")
+
+
 def _drive(run: _Run, script: list[Mapping[str, Any]], boot_limit: float | None) -> float | None:
     boot_seconds = None
     run.power_on()
@@ -397,10 +457,13 @@ def run_terminal(pack_dir: Path, showcase: Path, plan: Mapping[str, Any],
         for _, name in _artifact_names(plan, profile):
             paths.confined(showcase / name, showcase)
             paths.confined(showcase / "expected" / Path(name).name, showcase)
+        shared = _shared_root(pack_dir)
+        for name in SHARED_SOURCES:
+            paths.confined(pack_dir / name, shared)
+        host = [str(node), str(paths.confined(pack_dir / "vm.mjs", pack_dir)), "serve", str(sources)]
         with tempfile.TemporaryDirectory() as tmp:
             tape = Path(tmp) / "session.tape"
-            run = _Run([str(node), str(paths.confined(pack_dir / "vm.mjs", pack_dir)), "serve",
-                        str(sources), str(tape)], session_s)
+            run = _Run([*host, str(tape)], session_s)
             try:
                 report["boot_seconds"] = _drive(run, script, boot_limit)
             finally:
@@ -419,6 +482,14 @@ def run_terminal(pack_dir: Path, showcase: Path, plan: Mapping[str, Any],
         report["sustained_cps"] = round(statistics.median(
             (WINDOW - 1) / (b - a) for s in stamps for a, b in zip(s, s[WINDOW - 1:])), 3)
         _compare(showcase, plan, profile, actual)
+        if tagged & {"input", "save"}:
+            with tempfile.TemporaryDirectory() as tmp:
+                again = _Run([*host, str(Path(tmp) / "session.tape")], session_s)
+                try:
+                    _challenge(again, script)
+                finally:
+                    for session in again.sessions:
+                        session.close()
         report["ok"] = True
         report["probes"] = dict.fromkeys(report["probes"], "pass")
     except (TerminalFailure, OSError, ValueError) as exc:

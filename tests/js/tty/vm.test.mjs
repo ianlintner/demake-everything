@@ -85,6 +85,17 @@ test('oversized and linked sources are refused before they are parsed', () => {
   }
 });
 
+test('a linked source directory is refused', () => {
+  const real = mkdtempSync(join(tmpdir(), 'tty-src-'));
+  writeFileSync(join(real, 'program.tty'), 'HALT\n');
+  writeFileSync(join(real, 'input.json'), '{"sessions": [[]]}');
+  const link = join(mkdtempSync(join(tmpdir(), 'tty-link-')), 'src');
+  symlinkSync(real, link);
+  const result = spawnSync(process.execPath, [VM, 'build', link, join(real, 'out.txt')], { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /source directory is a link/);
+});
+
 test('an oversized tape and an oversized or malformed command are reported errors', () => {
   const full = host({ 'session.tape': 'A'.repeat(100000), 'program.tty': 'IFTAPE S\nHALT\n:S\nHALT\n' }, 'serve');
   assert.match(full.stdout, /"ev":"error","message":"session\.tape is longer/);

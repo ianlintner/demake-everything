@@ -4,7 +4,7 @@
   "profile": null,
   "ok": true,
   "artifact_sha256": "5b92bcdebd84bd63b09308db51edb23cf62c7dbf873a8cb9cb0b2d29af9d59ec",
-  "qa_run_id": "tty-f212e873c4aa4fada8aeaa47cbce4767",
+  "qa_run_id": "tty-245028fe8be242249e8c90471398f85e",
   "adapter": "terminal",
   "probes": {
     "builds": "pass",
@@ -17,7 +17,7 @@
   "bindings": {
     "platform.yaml": "85067e631f864cfdbfe8560a57c2c4a3363ece5cc795cdc2cbea388069fc3ae7",
     "build.sh": "1c9a739ac8bac5cba5a8c1a0da4694048083a2f055d4c61a7e45bb25853714c7",
-    "vm.mjs": "10b15bfcdb86411ac7b37f8e73be6b31c0e1b1315e535ded103aafc02e7553a8",
+    "vm.mjs": "e376c96ce357914f47e885893bb4ba968915a8fb432a5c44c261b79ce1216d77",
     "../../web/tty/device.js": "4736d3528f889d6c198a35bd329e27a7e2fadf11e3548085667db4b96f8884ff",
     "../../web/tty/pacing.js": "b68cfd2646690e98cf160bbb26e212577f1dcb3c8b509f667b7abf13745eef09",
     "../../web/tty/charset.js": "e16e3ff22c33e1e1476c72b4882df39aa7a97fedfdb07786e83a3c29a67aa5ba",
@@ -31,17 +31,17 @@
     "conformance/src/README.md": "4ebc5e80c2473e3d1caf15ca4258e2e0899e4f31f5581201beb55037b165f514",
     "conformance/src/input.json": "59e952f6ef2ca638082f1b3acf4bf9ca22e2a150ae1ba4e61c587daa04af9c11",
     "conformance/src/program.tty": "060355d34ef06cb525f20f74a68dd1ca7b1f1acf0554d0034add581822db42be",
-    "dmk/adapters/terminal.py": "577c081661b7e74164f1b558594d3ebd7a1d2c6594ff8307b8a0e4e30e5e35a3",
+    "dmk/adapters/terminal.py": "8bca443494ac3b7a71278aa07e1dc49ec4aafbe9e453a0344373e201f7edd4c4",
     "dmk/rules/timing.py": "8832bfbad185f43c1ac2030c972ce643474a889e2c50e402a31066eb63471a1f",
     "dmk/paths.py": "b5b2f1462984d6fcb81456ce9369733bfc065711bf344fa87ec39224bf3baf00"
   },
   "metrics": {
     "error": null,
-    "boot_seconds": 3.236,
-    "peak_cps": 10.009,
-    "sustained_cps": 9.987,
+    "boot_seconds": 3.234,
+    "peak_cps": 10.102,
+    "sustained_cps": 9.991,
     "samples": 228,
-    "session_seconds": 22.946,
+    "session_seconds": 45.867,
     "transcript_sha256": "5b92bcdebd84bd63b09308db51edb23cf62c7dbf873a8cb9cb0b2d29af9d59ec",
     "tape_sha256": "c42116ee805635851bb00da43394e936a55bab372dbff8524bede279a42eca9b"
   }

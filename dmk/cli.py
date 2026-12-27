@@ -108,6 +108,11 @@ def _build_artifacts(args: argparse.Namespace) -> int:
 
     _, plan, _ = load_showcase_ir(showcase, targets_dir=targets)
     platform_path, base = load_target_platform(plan["target_id"], targets_dir=targets)
+    try:
+        confined(showcase / "src", showcase)  # before any build script reads it
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     profiles = res.summary.get("profiles") or [None]
     for profile_id in profiles:
         # Each profile gets its own effective platform and output path.

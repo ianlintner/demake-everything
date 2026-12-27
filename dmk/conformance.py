@@ -99,7 +99,8 @@ def pack_status(pack_dir: Path) -> tuple[bool, str]:
 
 
 def _pack_status(pack_dir: Path) -> tuple[bool, str]:
-    platform = load_yaml(pack_dir / "platform.yaml")
+    # Every path is confined before it is read or hashed.
+    platform = load_yaml(confined(pack_dir / "platform.yaml", pack_dir))
     # SPEC-V2 section 6: from ticket 4 the listing rule also requires a real
     # toolchain pin. Doctor checks the installed toolchain; this static check
     # only verifies the declared pin, so CI can apply it without a toolchain.
@@ -107,6 +108,7 @@ def _pack_status(pack_dir: Path) -> tuple[bool, str]:
     if not pin_complete(platform.get("toolchain", {}) or {}):
         return False, "toolchain is not pinned (version, source.url and source.sha256 required)"
     plan_path = pack_dir / "conformance" / "demake-plan.yaml"
+    confined(plan_path, pack_dir)
     if not plan_path.is_file():
         return False, "no conformance/demake-plan.yaml"
     try:
@@ -119,6 +121,7 @@ def _pack_status(pack_dir: Path) -> tuple[bool, str]:
     for profile in pack_profiles(platform):
         name = profile or "default"
         res_path = result_path(pack_dir, profile)
+        confined(res_path, pack_dir)
         if not res_path.is_file():
             return False, f"no result for {name} (run dmk conformance {platform['id']})"
         try:
@@ -126,14 +129,17 @@ def _pack_status(pack_dir: Path) -> tuple[bool, str]:
         except (ValueError, OSError) as exc:
             return False, f"{name}: malformed result JSON: {exc}"
         artifact = artifact_path(pack_dir, plan, profile)
+        confined(artifact, pack_dir / "conformance")
         if not artifact.is_file():
             return False, f"{name}: committed artifact {artifact.name} is missing"
         problem = _result_problem(result, platform, plan, profile, artifact)
         if problem:
             return False, f"{name}: {problem}"
         # A transcript alone does not identify the run: a terminal result binds every file it read.
-        if _effective(pack_dir, platform, profile).get("emulator", {}).get("adapter") == "terminal" \
-                and result.get("bindings") != bound_files(pack_dir, plan, profile):
+        adapter = _effective(pack_dir, platform, profile).get("emulator", {}).get("adapter")
+        if result.get("adapter") != adapter:
+            return False, f"{name}: result is from adapter {result.get('adapter')!r}, not {adapter!r}"
+        if adapter == "terminal" and result.get("bindings") != bound_files(pack_dir, plan, profile):
             return False, f"{name}: a file bound by the result changed (stale result)"
     return True, "conformant"
 
@@ -142,6 +148,7 @@ def _effective(pack_dir: Path, platform: dict[str, Any], profile: str | None) ->
     if profile is None:
         return platform
     from dmk.rules.profiles import effective_platform
+    confined(pack_dir / "profiles" / f"{profile}.yaml", pack_dir)
     return effective_platform(platform, profile, platform_path=pack_dir / "platform.yaml")
 
 
@@ -255,8 +262,9 @@ def run_conformance(pack_dir: Path, qa: Callable[..., dict[str, Any]] | None = N
     """
     qa = qa or run_emu_qa
     build = build or default_build
-    platform = load_yaml(pack_dir / "platform.yaml")
+    platform = load_yaml(confined(pack_dir / "platform.yaml", pack_dir))
     conformance = pack_dir / "conformance"
+    confined(conformance / "demake-plan.yaml", pack_dir)
     check = validate_demake(conformance, targets_dir=pack_dir.parent,
                             conformance_required=True)
     if not check.ok:
@@ -291,8 +299,11 @@ def run_conformance(pack_dir: Path, qa: Callable[..., dict[str, Any]] | None = N
             with tempfile.TemporaryDirectory() as tmp:
                 rep = qa(artifact, label_steps(script), Path(tmp))
             result["probes"].update(evaluate_probes({**plan, "qa_script": script}, rep))
-        result["artifact_sha256"] = sha256_file(artifact)
         result["qa_run_id"] = rep.get("run_id")
+        try:
+            result["artifact_sha256"] = sha256_file(confined(artifact, conformance))
+        except (OSError, ValueError):
+            continue  # nothing readable inside the pack: ok stays false
         result["ok"] = (all(v in PASSING for v in result["probes"].values())
                         and (result["adapter"] != "terminal" or rep["ok"]))
         out.parent.mkdir(parents=True, exist_ok=True)

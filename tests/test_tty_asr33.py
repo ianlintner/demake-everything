@@ -296,6 +296,78 @@ class TestReviewContract(unittest.TestCase):
                      "conformance/expected/conformance-asr.tape"):
             self.assertIn(name, bound)
 
+    def test_a_save_assertion_comes_before_anything_is_typed_after_the_reset(self) -> None:
+        script = [{"type": "A\r"}, {"reset": True}, {"expect": "ONE", "probe": "save"},
+                  {"type": "B\r"}, {"reset": True}, {"type": "C\r"},
+                  {"expect": "TWO", "probe": "save"}]
+        self.assertTrue(any("before anything is typed" in e for e in terminal.validate_steps(script)))
+
+    def test_a_frame_must_carry_exactly_what_its_code_prints(self) -> None:
+        def frame(code, events):
+            return {"ev": "char", "src": "program", "code": code, "events": events}
+
+        a = {"type": "print", "char": "A"}
+        cases = {
+            "no code": {"ev": "char", "src": "program", "events": [a]},
+            "text code": frame("65", [a]),
+            "out of range": frame(200, []),
+            "two prints": frame(65, [a, a]),
+            "wrong glyph": frame(66, [a]),
+            "unknown event": frame(65, [{"type": "smudge"}]),
+            "missing event": frame(65, []),
+            "event for a control": frame(18, [a]),
+            "silent bell code": frame(7, []),
+        }
+        for name, message in cases.items():
+            with self.subTest(name):
+                report = self.run_host(f"echo '{json.dumps(message)}'; sleep 5")
+                self.assertIn("protocol", report["error"])
+                self.assertEqual(report["samples"], 0)
+
+    def test_listing_and_conformance_read_nothing_outside_the_pack(self) -> None:
+        for name in ("platform.yaml", "conformance/demake-plan.yaml", "conformance/results/default.json",
+                     "conformance/build/conformance.txt"):
+            path = self.pack / name
+            saved = path.read_bytes()
+            away = self.tmp / "away"
+            away.write_bytes(saved)
+            path.unlink()
+            path.symlink_to(away)
+            with self.subTest(name):
+                listed, why = pack_status(self.pack)
+                self.assertFalse(listed)
+                self.assertIn("outside", why)
+            path.unlink()
+            path.write_bytes(saved)
+
+    def test_shared_sources_cannot_be_moved_outside_the_repository(self) -> None:
+        shared = self.pack.parent.parent / "web" / "tty"
+        away = self.tmp / "away-tty"
+        shared.rename(away)
+        shared.symlink_to(away)
+        with self.assertRaises(ValueError):
+            terminal.bound_files(self.pack, self.plan())
+        report = self.run_host("echo started >&2")
+        self.assertIn("web/tty", report["error"])
+        self.assertFalse(pack_status(self.pack)[0])
+
+    def test_a_build_does_not_follow_a_linked_source_directory(self) -> None:
+        away = self.tmp / "away-src"
+        (self.conf / "src").rename(away)
+        (self.conf / "src").symlink_to(away)
+        with patch("dmk.cli.subprocess.run", wraps=subprocess.run) as run:
+            rc, out, err = run_cli("build", str(self.conf), "--targets-dir", str(self.pack.parent))
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("outside", err)
+        self.assertFalse(any("build.sh" in str(c.args) for c in run.call_args_list))
+
+    def test_a_result_from_another_adapter_is_stale(self) -> None:
+        path = self.pack / "platform.yaml"
+        edit(path, "adapter: terminal", "adapter: emu_qa")
+        listed, why = pack_status(self.pack)
+        self.assertFalse(listed)
+        self.assertIn("adapter", why)
+
     def test_node_variables_do_not_reach_the_version_probe(self) -> None:
         home = self.tmp / "node"
         (home / "bin").mkdir(parents=True)
@@ -448,6 +520,13 @@ class TestRealRuns(unittest.TestCase):
     def test_literal_output_cannot_stand_in_for_the_tape_read_back(self) -> None:
         edit(self.conf / "src/program.tty", "TAPE TAPE\n", "PRINT TAPE Q7X\n")
         self.assert_fails("TAPE Z9")
+
+    def test_a_program_of_literals_fails_even_with_matching_evidence(self) -> None:
+        (self.conf / "src/program.tty").write_text(
+            "STRIKE ASR-33 PROBE\nPRINT READY\nPRINT TAPE Q7X\nPRINT TAPE Z9\nINPUT\n"
+            "PRINT REVERSED 24BA\nPRINT REVERSED 71DC\nBELL\nINPUT\nPRINT PUNCHED\nHALT\n")
+        with patch.object(terminal, "_compare"):  # as if the author wrote matching goldens
+            self.assert_fails("does not depend")
 
     def test_a_baud_derived_rate_is_enough(self) -> None:
         edit(self.pack / "platform.yaml", "  chars_per_second: 10\n", "")
