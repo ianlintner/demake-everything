@@ -1,0 +1,48 @@
+{
+  "schema_version": "2.0",
+  "target": "tty-asr33",
+  "profile": null,
+  "ok": true,
+  "artifact_sha256": "5b92bcdebd84bd63b09308db51edb23cf62c7dbf873a8cb9cb0b2d29af9d59ec",
+  "qa_run_id": "tty-0d93ebc0b1844d8caad28a7d97e44b3d",
+  "adapter": "terminal",
+  "probes": {
+    "builds": "pass",
+    "boots": "pass",
+    "input": "pass",
+    "draws": "pass",
+    "sound": "pass",
+    "save": "pass"
+  },
+  "bindings": {
+    "platform.yaml": "85067e631f864cfdbfe8560a57c2c4a3363ece5cc795cdc2cbea388069fc3ae7",
+    "build.sh": "1c9a739ac8bac5cba5a8c1a0da4694048083a2f055d4c61a7e45bb25853714c7",
+    "vm.mjs": "e376c96ce357914f47e885893bb4ba968915a8fb432a5c44c261b79ce1216d77",
+    "../../web/tty/device.js": "4736d3528f889d6c198a35bd329e27a7e2fadf11e3548085667db4b96f8884ff",
+    "../../web/tty/pacing.js": "b68cfd2646690e98cf160bbb26e212577f1dcb3c8b509f667b7abf13745eef09",
+    "../../web/tty/charset.js": "e16e3ff22c33e1e1476c72b4882df39aa7a97fedfdb07786e83a3c29a67aa5ba",
+    "../../web/tty/package.json": "48e847860dd4f0907ce91e346dbb00a4a12213163ad3d80a953c343eb9a11979",
+    "conformance/demake-plan.yaml": "781bc120bab7384893961b0dbd952d2c68cd332514d93e420f56112a0e39e114",
+    "conformance/source-spec.yaml": "7ac03959c1b18ced40e78eee5b0aeca19fb125c3b2549b81ebfa11d70dbc9ec5",
+    "conformance/build/conformance.txt": "5b92bcdebd84bd63b09308db51edb23cf62c7dbf873a8cb9cb0b2d29af9d59ec",
+    "conformance/expected/conformance.txt": "5b92bcdebd84bd63b09308db51edb23cf62c7dbf873a8cb9cb0b2d29af9d59ec",
+    "conformance/build/conformance.tape": "c42116ee805635851bb00da43394e936a55bab372dbff8524bede279a42eca9b",
+    "conformance/expected/conformance.tape": "c42116ee805635851bb00da43394e936a55bab372dbff8524bede279a42eca9b",
+    "conformance/src/README.md": "4ebc5e80c2473e3d1caf15ca4258e2e0899e4f31f5581201beb55037b165f514",
+    "conformance/src/input.json": "59e952f6ef2ca638082f1b3acf4bf9ca22e2a150ae1ba4e61c587daa04af9c11",
+    "conformance/src/program.tty": "060355d34ef06cb525f20f74a68dd1ca7b1f1acf0554d0034add581822db42be",
+    "dmk/adapters/terminal.py": "c1d444b73f0d884db4b7f9a61a28dc30c9b73149f98f2a8c5df601bb9c8593f3",
+    "dmk/rules/timing.py": "8832bfbad185f43c1ac2030c972ce643474a889e2c50e402a31066eb63471a1f",
+    "dmk/paths.py": "33afe06c4960721e2cb19c20791f63f6a6ac620b40dc73520d27089735acb0a6"
+  },
+  "metrics": {
+    "error": null,
+    "boot_seconds": 3.231,
+    "peak_cps": 10.146,
+    "sustained_cps": 9.985,
+    "samples": 228,
+    "session_seconds": 46.05,
+    "transcript_sha256": "5b92bcdebd84bd63b09308db51edb23cf62c7dbf873a8cb9cb0b2d29af9d59ec",
+    "tape_sha256": "c42116ee805635851bb00da43394e936a55bab372dbff8524bede279a42eca9b"
+  }
+}

@@ -12,8 +12,10 @@ from typing import Any
 import yaml
 
 from dmk.adapters.emu_qa import run_emu_qa
+from dmk.adapters.terminal import TerminalUnavailable, run_terminal, shared_root
 from dmk.cutsheet import render_cutsheet
 from dmk.doctor import doctor
+from dmk.paths import confined, confined_tree
 from dmk.rules.artifacts import first_rom, merged_budget
 from dmk.validator import (load_showcase_ir, load_target_platform,
                            load_yaml, validate_demake)
@@ -38,6 +40,12 @@ def cmd_targets(args: argparse.Namespace) -> int:
 
     show_all = getattr(args, "all", False)
     for path in sorted(targets_root(args).glob("*/platform.yaml")):
+        try:
+            confined_tree(path.parent)  # before anything in the pack is read or shown
+        except ValueError as exc:
+            if show_all:
+                print(f"{path.parent.name:12s}  [unlisted: {exc}]")
+            continue
         plat = load_yaml(path)
         listed, reason = pack_status(path.parent)
         if not listed and not show_all:
@@ -46,6 +54,11 @@ def cmd_targets(args: argparse.Namespace) -> int:
         print(f"{plat['id']:12s}  {plat['name']} ({plat['era']}) — {plat['toolchain']['name']}{status}")
         for pid in plat.get("profiles", []):
             profile_path = path.parent / "profiles" / f"{pid}.yaml"
+            try:
+                confined(profile_path, path.parent)
+            except ValueError as exc:
+                print(f"    {pid:16s} ({exc})")
+                continue
             if profile_path.is_file():
                 profile = load_yaml(profile_path)
                 print(f"    {pid:16s} {profile.get('name', pid)} ({profile.get('year', '?')})")
@@ -116,6 +129,13 @@ def _build_artifacts(args: argparse.Namespace) -> int:
             platform = base
         plat_path = targets / plan["target_id"] / "platform.yaml"
         build_script = plat_path.parent / platform["toolchain"]["build_script"]
+        try:  # before the build runs anything
+            confined(build_script, plat_path.parent)
+            if platform["emulator"]["adapter"] == "terminal":
+                shared_root(plat_path.parent)  # build.sh imports the shared device
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
         platform_artifacts = {
             (a["kind"], a["format"]): a for a in platform["artifacts"]
         }
@@ -238,6 +258,9 @@ def cmd_qa(args: argparse.Namespace) -> int:
         platform = base
     qa_script = plan.get("qa_script_by_profile", {}).get(profile_id, plan["qa_script"]) \
         if profile_id else plan["qa_script"]
+    if platform["emulator"]["adapter"] == "terminal":
+        return _qa_terminal(targets / plan["target_id"], showcase, {**plan, "qa_script": qa_script},
+                            platform, profile_id)
     rom_artifact = first_rom(plan["artifacts"])
     if rom_artifact is None:
         print("ERROR: plan has no ROM artifact the QA adapter can run", file=sys.stderr)
@@ -265,6 +288,30 @@ def cmd_qa(args: argparse.Namespace) -> int:
         print(f"Contact sheet: {report['local_contact_sheet']}")
     print(f"Report: {report['local_report']}")
     return 0 if report.get("ok") else 1
+
+
+def _qa_terminal(pack_dir: Path, showcase: Path, plan: dict[str, Any], platform: dict[str, Any],
+                 profile: str | None) -> int:
+    """QA for line_printer packs: transcripts and timing, no ROM (ROADMAP B5)."""
+    try:
+        report = run_terminal(pack_dir, showcase, plan, platform, profile=profile)
+    except TerminalUnavailable as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    out = showcase / "qa" / "terminal-report.json"
+    try:
+        confined(out, showcase)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: cannot write the report: {exc}", file=sys.stderr)
+        return 1
+    print(f"QA {'PASS' if report['ok'] else 'FAIL'}: run={report['run_id']} "
+          f"boot_s={report['boot_seconds']} peak_cps={report['peak_cps']} samples={report['samples']}")
+    if report["error"]:
+        print(f"ERROR: {report['error']}", file=sys.stderr)
+    print(f"Report: {out}")
+    return 0 if report["ok"] else 1
 
 
 def cmd_new_target(args: argparse.Namespace) -> int:

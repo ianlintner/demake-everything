@@ -236,16 +236,24 @@ class TranscriptTextVerifier:
     def verify(self, path: Path, budget: Mapping[str, Any], platform: Mapping[str, Any]) -> VerifyResult:
         if not path.is_file():
             return VerifyResult(errors=[f"Transcript not found: {path}"])
-        text = path.read_text(encoding="utf-8")
+        # Bytes, not universal newlines: a CR is an overstrike pass on the same paper row, and every
+        # CR and LF costs printing time.
+        try:
+            text = path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            return VerifyResult(errors=[f"Transcript is not UTF-8 text: {path.name}"])
         errors: list[str] = []
-        lines = text.splitlines()
+        lines = text.split("\n")
+        if lines[-1] == "":
+            lines.pop()
+        passes = [p for line in lines for p in line.split("\r")]
         facts: dict[str, Any] = {"lines": len(lines)}
         max_lines = budget.get("max_lines")
         if max_lines is not None and len(lines) > max_lines:
             errors.append(f"max_lines: {len(lines)} lines exceeds budget {max_lines}")
         max_columns = budget.get("max_columns")
         if max_columns is not None:
-            longest = max((len(line) for line in lines), default=0)
+            longest = max((len(line) for line in passes), default=0)
             facts["max_columns"] = longest
             if longest > max_columns:
                 errors.append(f"max_columns: line of {longest} columns exceeds budget {max_columns}")

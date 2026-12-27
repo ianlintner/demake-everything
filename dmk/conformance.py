@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from dmk.adapters.emu_qa import run_emu_qa
+from dmk.adapters.terminal import bound_files, run_terminal
+from dmk.paths import confined, confined_tree
 from dmk.rules.conformance import PROBES, STEP_PROBES, _na_condition
 from dmk.validator import load_yaml, validate_demake
 
@@ -97,6 +99,7 @@ def pack_status(pack_dir: Path) -> tuple[bool, str]:
 
 
 def _pack_status(pack_dir: Path) -> tuple[bool, str]:
+    confined_tree(pack_dir)  # before anything is read or hashed
     platform = load_yaml(pack_dir / "platform.yaml")
     # SPEC-V2 section 6: from ticket 4 the listing rule also requires a real
     # toolchain pin. Doctor checks the installed toolchain; this static check
@@ -117,6 +120,7 @@ def _pack_status(pack_dir: Path) -> tuple[bool, str]:
     for profile in pack_profiles(platform):
         name = profile or "default"
         res_path = result_path(pack_dir, profile)
+        confined(res_path, pack_dir)
         if not res_path.is_file():
             return False, f"no result for {name} (run dmk conformance {platform['id']})"
         try:
@@ -124,12 +128,26 @@ def _pack_status(pack_dir: Path) -> tuple[bool, str]:
         except (ValueError, OSError) as exc:
             return False, f"{name}: malformed result JSON: {exc}"
         artifact = artifact_path(pack_dir, plan, profile)
+        confined(artifact, pack_dir / "conformance")
         if not artifact.is_file():
             return False, f"{name}: committed artifact {artifact.name} is missing"
         problem = _result_problem(result, platform, plan, profile, artifact)
         if problem:
             return False, f"{name}: {problem}"
+        # A transcript alone does not identify the run: a terminal result binds every file it read.
+        adapter = _effective(pack_dir, platform, profile).get("emulator", {}).get("adapter")
+        if result.get("adapter") != adapter:
+            return False, f"{name}: result is from adapter {result.get('adapter')!r}, not {adapter!r}"
+        if adapter == "terminal" and result.get("bindings") != bound_files(pack_dir, plan, profile):
+            return False, f"{name}: a file bound by the result changed (stale result)"
     return True, "conformant"
+
+
+def _effective(pack_dir: Path, platform: dict[str, Any], profile: str | None) -> dict[str, Any]:
+    if profile is None:
+        return platform
+    from dmk.rules.profiles import effective_platform
+    return effective_platform(platform, profile, platform_path=pack_dir / "platform.yaml")
 
 
 def label_steps(script: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -242,6 +260,7 @@ def run_conformance(pack_dir: Path, qa: Callable[..., dict[str, Any]] | None = N
     """
     qa = qa or run_emu_qa
     build = build or default_build
+    confined_tree(pack_dir)
     platform = load_yaml(pack_dir / "platform.yaml")
     conformance = pack_dir / "conformance"
     check = validate_demake(conformance, targets_dir=pack_dir.parent,
@@ -258,18 +277,33 @@ def run_conformance(pack_dir: Path, qa: Callable[..., dict[str, Any]] | None = N
         }
         results.append(result)
         out = result_path(pack_dir, profile)
+        confined(out.parent, pack_dir)  # results are never removed or written through a link
         out.unlink(missing_ok=True)  # a stale pass must not outlive a failed rebuild or QA run
         if build(conformance, pack_dir.parent, profile) != 0:
             continue
         artifact = artifact_path(pack_dir, plan, profile)
         result["probes"] = {"builds": "pass"}
         script = plan.get("qa_script_by_profile", {}).get(profile, plan["qa_script"]) if profile else plan["qa_script"]
-        with tempfile.TemporaryDirectory() as tmp:
-            rep = qa(artifact, label_steps(script), Path(tmp))
-        result["probes"].update(evaluate_probes({**plan, "qa_script": script}, rep))
-        result["artifact_sha256"] = sha256_file(artifact)
+        effective = _effective(pack_dir, platform, profile)
+        result["adapter"] = effective["emulator"]["adapter"]
+        if result["adapter"] == "terminal":  # transcript evidence: no ROM labels or RAM evaluation
+            rep = run_terminal(pack_dir, conformance, {**plan, "qa_script": script}, effective,
+                               profile=profile)
+            result["probes"].update(rep["probes"])
+            if rep["ok"]:  # a failed run may have no complete set of files to bind
+                result["bindings"] = bound_files(pack_dir, plan, profile)
+            result["metrics"] = {k: v for k, v in rep.items() if k not in ("ok", "probes", "run_id")}
+        else:
+            with tempfile.TemporaryDirectory() as tmp:
+                rep = qa(artifact, label_steps(script), Path(tmp))
+            result["probes"].update(evaluate_probes({**plan, "qa_script": script}, rep))
         result["qa_run_id"] = rep.get("run_id")
-        result["ok"] = all(v in PASSING for v in result["probes"].values())
+        try:
+            result["artifact_sha256"] = sha256_file(confined(artifact, conformance))
+        except (OSError, ValueError):
+            continue  # nothing readable inside the pack: ok stays false
+        result["ok"] = (all(v in PASSING for v in result["probes"].values())
+                        and (result["adapter"] != "terminal" or rep["ok"]))
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return results
