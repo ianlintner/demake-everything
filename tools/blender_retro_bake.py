@@ -16,14 +16,21 @@ def build_blender_command(blender_bin: str, in_path: Path, out_path: Path,
     """Return the exact argv used to script a headless Blender bake."""
     if max_tris < 1:
         raise ValueError("max_tris must be positive")
-    return [blender_bin, "--background", "--python", str(Path(__file__).resolve()),
+    return [blender_bin, "--background", "--python-exit-code", "1",
+            "--python", str(Path(__file__).resolve()),
             "--", "--in", str(in_path), "--out", str(out_path),
             "--max-tris", str(max_tris)]
+
+
+def _clamp(v: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, v))
 
 
 def _run_bpy(in_path: Path, out_path: Path, max_tris: int) -> None:
     import bpy  # only available inside Blender
 
+    if not in_path.is_file():
+        raise FileNotFoundError(f"Blender input not found: {in_path}")
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if in_path.suffix.lower() == ".glb":
         bpy.ops.import_scene.gltf(filepath=str(in_path))
@@ -40,14 +47,31 @@ def _run_bpy(in_path: Path, out_path: Path, max_tris: int) -> None:
     bpy.context.view_layer.objects.active = meshes[0]
     bpy.ops.object.join()
     obj = bpy.context.view_layer.objects.active
-    faces = len(obj.data.polygons)
-    if faces > max_tris:
+    # Bake every imported node transform (Y-up->Z-up rotations on OBJ/GLB) into
+    # mesh data: read_glb only accepts untransformed single-root nodes.
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    if in_path.suffix.lower() == ".obj":
+        # OBJ MTL materials emit unsupported KHR_materials_specular in glTF;
+        # fold diffuse tint into COLOR_0 and export a material-free mesh.
+        diffuse = (obj.active_material.diffuse_color[:3]
+                   if obj.active_material else (1., 1., 1.))
+        tint = [int(round(_clamp(c, 0., 1.) * 255)) for c in diffuse]
+        layer = obj.data.color_attributes.new(name="COLOR_0", type="FLOAT_COLOR", domain="CORNER")
+        for datum in layer.data:
+            datum.color = (*(c / 255 for c in tint), 1.)
+        obj.data.materials.clear()
+    tris = sum(max(1, len(poly.vertices) - 2) for poly in obj.data.polygons)
+    if tris > max_tris:
         modifier = obj.modifiers.new("RetroDecimate", "DECIMATE")
         modifier.decimate_type = "COLLAPSE"
-        modifier.ratio = max_tris / faces
+        modifier.ratio = max_tris / tris
         bpy.ops.object.modifier_apply(modifier=modifier.name)
     triangulate = obj.modifiers.new("RetroTriangulate", "TRIANGULATE")
     bpy.ops.object.modifier_apply(modifier=triangulate.name)
+    final_tris = len(obj.data.polygons)
+    if final_tris > max_tris:
+        raise ValueError(f"Blender output has {final_tris} triangles, limit {max_tris}")
     for polygon in obj.data.polygons:
         polygon.use_smooth = False
     bpy.ops.object.mode_set(mode="EDIT")
@@ -55,7 +79,8 @@ def _run_bpy(in_path: Path, out_path: Path, max_tris: int) -> None:
     bpy.ops.mesh.normals_make_consistent(inside=False)
     bpy.ops.object.mode_set(mode="OBJECT")
     bpy.ops.export_scene.gltf(filepath=str(out_path), export_format="GLB",
-                              use_selection=False)
+                              use_selection=False, export_yup=True,
+                              export_original_specular=False)
 
 
 def main(argv: Sequence[str] | None = None) -> None:

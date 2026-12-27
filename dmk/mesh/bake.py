@@ -30,6 +30,22 @@ BAYER_4X4: tuple[tuple[int, ...], ...] = ((0, 8, 2, 10), (12, 4, 14, 6),
 _SYMBOL = re.compile(r"[A-Z_][A-Z0-9_]*\Z")
 
 
+def _valid_mesh(mesh: MeshData) -> MeshData:
+    """Reject malformed geometry at every public baker/raster entry point."""
+    mesh.validate()
+    if not all(math.isfinite(_dot(p, p)) for p in mesh.positions):
+        raise ValueError("invalid vertex data: non-finite positions")
+    return mesh
+
+
+def _finite_limit(name: str, value: int | None, minimum: int, maximum: int | None = None) -> int | None:
+    if value is None:
+        return None
+    if type(value) is not int or value < minimum or (maximum is not None and value > maximum):
+        raise ValueError(f"{name} must be an integer in [{minimum}, {maximum or 'inf'}]")
+    return value
+
+
 def _clamp(v: float, lo: float, hi: float) -> float:
     return lo if v < lo else hi if v > hi else v
 
@@ -113,6 +129,8 @@ def quantize_positions(positions: Sequence[Vec3], snap_bits: int) -> list[Vec3]:
         raise ValueError("snap_bits must be in 4..16")
     if not positions:
         return []
+    if not all(len(p) == 3 and all(math.isfinite(v) for v in p) for p in positions):
+        raise ValueError("positions must be finite 3D vectors")
     x0, y0, z0 = (min(p[i] for p in positions) for i in range(3))
     x1, y1, z1 = (max(p[i] for p in positions) for i in range(3))
     center = ((x0 + x1) * .5, (y0 + y1) * .5, (z0 + z1) * .5)
@@ -136,6 +154,11 @@ def bake_gouraud_ao(
     """Deterministic per-vertex hemisphere/directional lighting with 1-ring AO."""
     if len(positions) != len(normals) or (base_colors is not None and len(base_colors) != len(positions)):
         raise ValueError("vertex arrays must have matching lengths")
+    if not all(len(v) == 3 and math.isfinite(_dot(v, v)) for v in (*positions, *normals)):
+        raise ValueError("positions and normals must be finite 3D vectors")
+    if any(not 0 <= i < len(positions) or not 0 <= j < len(positions) or not 0 <= k < len(positions)
+           for i, j, k in indices):
+        raise ValueError("triangle index out of range")
     neighbors: list[set[int]] = [set() for _ in positions]
     for a, b, c in indices:
         for i, j in ((a, b), (b, c), (c, a), (b, a), (c, b), (a, c)):
@@ -203,6 +226,10 @@ def build_median_cut_palette(pixels: Sequence[RGB], max_colors: int) -> list[RGB
             if acc >= half:
                 cut = i + 1
                 break
+        else:
+            # The weighted median lies in the final bin: split immediately
+            # before it instead of falling back to the first bin's boundary.
+            cut = len(bucket) - 1
         buckets[bi:bi + 1] = [bucket[:cut], bucket[cut:]]
     palette: list[RGB] = []
     for bucket in buckets:
@@ -237,7 +264,7 @@ def quantize_texture(
         for x, px in enumerate(row):
             if dither == "bayer4x4":
                 delta = ((BAYER_4X4[y & 3][x & 3] + .5) / 16. - .5) * 24.
-                sample = tuple(int(_clamp(c + delta, 0, 255)) for c in px)
+                sample = tuple(int(round(_clamp(c + delta, 0, 255))) for c in px)
             else:
                 sample = px
             newrow.append(palette[quantize_rgb_to_palette(sample, palette)])
@@ -251,6 +278,7 @@ def render_dkc_spritesheet(mesh: MeshData, *, frame_size: int = 64,
     """Rasterize 8 turntable views into a 4x2 SNES-sized indexed spritesheet."""
     if angles != 8 or frame_size not in (32, 48, 64):
         raise ValueError("expected 8 angles and frame_size in (32, 48, 64)")
+    _valid_mesh(mesh)
     width, height = frame_size * 4, frame_size * 2
     rgb = [[(0, 0, 0) for _ in range(width)] for _ in range(height)]
     normals: list[list[tuple[float, float, float] | None]] = [[None] * width for _ in range(height)]
@@ -265,8 +293,10 @@ def render_dkc_spritesheet(mesh: MeshData, *, frame_size: int = 64,
     span = frame_size - 2 * margin
     low, high = mesh.bounds()
     center = tuple((lo + hi) * .5 for lo, hi in zip(low, high))
+    extent = max(hi - lo for lo, hi in zip(low, high))
     # Fit ONE constant scale to the XY extrema of every turntable pose about
     # the same center; a per-axis or per-pose scale breaks the 4px inner margin.
+    # The floor is relative to the model so unit scaling cannot change output.
     cp, sp = math.cos(pitch), math.sin(pitch)
     half_extent = 0.
     for k in range(angles):
@@ -277,7 +307,7 @@ def render_dkc_spritesheet(mesh: MeshData, *, frame_size: int = 64,
             x, z = x * ct + z * st, -x * st + z * ct
             y, z = y * cp - z * sp, y * sp + z * cp
             half_extent = max(half_extent, abs(x), abs(y))
-    half_extent = max(half_extent, 1e-6)
+    half_extent = max(half_extent, extent * 1e-6)
     tex = mesh.texture
     count = 0
     for k in range(angles):
@@ -292,17 +322,23 @@ def render_dkc_spritesheet(mesh: MeshData, *, frame_size: int = 64,
             y, z = y * cp - z * sp, y * sp + z * cp
             return x, y, z
 
+        def rotate(v: Vec3) -> tuple[float, float, float]:
+            x, y, z = v
+            x, z = x * ct + z * st, -x * st + z * ct
+            return x, y * cp - z * sp, y * sp + z * cp
+
         for a, b, c in mesh.indices:
             pts = [project(mesh.positions[i]) for i in (a, b, c)]
-            # Camera-space CCW front faces have positive signed XY area.
-            if ((pts[1][0] - pts[0][0]) * (pts[2][1] - pts[0][1])
-                    - (pts[1][1] - pts[0][1]) * (pts[2][0] - pts[0][0])) <= 1e-12:
-                continue
             screen = [(ox + margin + (x / (2. * half_extent) + .5) * span,
                        oy + margin + (.5 - y / (2. * half_extent)) * span, z) for x, y, z in pts]
             (ax, ay, az), (bx, by, bz), (cx, cy, cz) = screen
-            # Screen Y is inverted, so screen winding of a front face is CW.
+            # Screen Y is inverted, so screen winding of a CCW front face is CW.
+            # Cull in screen space (signed area) so tiny and huge models behave
+            # identically and edge-on poses never divide by a zero area.
             area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+            if area >= 0.:
+                continue
+            face_normals = [rotate(mesh.normals[i]) for i in (a, b, c)]
             min_x = max(ox, min(int(math.floor(p[0])) for p in screen))
             max_x = min(ox + frame_size - 1, max(int(math.ceil(p[0])) for p in screen))
             min_y = max(oy, min(int(math.floor(p[1])) for p in screen))
@@ -320,7 +356,7 @@ def render_dkc_spritesheet(mesh: MeshData, *, frame_size: int = 64,
                         continue
                     ids = (a, b, c)
                     weights = (w1, w2, w0)
-                    n = _unit(tuple(sum(w * mesh.normals[i][axis] for i, w in zip(ids, weights))
+                    n = _unit(tuple(sum(w * fn[axis] for fn, w in zip(face_normals, weights))
                                     for axis in range(3)))
                     albedo = (255, 255, 255)
                     if tex is not None:
@@ -410,6 +446,7 @@ class _BakeState:
 def bake_mesh(mesh: MeshData, options: MeshBakeOptions | None = None) -> BakeResult:
     """Bake one MeshData into deterministic, budget-checked retro assets."""
     opts = options or MeshBakeOptions()
+    _valid_mesh(mesh)
     preset = PRESETS[opts.preset]
     blender_used = False
     if opts.use_blender:
@@ -509,11 +546,16 @@ def check_mesh(source: Path | MeshData, *, preset: str,
     """Verify actual mesh geometry and decoded pixels against preset budgets."""
     preset_obj = get_preset(preset)
     mesh = source if isinstance(source, MeshData) else load_mesh(source)
+    mesh.validate()
+    for name, value, cap in (("max_tris", max_tris, None),
+                             ("max_tex_bytes", max_tex_bytes, None),
+                             ("max_colors", max_colors, 256)):
+        _finite_limit(name, value, 1, cap)
+    eff_max_tris = max_tris if max_tris is not None else preset_obj.max_tris
+    eff_max_colors = max_colors if max_colors is not None else preset_obj.max_colors
+    eff_max_tex_bytes = max_tex_bytes if max_tex_bytes is not None else preset_obj.max_tex_bytes
     tris, verts = mesh.triangle_count, mesh.vertex_count
-    has_colors = mesh.colors is not None
-    eff_max_tris = max_tris or preset_obj.max_tris
-    eff_max_colors = max_colors or preset_obj.max_colors
-    eff_max_tex_bytes = max_tex_bytes or preset_obj.max_tex_bytes
+    has_colors = bool(mesh.colors)
     errors: list[str] = []
     if (preset_obj.hard_max_tex_bytes is not None
             and max_tex_bytes is not None
