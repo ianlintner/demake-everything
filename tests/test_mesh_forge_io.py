@@ -18,12 +18,12 @@ BLUE = TextureImage(1, 1, [[(37, 82, 159)]])
 
 
 def pack(doc, data, extra=b"", spaces=0):
-    # Deliberately independent of the exporter. Padding is outside the logical buffer.
     def chunk(tag, body, pad):
         body += pad * (-len(body) % 4)
         return struct.pack("<I4s", len(body), tag) + body
     chunks = chunk(b"JSON", json.dumps(doc).encode() + b" " * spaces, b" ")
-    chunks += chunk(b"BIN\0", bytes(data), b"\0") + extra
+    if data is not None:
+        chunks += chunk(b"BIN\0", bytes(data), b"\0") + extra
     return struct.pack("<4sII", b"glTF", 2, len(chunks) + 12) + chunks
 
 
@@ -55,8 +55,6 @@ class TestPresets(unittest.TestCase):
         ):
             self.assertIs(forge.get_preset(preset.name), preset)
             self.assertEqual(astuple(preset), expected)
-
-    def test_unknown_preset(self):
         self.assertRaisesRegex(ValueError, "Unknown retro mesh preset", forge.get_preset, "gameboy")
 
     def test_texture_bytes(self):
@@ -64,8 +62,6 @@ class TestPresets(unittest.TestCase):
                 (64, 256, 8, 4608), (32, 17, 8, 1536), (32, 256, 8, 1536), (128, 17, 8, 16896),
                 (128, 16, 4, 8224), (64, 257, 16, 8192), (3, 2, 4, 37)]:
             self.assertEqual(forge.compute_texture_bytes(size, size, colors), (bpp, cost))
-
-    def test_invalid_texture_args(self):
         for args in ((0, 64, 1), (64, 0, 1), (64, 64, 0), (-1, 64, 1)):
             self.assertRaises(ValueError, forge.compute_texture_bytes, *args)
 
@@ -78,7 +74,7 @@ class TestPresets(unittest.TestCase):
 
 
 class TestBuiltins(unittest.TestCase):
-    def test_crate(self):
+    def test_crate_and_totem(self):
         mesh = load_mesh("builtin:lowpoly_crate")
         self.assertEqual((mesh.vertex_count, mesh.triangle_count), (408, 204))
         assert mesh.texture is not None
@@ -86,8 +82,6 @@ class TestBuiltins(unittest.TestCase):
             for y in (0, 52):
                 corner = [p for row in mesh.texture.pixels[y:y + 12] for p in row[x:x + 12]]
                 self.assertEqual(corner.count((188, 184, 170)), 21)
-
-    def test_totem(self):
         mesh = load_mesh("builtin:retro_totem")
         self.assertEqual(mesh.triangle_count, 372)
         self.assertEqual(tuple(p[1] for p in mesh.bounds()), (-.90, .94))
@@ -101,8 +95,6 @@ class TestBuiltins(unittest.TestCase):
             self.assertEqual((mesh.texture.width, mesh.texture.height), (64, 64))
             self.assertGreater(len({px for row in mesh.texture.pixels for px in row}), minimum)
             self.assertEqual(write_glb(mesh), write_glb(forge.BUILTIN_MESHES[name]()))
-
-    def test_unknown_builtin(self):
         self.assertRaises(ValueError, load_mesh, "builtin:nope")
 
     def test_outward_winding_and_normals(self):
@@ -159,9 +151,15 @@ class TestMeshData(unittest.TestCase):
             return struct.pack(">I", len(data)) + b"IDAT" + data + struct.pack(">I", zlib.crc32(b"IDAT" + data))
         split = b"".join(chunk(bytes([x])) for x in body)
         self.assertEqual(forge.decode_png_bytes(raw[:pos - 4] + split + raw[-12:]), BLUE)
-        self.assertRaises(ValueError, forge.decode_png_bytes, raw[:pos - 4] + chunk(b"bad") + raw[-12:])
+        for invalid in (raw + b"trailing", raw[:pos - 4] + chunk(b"bad") + raw[-12:],
+                        raw[:-13] + bytes([raw[-13] ^ 1]) + raw[-12:]):
+            with self.subTest(size=len(invalid)):
+                self.assertRaises(ValueError, forge.decode_png_bytes, invalid)
 
     def test_writer_shape_and_float_range(self):
+        big = TextureImage(1366, 1, [[(1, 2, 3)] * 1366])
+        self.assertRaises(ValueError, write_glb, replace(TRI, texture=big))
+        self.assertRaises(ValueError, write_glb, replace(TRI, normals=[(0, 0, 2)] * 3))
         for row in [(0, 0), (True, 0, 0), (1e300, 0, 0), (10**400, 0, 0), (math.nan, 0, 0)]:
             self.assertRaises(ValueError, write_glb, replace(TRI, positions=[row] + POINTS[1:]))
         for c in (True, -1, 256, 0.0):
@@ -188,38 +186,46 @@ class TestGLB(unittest.TestCase):
         self.assertEqual((doc["accessors"][0]["min"], doc["accessors"][0]["max"]), ([0, 0, 0], [1, 1, 0]))
         self.assertTrue(all(v["byteOffset"] % 4 == 0 for v in doc["bufferViews"]))
         self.assertEqual(read_glb(raw), self.mesh)
+        self.assertEqual(read_glb(write_glb(TRI)), TRI)
 
     def test_atomic_file_write(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "asset.glb"
-            path.write_bytes(b"old")
-            mode = path.stat().st_mode & 0o777
-            self.assertEqual(write_glb(self.mesh, path), path.read_bytes())
-            self.assertEqual(path.stat().st_mode & 0o777, mode)
-            self.assertEqual(load_mesh(path), self.mesh)
-            self.assertEqual(list(path.parent.iterdir()), [path])
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "asset.glb"
+        path.write_bytes(b"old")
+        path.chmod(0o600)
+        self.assertEqual(write_glb(self.mesh, path), path.read_bytes())
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(load_mesh(path), self.mesh)
+        self.assertEqual(list(path.parent.iterdir()), [path])
 
-    def test_untextured_roundtrip(self):
-        self.assertEqual(read_glb(write_glb(TRI)), TRI)
+    def test_inline_buffer_without_bin(self):
+        uri = "data:application/octet-stream;base64," + base64.b64encode(self.data).decode()
+        self.doc["buffers"][0]["uri"] = uri
+        self.assertEqual(read_glb(pack(self.doc, None)).positions, POINTS)
+        self.assertRaises(ValueError, read_glb, pack(self.doc, self.data))
+        self.doc["buffers"][0]["uri"] = "other.bin"
+        self.assertRaises(ValueError, read_glb, pack(self.doc, None))
+
+    def test_unsupported_scene_data(self):
+        for node in ({"translation": [1, 0, 0]}, {"skin": 0}, {"extensions": {"EXT_mesh_gpu_instancing": {}}}):
+            self.doc["nodes"] = [dict(node, mesh=0)]
+            self.assertRaises(ValueError, read_glb, pack(self.doc, self.data))
+        doc, data = parts(write_glb(self.mesh))
+        doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"] = 1
+        self.assertRaises(ValueError, read_glb, pack(doc, data))
 
     def test_corrupt_inputs(self):
         good = pack(self.doc, self.data)
         for raw in (b"bad", b"XXXX" + good[4:], good[:-4], good[:4] + struct.pack("<I", 3) + good[8:],
                     good[:20] + b"\xff" * 16 + good[36:], good + bytes(4)):
             self.assertRaises(ValueError, read_glb, raw)
-
-    def test_glb_chunk_structure(self):
         for extra in (bytes(4), struct.pack("<I4s", 0, b"BIN\0"), struct.pack("<I4s", 0, b"JSON")):
             self.assertRaises(ValueError, read_glb, pack(self.doc, self.data, extra))
         self.assertRaisesRegex(ValueError, "JSON", read_glb, pack(self.doc, self.data, spaces=16 << 20))
 
-    def test_base64_data_uri_texture(self):
+    def test_inline_vs_external_texture(self):
         doc, body = parts(write_glb(self.mesh))
         doc["images"] = [{"uri": "data:image/png;base64," + base64.b64encode(BLUE.to_png_bytes()).decode()}]
         self.assertEqual(read_glb(pack(doc, body)), self.mesh)
-
-    def test_external_image_uri(self):
-        doc, body = parts(write_glb(self.mesh))
         for uri in ("https://example.org/texture.png", "other.png"):
             doc["images"] = [{"uri": uri}]
             self.assertRaises(ValueError, read_glb, pack(doc, body))
@@ -279,6 +285,9 @@ class TestGLB(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "indices", read_glb, raw)
             else:
                 self.assertEqual(read_glb(raw).indices, TRI.indices)
+        doc, data, _ = triangle()
+        doc["bufferViews"][1]["byteStride"] = 4
+        self.assertRaisesRegex(ValueError, "strided indices", read_glb, pack(doc, data))
 
     def test_glb_buffer_and_accessor_types(self):
         raw = pack(self.doc, self.data)
@@ -338,14 +347,12 @@ class TestGLB(unittest.TestCase):
         assert mesh.colors is not None
         return mesh.colors[0]
 
-    def test_float_color(self):
+    def test_float_colors(self):
         for flags in ({}, {"normalized": False}):
             for row, alpha in (((1, .5, 0), 255), ((1, .5, 0, .25), 64)):
                 with self.subTest(flags=flags, row=row):
                     self.assertEqual(self.colors(5126, row, **flags), (255, 128, 0, alpha))
         self.assertEqual(self.colors(5126, (2, .25, -1)), (255, 64, 0, 255))
-
-    def test_nonfinite_color(self):
         for value in (math.inf, -math.inf, math.nan):
             self.assertRaises(ValueError, self.colors, 5126, (1, value, 0))
 
@@ -354,13 +361,9 @@ class TestGLB(unittest.TestCase):
         self.assertEqual(self.colors(5123, (0, 256, 65535, 1), normalized=True), (0, 1, 255, 0))
 
     def test_decode_budget(self):
-        count = 999_999
-        self.doc["buffers"][0]["byteLength"] = count * 12
-        self.doc["bufferViews"] = [{"buffer": 0, "byteLength": count * 12}]
-        self.doc["accessors"] = [dict(self.doc["accessors"][0], count=count) for _ in range(3)]
-        self.prim.pop("indices")
-        self.prim["attributes"].update(NORMAL=1, COLOR_0=2)
-        self.assertRaisesRegex(ValueError, "decode budget", read_glb, pack(self.doc, bytes(count * 12)))
+        self.doc["accessors"][0]["count"] = 131_073
+        self.doc["bufferViews"][0]["byteLength"] = self.doc["buffers"][0]["byteLength"] = 131_073 * 12
+        self.assertRaisesRegex(ValueError, "decode budget", read_glb, pack(self.doc, bytes(131_073 * 12)))
 
 
 class TestOBJ(unittest.TestCase):
@@ -397,8 +400,9 @@ class TestOBJ(unittest.TestCase):
             self.assertEqual(mesh.uvs, [(0, 1), (1, 1), (0, 0)])
 
     def test_vertex_colors_and_face_variants(self):
-        mesh = self.load("v 0 0 0 255 0 0\nv 1 0 0 .5 1 0\nv 0 1 0 0 0 1\nvn 0 0 1\nf 1//1 2//1 3//1")
+        mesh = self.load("v 0 0 0 255 0 0\nv 1 0 0 .5 1 0\nv 0 1 0 0 0 1\nvn 0 0 2\nf 1//1 2//1 3//1")
         self.assertEqual(mesh.colors, [(255, 0, 0, 255), (128, 255, 0, 255), (0, 0, 255, 255)])
+        self.assertEqual(mesh.normals, TRI.normals)
 
     def test_mtl_options_and_obj_records(self):
         for name in ("3.png", "my tex.png", "-odd.png", "-s"):
@@ -413,6 +417,7 @@ class TestOBJ(unittest.TestCase):
         self.assertRaises(FileNotFoundError, self.load, "mtllib absent.mtl\n" + self.face)
         self.assertRaises(FileNotFoundError, self.mapped, "absent.png")
         self.mtl.write_text("map_Kd blue.png\n")
+        self.assertRaises(ValueError, self.load, "mtllib " + "model.mtl " * 100 + "\n" + self.face)
         for libs in ("absent.mtl model.mtl", "absent.mtl\nmtllib model.mtl"):
             self.assertEqual(self.load("mtllib " + libs + "\n" + self.face).texture.pixels, BLUE.pixels)
 

@@ -1,7 +1,8 @@
-"""Retro mesh presets and shared colour/texture accounting (stdlib only)."""
+"""Retro asset budgets, demo materials and colour/texture accounting (stdlib only)."""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Literal
 
@@ -87,3 +88,74 @@ def compute_texture_bytes(width: int, height: int, color_count: int) -> tuple[in
     clut_slots = 16 if bpp == 4 else (256 if bpp == 8 else 0)
     pixel_bytes = (width * height * bpp + 7) // 8
     return bpp, pixel_bytes + clut_slots * 2
+
+# Import ceilings are independent of the smaller *baked* console budgets.
+# Bound the number of Python records as well as the stored byte counts.
+MAX_VERTICES = 131_072
+MAX_TRIANGLES = 262_144
+MAX_FILE = 32 << 20
+MAX_JSON = 4 << 20
+MAX_LIBRARIES = 16
+MAX_MTL = 256 << 10
+MAX_OBJ = 8 << 20
+MAX_LINES = 300_000
+MAX_LINE = 65_536
+
+
+def check_image_size(width: int, height: int) -> None:
+    if not (0 < width * 3 <= 4096 and 0 < height <= 4096 and width * height <= 1_048_576):
+        raise ValueError("mesh texture exceeds RGB row or pixel budget")
+
+
+# Material recipes are pure RGB samplers; mesh construction stays in io.py.
+def plank_pixel(x: int, y: int) -> RGB:
+    if min(x, y, 63 - x, 63 - y) < 6:
+        dx, dy = min(x, 63 - x) - 3, min(y, 63 - y) - 3
+        return (188, 184, 170) if dx*dx + dy*dy <= 5 else (44, 42, 40)
+    if (y - 6) % 16 < 2:
+        return 28, 20, 12
+    grain = int(11 * math.sin(y * .31 + x * .09) + 6 * math.sin(y * .93 + x * .21))
+    fleck = int(4 * math.sin(x * 1.7 + y * .53))
+    return 126 + grain + fleck, 88 + grain // 2 + fleck // 2, 48 + grain // 3 + fleck // 3
+
+
+def stone_pixel(x: int, y: int) -> RGB:
+    if 12 <= y <= 19 and x in (17, 18, 19, 44, 45, 46):
+        return 244, 168, 60
+    if abs(abs(x - 32) - abs(y - 32)) <= 2 and 18 < y < 46:
+        return 52, 168, 158
+    if y % 21 < 3:
+        return 178, 146, 72
+    strata = int(9 * math.sin(y * .42 + 2 * math.sin(x * .07)))
+    grit = int(7 * math.sin(x * .87 + y * .31) + 4 * math.cos(x * 1.63 - y * .77))
+    return 94 + strata + grit, 106 + strata + grit // 2, 118 + strata + grit // 3
+
+
+def crate_boxes():
+    """Bounds for the core, corner posts, paired rails and braces, in assembly order."""
+    yield (-.44, -.44, -.44), (.44, .44, .44)
+    for x in (-.46, .46):
+        for z in (-.46, .46):
+            yield (x - .07, -.5, z - .07), (x + .07, .5, z + .07)
+    for y in (-.46, .40):
+        for x in (-.46, .46):
+            yield (x - .07, y, -.5), (x + .07, y + .10, .5)
+        for z in (-.46, .46):
+            yield (-.5, y, z - .07), (.5, y + .10, z + .07)
+    for v in (-.46, .46):
+        yield (-.5, -.05, v - .06), (.5, .09, v + .06)
+        yield (v - .06, -.05, -.5), (v + .06, .09, .5)
+
+
+def totem_boxes():
+    """Wings and raised facial detail, from brow to jaw."""
+    for side in (-1, 1):
+        for i, y in enumerate((-.20, .04, .28)):
+            x = side * (.42 + .035 * i)
+            left, right = sorted((x, x + side * .30))
+            yield (left, y, -.13), (right, y + .15, .13)
+    yield (-.32, .36, .40), (.32, .43, .50)
+    yield (-.09, .12, .40), (.09, .31, .52)
+    yield (-.25, .24, .50), (-.09, .33, .55)
+    yield (.09, .24, .50), (.25, .33, .55)
+    yield (-.23, -.05, .42), (.23, .08, .52)
