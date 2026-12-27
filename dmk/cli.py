@@ -12,10 +12,10 @@ from typing import Any
 import yaml
 
 from dmk.adapters.emu_qa import run_emu_qa
-from dmk.adapters.terminal import TerminalUnavailable, run_terminal
+from dmk.adapters.terminal import TerminalUnavailable, run_terminal, shared_root
 from dmk.cutsheet import render_cutsheet
 from dmk.doctor import doctor
-from dmk.paths import confined
+from dmk.paths import confined, confined_tree
 from dmk.rules.artifacts import first_rom, merged_budget
 from dmk.validator import (load_showcase_ir, load_target_platform,
                            load_yaml, validate_demake)
@@ -40,6 +40,12 @@ def cmd_targets(args: argparse.Namespace) -> int:
 
     show_all = getattr(args, "all", False)
     for path in sorted(targets_root(args).glob("*/platform.yaml")):
+        try:
+            confined_tree(path.parent)  # before anything in the pack is read or shown
+        except ValueError as exc:
+            if show_all:
+                print(f"{path.parent.name:12s}  [unlisted: {exc}]")
+            continue
         plat = load_yaml(path)
         listed, reason = pack_status(path.parent)
         if not listed and not show_all:
@@ -48,6 +54,11 @@ def cmd_targets(args: argparse.Namespace) -> int:
         print(f"{plat['id']:12s}  {plat['name']} ({plat['era']}) — {plat['toolchain']['name']}{status}")
         for pid in plat.get("profiles", []):
             profile_path = path.parent / "profiles" / f"{pid}.yaml"
+            try:
+                confined(profile_path, path.parent)
+            except ValueError as exc:
+                print(f"    {pid:16s} ({exc})")
+                continue
             if profile_path.is_file():
                 profile = load_yaml(profile_path)
                 print(f"    {pid:16s} {profile.get('name', pid)} ({profile.get('year', '?')})")
@@ -108,11 +119,6 @@ def _build_artifacts(args: argparse.Namespace) -> int:
 
     _, plan, _ = load_showcase_ir(showcase, targets_dir=targets)
     platform_path, base = load_target_platform(plan["target_id"], targets_dir=targets)
-    try:
-        confined(showcase / "src", showcase)  # before any build script reads it
-    except ValueError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 1
     profiles = res.summary.get("profiles") or [None]
     for profile_id in profiles:
         # Each profile gets its own effective platform and output path.
@@ -123,6 +129,13 @@ def _build_artifacts(args: argparse.Namespace) -> int:
             platform = base
         plat_path = targets / plan["target_id"] / "platform.yaml"
         build_script = plat_path.parent / platform["toolchain"]["build_script"]
+        try:  # before the build runs anything
+            confined(build_script, plat_path.parent)
+            if platform["emulator"]["adapter"] == "terminal":
+                shared_root(plat_path.parent)  # build.sh imports the shared device
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
         platform_artifacts = {
             (a["kind"], a["format"]): a for a in platform["artifacts"]
         }

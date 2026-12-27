@@ -11,6 +11,8 @@ import zlib
 from pathlib import Path
 from typing import Any, Mapping
 
+from dmk.paths import confined
+
 # Ordinal capability enums list the weakest value first; all others are nominal.
 ORDINAL_CAPABILITIES = frozenset({
     "keyboard_full", "high_res_text", "gpu_3d", "audio_voice", "multitasking",
@@ -46,6 +48,12 @@ def load_profiles(platform: Mapping[str, Any], platform_path: Path,
     out: dict[str, dict[str, Any]] = {}
     for pid in declared:
         path = directory / f"{pid}.yaml"
+        try:
+            confined(path, directory)
+        except ValueError as exc:
+            if errors is not None:
+                errors.append(f"profiles: {exc}")
+            continue
         if not path.is_file():
             if errors is not None:
                 errors.append(f"profiles: missing profile file '{path.name}'")
@@ -196,6 +204,7 @@ def effective_platform(platform: Mapping[str, Any], profile_id: str,
     if profiles is None:
         directory = (platform_path or Path(".")).parent / "profiles"
         profile_path = directory / f"{profile_id}.yaml"
+        confined(profile_path, directory)
         if not profile_path.is_file():
             raise FileNotFoundError(f"Profile '{profile_id}' not found at {profile_path}")
         from dmk.validator import load_yaml

@@ -10,6 +10,7 @@ import jsonschema
 import yaml
 
 from dmk.migrate import upgrade
+from dmk.paths import confined, confined_tree
 from dmk.rules.artifacts import (first_rom, validate_artifacts,
                                   validate_line_printer_artifacts)
 from dmk.rules.conformance import (validate_conformance_plan,
@@ -89,6 +90,7 @@ def load_showcase_ir(showcase_dir: Path, targets_dir: Path | None = None,
     Readers must not index the raw YAML: 1.0 files stay valid (SPEC-V2 section 7).
     """
     diag: list[str] = []
+    confined_tree(showcase_dir)
     source, source_errors = load_document(showcase_dir / "source-spec.yaml",
                                           "source-spec", "source-spec.yaml", diag)
     plan, plan_errors = load_document(showcase_dir / "demake-plan.yaml",
@@ -112,6 +114,8 @@ def load_target_platform(target_id: str, targets_dir: Path | None = None,
                          warnings: list[str] | None = None) -> tuple[Path, dict[str, Any]]:
     base = targets_dir or TARGETS_DIR
     platform_path = base / target_id / "platform.yaml"
+    confined(platform_path.parent, base)
+    confined_tree(platform_path.parent)
     if not platform_path.is_file():
         raise FileNotFoundError(f"Target pack not found: {platform_path}")
     platform = load_yaml(platform_path)
@@ -233,6 +237,11 @@ def validate_demake(showcase_dir: Path, targets_dir: Path | None = None,
     """
     errors: list[str] = []
     warnings: list[str] = []
+
+    try:
+        confined_tree(showcase_dir)
+    except ValueError as exc:
+        return ValidationResult(ok=False, errors=[str(exc)])
 
     source_path = showcase_dir / "source-spec.yaml"
     plan_path = showcase_dir / "demake-plan.yaml"

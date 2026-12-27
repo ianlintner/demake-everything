@@ -4,7 +4,7 @@
   "profile": null,
   "ok": true,
   "artifact_sha256": "5b92bcdebd84bd63b09308db51edb23cf62c7dbf873a8cb9cb0b2d29af9d59ec",
-  "qa_run_id": "tty-245028fe8be242249e8c90471398f85e",
+  "qa_run_id": "tty-0d93ebc0b1844d8caad28a7d97e44b3d",
   "adapter": "terminal",
   "probes": {
     "builds": "pass",
@@ -31,17 +31,17 @@
     "conformance/src/README.md": "4ebc5e80c2473e3d1caf15ca4258e2e0899e4f31f5581201beb55037b165f514",
     "conformance/src/input.json": "59e952f6ef2ca638082f1b3acf4bf9ca22e2a150ae1ba4e61c587daa04af9c11",
     "conformance/src/program.tty": "060355d34ef06cb525f20f74a68dd1ca7b1f1acf0554d0034add581822db42be",
-    "dmk/adapters/terminal.py": "8bca443494ac3b7a71278aa07e1dc49ec4aafbe9e453a0344373e201f7edd4c4",
+    "dmk/adapters/terminal.py": "c1d444b73f0d884db4b7f9a61a28dc30c9b73149f98f2a8c5df601bb9c8593f3",
     "dmk/rules/timing.py": "8832bfbad185f43c1ac2030c972ce643474a889e2c50e402a31066eb63471a1f",
-    "dmk/paths.py": "b5b2f1462984d6fcb81456ce9369733bfc065711bf344fa87ec39224bf3baf00"
+    "dmk/paths.py": "33afe06c4960721e2cb19c20791f63f6a6ac620b40dc73520d27089735acb0a6"
   },
   "metrics": {
     "error": null,
-    "boot_seconds": 3.234,
-    "peak_cps": 10.102,
-    "sustained_cps": 9.991,
+    "boot_seconds": 3.231,
+    "peak_cps": 10.146,
+    "sustained_cps": 9.985,
     "samples": 228,
-    "session_seconds": 45.867,
+    "session_seconds": 46.05,
     "transcript_sha256": "5b92bcdebd84bd63b09308db51edb23cf62c7dbf873a8cb9cb0b2d29af9d59ec",
     "tape_sha256": "c42116ee805635851bb00da43394e936a55bab372dbff8524bede279a42eca9b"
   }

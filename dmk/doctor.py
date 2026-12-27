@@ -19,6 +19,7 @@ from pathlib import Path
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from dmk.paths import confined_tree
 from dmk.validator import load_yaml
 
 PROBE_TIMEOUT_S = 10
@@ -323,10 +324,22 @@ def doctor(targets_dir: Path, *, target: str | None = None, download: bool = Fal
            as_json: bool = False, emit=print, eprint=None) -> int:
     """Run all checks and print the report. Returns the process exit code."""
     eprint = eprint or (lambda text: None)
-    paths = sorted(targets_dir.glob("*/platform.yaml"))
+    paths, unsafe = [], {}
+    for path in sorted(targets_dir.glob("*/platform.yaml")):
+        try:
+            confined_tree(path.parent)  # before the pack is read or its probe run
+            paths.append(path)
+        except ValueError as exc:
+            unsafe[path.parent.name] = str(exc)
     if target:
         paths = [p for p in paths if p.parent.name == target or
                  (load_yaml(p).get("id") == target)]
+        unsafe = {k: v for k, v in unsafe.items() if k == target}
+    if unsafe:
+        for name, why in unsafe.items():
+            eprint(f"ERROR: {name}: {why}")
+        return 1
+    if target:
         if not paths:
             eprint(f"ERROR: target pack not found: {target}")
             return 2

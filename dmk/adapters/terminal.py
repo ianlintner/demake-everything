@@ -84,11 +84,19 @@ def _read(path: Path, root: Path) -> bytes:
     return data
 
 
-def _shared_root(pack_dir: Path) -> Path:
-    """The repository's own web/tty, the one place outside the pack a run may read."""
+def shared_root(pack_dir: Path) -> Path:
+    """The repository's own web/tty, the one place outside the pack a run may read.
+
+    ValueError when it, or anything in it, is linked out: the program host imports from here, so
+    check before starting it, whether to build or to serve.
+    """
     root = pack_dir.resolve().parent.parent / "web" / "tty"
     if root.resolve() != root:
         raise ValueError("web/tty is a link; the shared sources must be inside the repository")
+    try:
+        paths.confined_tree(root)
+    except ValueError as exc:
+        raise ValueError(f"web/tty: {exc}") from None
     return root
 
 
@@ -108,7 +116,7 @@ def bound_files(pack_dir: Path, plan: Mapping[str, Any], profile: str | None = N
     if profile:
         files[f"profiles/{profile}.yaml"] = (pack_dir / "profiles" / f"{profile}.yaml", pack_dir)
     # Shared inputs are the one thing outside the pack: the repository's device core.
-    shared = _shared_root(pack_dir)
+    shared = shared_root(pack_dir)
     files.update((name, (pack_dir / name, shared)) for name in SHARED_SOURCES)
     names = ["demake-plan.yaml", "source-spec.yaml"]
     for _, path in _artifact_names(plan, profile):
@@ -457,7 +465,7 @@ def run_terminal(pack_dir: Path, showcase: Path, plan: Mapping[str, Any],
         for _, name in _artifact_names(plan, profile):
             paths.confined(showcase / name, showcase)
             paths.confined(showcase / "expected" / Path(name).name, showcase)
-        shared = _shared_root(pack_dir)
+        shared = shared_root(pack_dir)
         for name in SHARED_SOURCES:
             paths.confined(pack_dir / name, shared)
         host = [str(node), str(paths.confined(pack_dir / "vm.mjs", pack_dir)), "serve", str(sources)]

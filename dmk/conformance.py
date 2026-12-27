@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 from dmk.adapters.emu_qa import run_emu_qa
 from dmk.adapters.terminal import bound_files, run_terminal
-from dmk.paths import confined
+from dmk.paths import confined, confined_tree
 from dmk.rules.conformance import PROBES, STEP_PROBES, _na_condition
 from dmk.validator import load_yaml, validate_demake
 
@@ -99,8 +99,8 @@ def pack_status(pack_dir: Path) -> tuple[bool, str]:
 
 
 def _pack_status(pack_dir: Path) -> tuple[bool, str]:
-    # Every path is confined before it is read or hashed.
-    platform = load_yaml(confined(pack_dir / "platform.yaml", pack_dir))
+    confined_tree(pack_dir)  # before anything is read or hashed
+    platform = load_yaml(pack_dir / "platform.yaml")
     # SPEC-V2 section 6: from ticket 4 the listing rule also requires a real
     # toolchain pin. Doctor checks the installed toolchain; this static check
     # only verifies the declared pin, so CI can apply it without a toolchain.
@@ -108,7 +108,6 @@ def _pack_status(pack_dir: Path) -> tuple[bool, str]:
     if not pin_complete(platform.get("toolchain", {}) or {}):
         return False, "toolchain is not pinned (version, source.url and source.sha256 required)"
     plan_path = pack_dir / "conformance" / "demake-plan.yaml"
-    confined(plan_path, pack_dir)
     if not plan_path.is_file():
         return False, "no conformance/demake-plan.yaml"
     try:
@@ -148,7 +147,6 @@ def _effective(pack_dir: Path, platform: dict[str, Any], profile: str | None) ->
     if profile is None:
         return platform
     from dmk.rules.profiles import effective_platform
-    confined(pack_dir / "profiles" / f"{profile}.yaml", pack_dir)
     return effective_platform(platform, profile, platform_path=pack_dir / "platform.yaml")
 
 
@@ -262,9 +260,9 @@ def run_conformance(pack_dir: Path, qa: Callable[..., dict[str, Any]] | None = N
     """
     qa = qa or run_emu_qa
     build = build or default_build
-    platform = load_yaml(confined(pack_dir / "platform.yaml", pack_dir))
+    confined_tree(pack_dir)
+    platform = load_yaml(pack_dir / "platform.yaml")
     conformance = pack_dir / "conformance"
-    confined(conformance / "demake-plan.yaml", pack_dir)
     check = validate_demake(conformance, targets_dir=pack_dir.parent,
                             conformance_required=True)
     if not check.ok:

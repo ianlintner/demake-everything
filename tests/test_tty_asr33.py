@@ -390,6 +390,105 @@ class TestReviewContract(unittest.TestCase):
         self.assertTrue(result.errors)
 
 
+class TestEntryPointConfinement(unittest.TestCase):
+    """Every command refuses a linked-away file before it reads it or runs a build (review round 3)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.pack = copy_tree(self.tmp / "repo")
+        self.conf = self.pack / "conformance"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def cli(self, *argv: str) -> tuple[int, str, list[str]]:
+        """(exit code, all output, build scripts run)."""
+        with patch("dmk.cli.subprocess.run", wraps=subprocess.run) as run:
+            rc, out, err = run_cli(*argv, "--targets-dir", str(self.pack.parent))
+        return rc, out + err, [str(c.args[0]) for c in run.call_args_list if "build.sh" in str(c.args)]
+
+    def link_away(self, path: Path, content: bytes | None = None) -> None:
+        away = self.tmp / "away" / path.name
+        away.parent.mkdir(exist_ok=True)
+        if path.is_dir():
+            path.rename(away)
+        else:
+            away.write_bytes(path.read_bytes() if content is None else content)
+            path.unlink(missing_ok=True)
+        path.symlink_to(away)
+
+    def test_linked_shared_sources_stop_the_build_and_conformance(self) -> None:
+        for name in ("web/tty", "web/tty/device.js"):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                self.tmp = Path(tmp)
+                self.pack = copy_tree(self.tmp / "repo")
+                self.conf = self.pack / "conformance"
+                self.link_away(self.tmp / "repo" / name)
+                rc, output, builds = self.cli("build", str(self.conf))
+                self.assertEqual(rc, 1, output)
+                self.assertIn("web/tty", output)
+                self.assertEqual(builds, [])
+                rc, output, builds = self.cli("conformance", "tty-asr33")
+                self.assertNotEqual(rc, 0, output)
+                self.assertNotIn("builds=pass", output)
+                self.assertEqual(builds, [])
+
+    def test_commands_do_not_read_a_linked_pack_or_showcase_file(self) -> None:
+        secret = b"name: SENTINEL-OUTSIDE\n"
+        for name in ("platform.yaml", "conformance/source-spec.yaml", "conformance/demake-plan.yaml"):
+            for command in ("check", "build", "qa", "cutsheet"):
+                with self.subTest(name, command=command), tempfile.TemporaryDirectory() as tmp:
+                    self.tmp = Path(tmp)
+                    self.pack = copy_tree(self.tmp / "repo")
+                    self.conf = self.pack / "conformance"
+                    self.link_away(self.pack / name, secret)
+                    rc, output, builds = self.cli(command, str(self.conf))
+                    self.assertNotEqual(rc, 0, output)
+                    self.assertIn("outside", output)
+                    self.assertNotIn("SENTINEL", output)
+                    self.assertEqual(builds, [])
+
+    def test_listing_and_doctor_show_nothing_from_a_linked_file(self) -> None:
+        self.link_away(self.pack / "platform.yaml",
+                       (self.pack / "platform.yaml").read_bytes().replace(b"name: ", b"name: SENTINEL ", 1))
+        for argv in (("targets", "--all"), ("targets",), ("doctor",),
+                     ("doctor", "--target", "tty-asr33")):
+            with self.subTest(argv):
+                rc, output, _ = self.cli(*argv)
+                self.assertNotIn("SENTINEL", output)
+                self.assertNotIn("26.13.1", output)
+                if argv != ("targets",):
+                    self.assertIn("outside", output)
+                if argv[0] == "doctor":
+                    self.assertEqual(rc, 1, output)
+
+    def test_a_linked_profile_is_not_displayed(self) -> None:
+        edit(self.pack / "platform.yaml", "\ntoolchain:", "\nprofiles: [asr]\ndefault_profile: asr\ntoolchain:")
+        (self.pack / "profiles").mkdir()
+        away = self.tmp / "asr.yaml"
+        away.write_text("name: SENTINEL-OUTSIDE\n")
+        (self.pack / "profiles/asr.yaml").symlink_to(away)
+        rc, output, _ = self.cli("targets", "--all")
+        self.assertNotIn("SENTINEL", output)
+        self.assertIn("outside", output)
+
+    def test_a_profile_or_build_script_name_cannot_leave_the_pack(self) -> None:
+        away = self.tmp / "repo" / "targets" / "away.sh"
+        away.write_text("#!/bin/sh\nexit 0\n")
+        edit(self.pack / "platform.yaml", "build_script: build.sh", "build_script: ../away.sh")
+        with patch("dmk.cli.subprocess.run", wraps=subprocess.run) as run:
+            rc, out, err = run_cli("build", str(self.conf), "--targets-dir", str(self.pack.parent))
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("outside", err)
+        self.assertFalse(any("away.sh" in str(c.args) for c in run.call_args_list))
+
+        (self.tmp / "repo" / "targets" / "evil.yaml").write_text("name: SENTINEL-OUTSIDE\n")
+        edit(self.pack / "platform.yaml", "\ntoolchain:", "\nprofiles: [../../evil]\ntoolchain:")
+        rc, output, _ = self.cli("targets", "--all")
+        self.assertNotIn("SENTINEL", output)
+
+
 class TestDoctor(unittest.TestCase):
     def statuses(self, **env: str) -> tuple[int, dict[str, str]]:
         empty = {"GBDK_HOME": env["_empty"], "PVSNESLIB_HOME": env.pop("_empty")}
