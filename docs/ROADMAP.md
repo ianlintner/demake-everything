@@ -38,7 +38,7 @@ in-browser player, wave.
 | id | Machine | Year | Defining limits | Toolchain | QA | Web player | Wave |
 |---|---|---|---|---|---|---|---|
 | `snes` | Super Nintendo | 1990 | 256x224, 256 colours, 4 layers, 12 buttons, SRAM | PVSnesLib 4.8.0 | Mesen2 | LakeSnes MIT: bundle patched manifest build only; SPC boot ROM removed; web player: shipped | **Shipped** |
-| `nes` | Nintendo Entertainment System | 1983 | 256x240, 25 colours on screen, 8 sprites per line, 2 KB RAM | GBDK-2020 (`nes` port; cc65 fallback) | Mesen2 | ROM download + QA clip; jsnes (Apache-2.0) or NesJs (MIT): link out only, pending `WEB-CORES` | **Shipped** |
+| `nes` | Nintendo Entertainment System | 1983 | 256x240, 25 colours on screen, 8 sprites per line, 2 KB RAM | GBDK-2020 (`nes` port; cc65 fallback not implemented) | Mesen2 | ROM download + QA clip; jsnes (Apache-2.0) or NesJs (MIT): link out only, pending `WEB-CORES` | **Shipped** |
 | `sms` | Sega Master System | 1985 | 256x192, 32 of 64 colours, 2 buttons | GBDK-2020 `sms` port | Mesen2 | jsSMS and Gearsystem (GPLv3): link out only; own core later (C14) | 1 |
 | `pcengine` | PC Engine / TurboGrafx-16 | 1987 | 8-bit CPU with 16-bit video, 482 colours, 2 buttons | HuC or cc65 `pce` | Mesen2 | jspce (MIT): link out only; quality not assessed | 2 |
 | `genesis` | Sega Mega Drive / Genesis | 1988 | 320x224, 61 of 512 colours, FM synth, 3 or 6 buttons | SGDK | BlastEm or MAME | jgenesis (GPLv3): link out only; own core later (C14) | 2 |
