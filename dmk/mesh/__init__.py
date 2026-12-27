@@ -1,25 +1,26 @@
 """Mesh Forge: right-handed Y-up coordinates, CCW triangles, top-left UVs.
 
-This is a static mesh interchange subset, not a full scene or PBR loader.
-It carries positions, unit normals, one UV set, optional RGBA vertex colours,
-one opaque repeating diffuse PNG, and dmk_mesh metadata. See presets for
-file/record limits (separate from each target's baked asset budgets).
+This is a static geometry interchange subset, not a scene or PBR renderer.
+It carries unit normals, one UV set, optional vertex colours, an opaque PNG
+and dmk_mesh metadata. Import ceilings are separate from baked budgets.
 
-- OBJ faces share vertices at matching (position, UV, normal) corners. If
-  normals are incomplete they are regenerated, weighted by triangle area.
-  The active material must be unique. With no selection the first diffuse
-  map is used. Scale and offset are applied before the vertical UV flip;
-  opacity, nonwhite Kd, nonidentity gain, and changes to the wrapping
-  or turbulence of maps larger than 1×1 are not representable. Sidecars must
-  stay under their owner directory. OBJ needs POSIX directory descriptors.
-- A GLB contains one static, untransformed triangle primitive. A missing
-  NORMAL produces flat faces, duplicating vertices across creases. A
-  supplied NORMAL remains authoritative. Images and buffers are embedded.
-- Imports normalize vectors in the source's own units; the standalone
-  area-weighted helper retains its 1e-12 near-zero fallback by default.
-- GLB writes use atomic private outputs: new files use 0600; an existing
-  file must be regular and owned by the writer. Only its owner read/write
-  bits are retained. Publish a separate copy to share a finished model.
+- When normals are missing, the shared mesh policy is area-weighted vertex
+  normals, with +Y fallback for accumulated magnitudes under 1e-12. This is
+  deliberately not glTF's implicit flat shading: supply normals or separate
+  face vertices to keep sharp edges, and use model units above that threshold.
+- OBJ unifies (position, UV, normal) corners. The selected material's map
+  wins; otherwise use the first diffuse map. A material name without a
+  library is just a label. Apply map scale/offset before flipping V.
+  No tint, transparency, nonidentity gain, or varying-map clamp/turbulence.
+- GLB reads one untransformed root mesh with one triangle primitive. Extra
+  marker nodes are fine, but not a node hierarchy. Missing UVs become (0,0).
+  Images and buffers are embedded. Only a single texel can ignore wrapping.
+- PNG input accepts grayscale rows up to 4096 pixels, RGB/opaque RGBA up
+  to 1365 pixels. RGB output always requires the smaller width limit.
+- OBJ and atomic GLB writes require POSIX directory descriptors. Write into
+  a directory owned by you, not writable by other users, with one writer
+  per path. Only regular files owned by you may be replaced. Only owner
+  read/write bits are retained; new files use 0600. Share a separate copy.
 """
 
 from .io import (

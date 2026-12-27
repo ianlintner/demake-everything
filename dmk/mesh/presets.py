@@ -72,9 +72,9 @@ MAX_LIBRARIES, MAX_MTL = 16, 256 << 10
 MAX_OBJ = 8 << 20
 MAX_LINES, MAX_LINE = 300_000, 65_536
 
-def check_image_size(width: int, height: int) -> None:
-    if not (0 < width * 3 <= 4096 and 0 < height <= 4096 and width * height <= 1_048_576):
-        raise ValueError("mesh texture exceeds RGB row or pixel budget")
+def check_image_size(width: int, height: int, channels: int = 3) -> None:
+    if not (0 < width * channels <= 4096 and 0 < height <= 4096 and width * height <= 1_048_576):
+        raise ValueError("mesh texture exceeds row or pixel budget")
 
 # Material recipes are pure RGB samplers; mesh construction stays in io.py.
 def plank_pixel(x: int, y: int) -> RGB:
