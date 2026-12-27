@@ -1,0 +1,452 @@
+"""Mesh forge ticket 1: presets, procedural meshes, OBJ/MTL and GLB round trips."""
+
+from __future__ import annotations
+
+import base64
+import json
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+from dmk.mesh import (
+    BUILTIN_MESHES,
+    DKC_PRESET,
+    N64_PRESET,
+    PS1_PRESET,
+    PRESETS,
+    DKC_PRESET as DKC,
+    MeshData,
+    TextureImage,
+    compute_texture_bytes,
+    compute_vertex_normals,
+    decode_png_bytes,
+    get_preset,
+    load_mesh,
+    load_obj,
+    read_glb,
+    snap_rgb555,
+    snap_rgb555_channel,
+    write_glb,
+)
+
+
+def _triangle_glb(**overrides):
+    """Minimal single-triangle GLB description for adversarial mutations."""
+    positions = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
+    packed = b"".join(struct.pack("<fff", *p) for p in positions)
+    index = struct.pack("<HHH", 0, 1, 2)
+    gltf = {
+        "asset": {"version": "2.0"},
+        "scene": 0, "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+        "buffers": [{"byteLength": len(packed) + len(index)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": len(packed)},
+            {"buffer": 0, "byteOffset": len(packed), "byteLength": len(index)},
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"},
+        ],
+    }
+    gltf.update(overrides)
+    blob = packed + index
+    while len(blob) % 4:
+        blob += b"\x00"
+    chunk = json.dumps(gltf).encode("ascii")
+    chunk += b" " * ((-len(chunk)) % 4)
+    return (struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(chunk) + 8 + len(blob))
+            + struct.pack("<I4s", len(chunk), b"JSON") + chunk
+            + struct.pack("<I4s", len(blob), b"BIN\x00") + blob)
+
+
+class TestPresets(unittest.TestCase):
+    def test_pinned_presets(self):
+        self.assertEqual(set(PRESETS), {"ps1", "n64", "dkc"})
+        self.assertEqual((PS1_PRESET.max_tris, PS1_PRESET.min_tris_hint), (800, 150))
+        self.assertEqual(PS1_PRESET.allowed_tex_sizes, (32, 64, 128))
+        self.assertEqual(PS1_PRESET.tex_bpp, 8)
+        self.assertTrue(PS1_PRESET.affine_uv)
+        self.assertIsNone(PS1_PRESET.hard_max_tex_bytes)
+        self.assertEqual(N64_PRESET.hard_max_tex_bytes, 4096)
+        self.assertEqual(N64_PRESET.max_colors, 16)
+        self.assertEqual(N64_PRESET.filter_mode, "n64_3point")
+        self.assertFalse(N64_PRESET.affine_uv)
+        self.assertEqual(DKC_PRESET.dkc_angles, 8)
+        self.assertEqual(DKC_PRESET.dkc_frame_size, 64)
+        self.assertEqual(DKC.max_tex_bytes, 32768)
+        self.assertIs(get_preset("n64"), N64_PRESET)
+
+    def test_unknown_preset(self):
+        with self.assertRaisesRegex(ValueError, "Unknown retro mesh preset"):
+            get_preset("gameboy")
+
+    def test_texture_bytes(self):
+        cases = ((64, 64, 1, (4, 2080)), (64, 64, 16, (4, 2080)),
+                 (64, 64, 17, (8, 4608)), (64, 64, 256, (8, 4608)),
+                 (32, 32, 17, (8, 1536)), (32, 32, 256, (8, 1536)),
+                 (128, 128, 17, (8, 16896)), (128, 128, 16, (4, 8224)),
+                 (64, 64, 257, (16, 8192)))
+        for width, height, colors, expected in cases:
+            with self.subTest(width=width, height=height, colors=colors):
+                self.assertEqual(compute_texture_bytes(width, height, colors), expected)
+        self.assertLessEqual(compute_texture_bytes(64, 64, 16)[1],
+                             N64_PRESET.hard_max_tex_bytes)
+        self.assertGreater(compute_texture_bytes(64, 64, 17)[1],
+                           N64_PRESET.hard_max_tex_bytes)
+
+    def test_invalid_texture_args(self):
+        for args in ((0, 64, 1), (64, 0, 1), (64, 64, 0), (-1, 64, 1)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                compute_texture_bytes(*args)
+
+    def test_rgb555_snap(self):
+        self.assertEqual(snap_rgb555_channel(0), 0)
+        self.assertEqual(snap_rgb555_channel(255), 255)
+        for c in range(248, 256):
+            self.assertEqual(snap_rgb555_channel(c), 255)
+        for c in range(256):
+            snapped = snap_rgb555_channel(c)
+            self.assertEqual(snap_rgb555_channel(snapped), snapped)
+        self.assertEqual(snap_rgb555((3, 130, 250)), tuple(
+            snap_rgb555_channel(c) for c in (3, 130, 250)))
+
+
+class TestBuiltinMeshes(unittest.TestCase):
+    def test_crate(self):
+        mesh = load_mesh("builtin:lowpoly_crate")
+        self.assertEqual(mesh.triangle_count, 204)
+        self.assertEqual(mesh.vertex_count, 408)
+        self.assertIsNotNone(mesh.texture)
+        self.assertEqual((mesh.texture.width, mesh.texture.height), (64, 64))
+        colors = {px for row in mesh.texture.pixels for px in row}
+        self.assertGreater(len(colors), 32)
+        mesh.validate()
+
+    def test_totem(self):
+        mesh = load_mesh("builtin:retro_totem")
+        self.assertEqual(mesh.triangle_count, 372)
+        self.assertIsNotNone(mesh.texture)
+        self.assertEqual((mesh.texture.width, mesh.texture.height), (64, 64))
+        colors = {px for row in mesh.texture.pixels for px in row}
+        self.assertGreater(len(colors), 32)
+        mesh.validate()
+
+    def test_determinism_and_registry(self):
+        self.assertEqual(set(BUILTIN_MESHES), {"lowpoly_crate", "retro_totem"})
+        for name in BUILTIN_MESHES:
+            with self.subTest(name=name):
+                a, b = load_mesh("builtin:" + name), load_mesh("builtin:" + name)
+                self.assertEqual(a.positions, b.positions)
+                self.assertEqual(a.normals, b.normals)
+                self.assertEqual(a.uvs, b.uvs)
+                self.assertEqual(a.indices, b.indices)
+                self.assertEqual(a.texture.pixels, b.texture.pixels)
+
+    def test_unknown_builtin(self):
+        with self.assertRaises(ValueError):
+            load_mesh("builtin:nope")
+
+    def test_geometry_helpers(self):
+        mesh = load_mesh("builtin:retro_totem")
+        lower = [p[1] for p in mesh.positions]
+        self.assertAlmostEqual(min(lower), -0.9)
+        self.assertAlmostEqual(max(lower), 0.94)
+        for n in mesh.normals:
+            self.assertAlmostEqual(sum(c * c for c in n), 1.0, places=5)
+        for i, j, k in mesh.indices:
+            self.assertEqual(len({i, j, k}), 3)
+
+
+class TestMeshData(unittest.TestCase):
+    def test_validate_and_bounds(self):
+        mesh = MeshData("tri", [(0, 0, 0), (1, 0, 0), (0, 1, 0)],
+                        [(0, 0, 1)] * 3, [(0, 0), (1, 0), (0, 1)],
+                        indices=[(0, 1, 2)])
+        mesh.validate()
+        self.assertEqual(mesh.bounds(), ((0.0, 0.0, 0.0), (1.0, 1.0, 0.0)))
+        self.assertEqual((mesh.vertex_count, mesh.triangle_count), (3, 1))
+        mesh.positions.append((float("nan"), 0, 0))
+        with self.assertRaises(ValueError):
+            mesh.validate()
+
+    def test_normals_fallback(self):
+        self.assertEqual(compute_vertex_normals([(0, 0, 0)] * 3, [(0, 1, 2)]),
+                         [(0.0, 1.0, 0.0)] * 3)
+
+    def test_texture_validation_and_png(self):
+        image = TextureImage(2, 1, [[(1, 2, 3), (4, 5, 6)]])
+        self.assertEqual(decode_png_bytes(image.to_png_bytes()).pixels,
+                         [[(1, 2, 3), (4, 5, 6)]])
+        with self.assertRaises(ValueError):
+            TextureImage(2, 2, [[(0, 0, 0)]])
+        with self.assertRaises(ValueError):
+            decode_png_bytes(b"not png")
+
+
+class TestGLB(unittest.TestCase):
+    def _textured(self):
+        texture = TextureImage(2, 2, [[(10, 20, 30), (40, 50, 60)],
+                                      [(70, 80, 90), (100, 110, 120)]])
+        return MeshData(
+            "sample", [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)],
+            [(0, 0, 1)] * 4, [(0, 0), (1, 0), (0, 1), (1, 1)],
+            [(255, 0, 0, 255), (0, 255, 0, 128), (0, 0, 255, 64), (9, 8, 7, 6)],
+            [(0, 1, 2), (1, 3, 2)], texture, {"style": "ps1", "level": 3},
+        )
+
+    def test_roundtrip(self):
+        mesh = self._textured()
+        blob = write_glb(mesh)
+        self.assertEqual(struct.unpack_from("<4sII", blob)[0], b"glTF")
+        self.assertEqual(struct.unpack_from("<I", blob, 8)[0], len(blob))
+        json_len = struct.unpack_from("<I", blob, 12)[0]
+        raw = json.loads(blob[20:20 + json_len].decode("ascii"))
+        self.assertEqual(raw["meshes"][0]["extras"], {"dmk_mesh": mesh.extras})
+        self.assertEqual(raw["asset"], {"version": "2.0", "generator": "dmk-mesh-forge"})
+        self.assertEqual(raw["images"][0]["mimeType"], "image/png")
+        self.assertEqual(raw["samplers"][0]["magFilter"], 9728)
+        self.assertEqual(raw["buffers"][0]["byteLength"], len(blob) - 20 - json_len - 8)
+        got = read_glb(blob)
+        self.assertEqual(got.positions, mesh.positions)
+        self.assertEqual(got.normals, mesh.normals)
+        self.assertEqual(got.uvs, mesh.uvs)
+        self.assertEqual(got.colors, mesh.colors)
+        self.assertEqual(got.indices, mesh.indices)
+        self.assertEqual(got.texture.pixels, mesh.texture.pixels)
+        self.assertEqual(got.extras, mesh.extras)
+        self.assertEqual(got.name, "sample")
+
+    def test_atomic_file_write(self):
+        mesh = self._textured()
+        with tempfile.TemporaryDirectory(prefix="dmk-mesh-test-") as tmp:
+            path = Path(tmp) / "nested" / "mesh.glb"
+            path.parent.mkdir()
+            self.assertEqual(write_glb(mesh, path), path.read_bytes())
+            self.assertEqual(read_glb(path).positions, mesh.positions)
+
+    def test_untextured_roundtrip(self):
+        mesh = self._textured()
+        mesh.texture = None
+        mesh.colors = None
+        got = read_glb(write_glb(mesh))
+        self.assertIsNone(got.texture)
+        self.assertIsNone(got.colors)
+        self.assertEqual(got.indices, mesh.indices)
+
+    def test_corrupt_inputs(self):
+        good = write_glb(self._textured())
+        with self.assertRaises(ValueError):
+            read_glb(b"XXXX" + good[4:])
+        with self.assertRaises(ValueError):
+            read_glb(good[:-4])
+        with self.assertRaises(ValueError):
+            read_glb(struct.pack("<4sII", b"glTF", 3, len(good)) + good[12:])
+
+    def test_external_image_uri(self):
+        blob = _triangle_glb()
+        jlen = struct.unpack_from("<I", blob, 12)[0]
+        raw = json.loads(blob[20:20 + jlen])
+        raw["meshes"][0]["primitives"][0]["material"] = 0
+        raw["materials"] = [{"pbrMetallicRoughness": {
+            "baseColorTexture": {"index": 0}}}]
+        raw["textures"] = [{"source": 0}]
+        raw["images"] = [{"uri": "https://example.org/texture.png"}]
+        chunk = json.dumps(raw).encode("ascii")
+        chunk += b" " * ((-len(chunk)) % 4)
+        binary = blob[20 + jlen + 8:]
+        mutated = (struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(chunk) + 8 + len(binary))
+                   + struct.pack("<I4s", len(chunk), b"JSON") + chunk
+                   + struct.pack("<I4s", len(binary), b"BIN\x00") + binary)
+        with self.assertRaises(ValueError):
+            read_glb(mutated)
+
+    def test_strict_subset_guards(self):
+        blob = _triangle_glb()
+        jlen = struct.unpack_from("<I", blob, 12)[0]
+        raw = json.loads(blob[20:20 + jlen])
+        binary = blob[20 + jlen + 8:]
+
+        def rebuild(doc):
+            chunk = json.dumps(doc).encode("ascii")
+            chunk += b" " * ((-len(chunk)) % 4)
+            return (struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(chunk) + 8 + len(binary))
+                    + struct.pack("<I4s", len(chunk), b"JSON") + chunk
+                    + struct.pack("<I4s", len(binary), b"BIN\x00") + binary)
+
+        read_glb(rebuild(raw))
+        multi_prim = json.loads(json.dumps(raw))
+        first = multi_prim["meshes"][0]["primitives"][0]
+        multi_prim["meshes"][0]["primitives"].append(json.loads(json.dumps(first)))
+        with self.assertRaises(ValueError):
+            read_glb(rebuild(multi_prim))
+        multi_mesh = json.loads(json.dumps(raw))
+        multi_mesh["meshes"].append(json.loads(json.dumps(multi_mesh["meshes"][0])))
+        with self.assertRaises(ValueError):
+            read_glb(rebuild(multi_mesh))
+        multi_node = json.loads(json.dumps(raw))
+        multi_node["nodes"].append({"mesh": 0})
+        with self.assertRaises(ValueError):
+            read_glb(rebuild(multi_node))
+        bad_mode = json.loads(json.dumps(raw))
+        bad_mode["meshes"][0]["primitives"][0]["mode"] = 5
+        with self.assertRaises(ValueError):
+            read_glb(rebuild(bad_mode))
+
+    def test_interleaved_stride(self):
+        positions = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
+        # Each vertex slot is 4 floats: xyz + unused padding.
+        blob_data = b"".join(struct.pack("<ffff", *p, 1.0) for p in positions)
+        index = struct.pack("<HHH", 0, 1, 2)
+        gltf = {
+            "asset": {"version": "2.0"}, "scene": 0,
+            "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0},
+                                        "indices": 1}]}],
+            "buffers": [{"byteLength": len(blob_data) + len(index)}],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": len(blob_data),
+                 "byteStride": 16},
+                {"buffer": 0, "byteOffset": len(blob_data), "byteLength": len(index)},
+            ],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+                {"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR",
+                 "byteOffset": 0},
+            ],
+        }
+        chunk = json.dumps(gltf).encode("ascii")
+        chunk += b" " * ((-len(chunk)) % 4)
+        body = blob_data + index
+        glb = (struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(chunk) + 8 + len(body))
+               + struct.pack("<I4s", len(chunk), b"JSON") + chunk
+               + struct.pack("<I4s", len(body), b"BIN\x00") + body)
+        self.assertEqual(read_glb(glb).positions, positions)
+
+    def test_unsigned_int_indices(self):
+        mesh = MeshData("wide", [(0, 0, 0), (1, 0, 0), (0, 1, 0)],
+                        [(0, 0, 1)] * 3, [(0, 0), (1, 0), (0, 1)],
+                        indices=[(0, 1, 2)])
+        blob = write_glb(mesh)
+        jlen = struct.unpack_from("<I", blob, 12)[0]
+        raw = json.loads(blob[20:20 + jlen])
+        self.assertEqual(raw["accessors"][-1]["componentType"], 5123)
+        mesh.positions.extend([(float(i), 0.0, 0.0) for i in range(2, 65535)])
+        mesh.normals.extend([(0, 0, 1)] * 65533)
+        mesh.uvs.extend([(0, 0)] * 65533)
+        wide = write_glb(mesh)
+        jlen = struct.unpack_from("<I", wide, 12)[0]
+        raw = json.loads(wide[20:20 + jlen])
+        self.assertEqual(raw["accessors"][-1]["componentType"], 5125)
+        got = read_glb(wide)
+        self.assertEqual(got.indices, mesh.indices)
+        self.assertEqual(got.vertex_count, 65536)
+
+    def test_base64_data_uri_texture(self):
+        mesh = self._textured()
+        blob = write_glb(mesh)
+        jlen = struct.unpack_from("<I", blob, 12)[0]
+        raw = json.loads(blob[20:20 + jlen])
+        png = mesh.texture.to_png_bytes()
+        raw["images"] = [{"uri": "data:image/png;base64," +
+                          base64.b64encode(png).decode("ascii")}]
+        chunk = json.dumps(raw).encode("ascii")
+        chunk += b" " * ((-len(chunk)) % 4)
+        body = blob[20 + jlen + 8:]
+        glb = (struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(chunk) + 8 + len(body))
+               + struct.pack("<I4s", len(chunk), b"JSON") + chunk
+               + struct.pack("<I4s", len(body), b"BIN\x00") + body)
+        self.assertEqual(read_glb(glb).texture.pixels, mesh.texture.pixels)
+
+
+class TestOBJ(unittest.TestCase):
+    def _write(self, tmp: Path, body: str, mtl: str | None = None):
+        obj = tmp / "model.obj"
+        obj.write_text(body, encoding="utf-8")
+        if mtl is not None:
+            (tmp / "model.mtl").write_text(mtl, encoding="utf-8")
+        return obj
+
+    def test_fan_triangulation_and_vflip(self):
+        with tempfile.TemporaryDirectory(prefix="dmk-mesh-test-") as tmp:
+            obj = self._write(Path(tmp), "\n".join([
+                "v 0 0 0", "v 1 0 0", "v 1 1 0", "v 0 1 0",
+                "vt 0 0", "vt 1 0", "vt 1 1", "vt 0 1",
+                "vn 0 0 1", "f 1/1/1 2/2/1 3/3/1 4/4/1",
+            ]))
+            mesh = load_obj(obj)
+            self.assertEqual(mesh.indices, [(0, 1, 2), (0, 2, 3)])
+            self.assertEqual([uv[1] for uv in mesh.uvs], [1.0, 1.0, 0.0, 0.0])
+            self.assertEqual(mesh.normals, [(0.0, 0.0, 1.0)] * 4)
+            mesh.validate()
+
+    def test_negative_indices_and_generated_normals(self):
+        with tempfile.TemporaryDirectory(prefix="dmk-mesh-test-") as tmp:
+            obj = self._write(Path(tmp), "\n".join([
+                "v 0 0 0", "v 1 0 0", "v 0 1 0", "vt 0 0", "vt 1 0", "vt 0 1",
+                "f -3/-3 -2/-2 -1/-1",
+            ]))
+            mesh = load_obj(obj)
+            self.assertEqual(mesh.indices, [(0, 1, 2)])
+            self.assertEqual(mesh.normals, [(0.0, 0.0, 1.0)] * 3)
+            self.assertEqual(mesh.uvs, [(0.0, 1.0), (1.0, 1.0), (0.0, 0.0)])
+
+    def test_vertex_colors_and_face_variants(self):
+        with tempfile.TemporaryDirectory(prefix="dmk-mesh-test-") as tmp:
+            obj = self._write(Path(tmp), "\n".join([
+                "v 0 0 0 255 0 0", "v 1 0 0 0.5 1 0", "v 0 1 0 0 0 1",
+                "vn 0 0 1", "vt 0 0", "f 1//1 2//1 3//1",
+            ]))
+            mesh = load_obj(obj)
+            self.assertEqual(mesh.colors, [(255, 0, 0, 255), (128, 255, 0, 255),
+                                           (0, 0, 255, 255)])
+
+    def test_mtl_png(self):
+        with tempfile.TemporaryDirectory(prefix="dmk-mesh-test-") as tmp:
+            image = TextureImage(1, 1, [[(12, 34, 56)]])
+            (Path(tmp) / "albedo.png").write_bytes(image.to_png_bytes())
+            obj = self._write(Path(tmp), "\n".join([
+                "mtllib model.mtl", "v 0 0 0", "v 1 0 0", "v 0 1 0",
+                "vt 0 0", "vt 1 0", "vt 0 1", "f 1/1 2/2 3/3",
+            ]), "newmtl oak\nmap_Kd albedo.png\n")
+            mesh = load_obj(obj)
+            self.assertIsNotNone(mesh.texture)
+            self.assertEqual(mesh.texture.pixels, [[(12, 34, 56)]])
+
+    def test_mtl_traversal_rejected(self):
+        with tempfile.TemporaryDirectory(prefix="dmk-mesh-test-") as tmp:
+            base = Path(tmp)
+            (base / "escape.mtl").write_text("newmtl x\n", encoding="utf-8")
+            obj = self._write(base, "\n".join([
+                "mtllib ../escape.mtl", "v 0 0 0", "v 1 0 0", "v 0 1 0",
+                "f 1 2 3",
+            ]))
+            with self.assertRaises(ValueError):
+                load_obj(obj)
+            obj = self._write(base, "\n".join([
+                "mtllib model.mtl", "v 0 0 0", "v 1 0 0", "v 0 1 0",
+                "f 1 2 3",
+            ]), "newmtl x\nmap_Kd /etc/passwd\n")
+            with self.assertRaises(ValueError):
+                load_obj(obj)
+
+    def test_missing_and_bad_input(self):
+        with tempfile.TemporaryDirectory(prefix="dmk-mesh-test-") as tmp:
+            with self.assertRaises(FileNotFoundError):
+                load_obj(Path(tmp) / "absent.obj")
+            bad = self._write(Path(tmp), "v 0 0 0\n")
+            with self.assertRaises(ValueError):
+                load_obj(bad)
+            bad = self._write(Path(tmp), "v 0 0 0\nv 1 0 0\nf 1 9 2\n")
+            with self.assertRaises(ValueError):
+                load_obj(bad)
+            fbx = Path(tmp) / "model.fbx"
+            fbx.write_bytes(b"")
+            with self.assertRaises(ValueError):
+                load_mesh(fbx)
+
+
+if __name__ == "__main__":
+    unittest.main()
