@@ -48,7 +48,6 @@ PS1_PRESET = RetroMeshPreset(
     allowed_tex_sizes=(32, 64, 128), max_colors=256, max_tex_bytes=16384,
     hard_max_tex_bytes=None, tex_bpp=8, vertex_snap_bits=8,
     filter_mode="nearest", affine_uv=True, bake_vertex_colors=True,
-    color_depth_bits=5, dkc_angles=0, dkc_frame_size=0,
 )
 
 N64_PRESET = RetroMeshPreset(
@@ -56,7 +55,6 @@ N64_PRESET = RetroMeshPreset(
     allowed_tex_sizes=(16, 32, 64), max_colors=16, max_tex_bytes=4096,
     hard_max_tex_bytes=4096, tex_bpp=4, vertex_snap_bits=10,
     filter_mode="n64_3point", affine_uv=False, bake_vertex_colors=True,
-    color_depth_bits=5, dkc_angles=0, dkc_frame_size=0,
 )
 
 DKC_PRESET = RetroMeshPreset(
@@ -64,7 +62,7 @@ DKC_PRESET = RetroMeshPreset(
     allowed_tex_sizes=(32, 64, 128), max_colors=16, max_tex_bytes=32768,
     hard_max_tex_bytes=None, tex_bpp=4, vertex_snap_bits=10,
     filter_mode="nearest", affine_uv=False, bake_vertex_colors=True,
-    color_depth_bits=5, dkc_angles=8, dkc_frame_size=64,
+    dkc_angles=8, dkc_frame_size=64,
 )
 
 PRESETS: dict[str, RetroMeshPreset] = {
@@ -159,3 +157,14 @@ def totem_boxes():
     yield (-.25, .24, .50), (-.09, .33, .55)
     yield (.09, .24, .50), (.25, .33, .55)
     yield (-.23, -.05, .42), (.23, .08, .52)
+
+
+def face_cross(a: Vec3, b: Vec3, c: Vec3) -> Vec3:
+    x, y, z = (v - u for u, v in zip(a, b))
+    p, q, r = (v - u for u, v in zip(a, c))
+    return y*r - z*q, z*p - x*r, x*q - y*p
+
+
+def unit_normal(v) -> Vec3:
+    length = math.hypot(*v)
+    return (v[0]/length, v[1]/length, v[2]/length) if length >= 1e-12 else (0., 1., 0.)

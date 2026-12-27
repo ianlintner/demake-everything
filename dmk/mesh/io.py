@@ -1,4 +1,8 @@
-"""Mesh Forge: right-handed Y-up meshes, CCW triangles and top-left texture UVs."""
+"""Single static mesh: right-handed Y-up, CCW triangles, top-left UVs.
+
+Preserve geometry, vertex colours, one opaque repeating diffuse map and dmk_mesh
+metadata, not full scenes or PBR shading. Import ceilings are in presets.
+"""
 from __future__ import annotations
 
 import json
@@ -17,25 +21,21 @@ from typing import Any
 from dmk.art.render import encode_png_rgb
 from dmk.rules.profiles import _png_pixels
 
-from . import presets as limits
-from .presets import RGB, RGBA8, Vec2, Vec3
+from . import presets
+from .presets import RGB, RGBA8, Vec2, Vec3, face_cross, unit_normal
 
 _FLOAT_MAX = float.fromhex("0x1.fffffep127")
 _PNG = b"\x89PNG\r\n\x1a\n"
-
 
 def _require(ok: object, message: str) -> None:
     if not ok:
         raise ValueError(message)
 
-
 def _rows(rows, width, valid):
     return all(isinstance(r, tuple) and len(r) == width and all(map(valid, r)) for r in rows)
 
-
 def _byte(value):
     return type(value) is int and 0 <= value <= 255
-
 
 @dataclass
 class TextureImage:
@@ -51,15 +51,14 @@ class TextureImage:
 
     def to_png_bytes(self) -> bytes:
         self.__post_init__()
-        limits.check_image_size(self.width, self.height)
+        presets.check_image_size(self.width, self.height)
         return encode_png_rgb(self.pixels)
-
 
 def decode_png_bytes(data: bytes, name: str = "albedo") -> TextureImage:
     """Give the shared decoder one IDAT, independent of how the encoder split it."""
-    _require(len(data) <= limits.MAX_FILE and data.startswith(_PNG), "expected a PNG image")
+    _require(len(data) <= presets.MAX_FILE and data.startswith(_PNG), "expected a PNG image")
     pos, stream, chunks = 8, bytearray(b"IDAT"), 0
-    header = b""
+    header, ended = b"", False
     while pos + 12 <= len(data):
         size, tag = struct.unpack_from(">I4s", data, pos)
         end = pos + 12 + size
@@ -70,13 +69,18 @@ def decode_png_bytes(data: bytes, name: str = "albedo") -> TextureImage:
         _require(crc == zlib.crc32(memoryview(data)[pos + 4:end - 4]), "invalid PNG checksum")
         if tag == b"IHDR":
             _require(pos == 8 and size == 13, "invalid PNG header")
-            limits.check_image_size(*struct.unpack_from(">II", data, pos + 8))
+            w, h, depth, colour, comp, method, interlace = struct.unpack_from(">IIBBBBB", data, pos + 8)
+            presets.check_image_size(w, h)
+            _require(depth == 8 and colour in (0, 2) and not (comp or method or interlace), "expected opaque PNG")
             header = data[:end]
         elif tag == b"IDAT":
-            _require(header and len(stream) - 4 + size <= 8 << 20, "invalid PNG image data")
+            _require(header and not ended and len(stream) - 4 + size <= 8 << 20, "invalid PNG image data")
             stream.extend(memoryview(data)[pos + 8:end - 4])
         elif tag == b"IEND":
             break
+        else:
+            ended = len(stream) > 4
+            _require(tag != b"tRNS" and (tag[0] & 32 or tag == b"PLTE" and not ended), "unsupported PNG chunk")
         pos = end
     else:
         raise ValueError("missing PNG end")
@@ -88,11 +92,14 @@ def decode_png_bytes(data: bytes, name: str = "albedo") -> TextureImage:
             out.write(stream)
             out.write(struct.pack(">I", zlib.crc32(stream)) + data[pos:end])
         try:
+            decoder = zlib.decompressobj()
+            expected = h * (1 + w * (3 if colour == 2 else 1))
+            rows = decoder.decompress(memoryview(stream)[4:], expected + 1)
+            _require(len(rows) == expected and decoder.eof and not decoder.unused_data, "invalid PNG stream")
             pixels, w, h = _png_pixels(tmp)
         except (zlib.error, IndexError, struct.error) as exc:
             raise ValueError("invalid PNG image data") from exc
     return TextureImage(w, h, [pixels[i:i+w] for i in range(0, len(pixels), w)], name)
-
 
 @dataclass
 class MeshData:
@@ -116,7 +123,7 @@ class MeshData:
     def validate(self) -> None:
         n = self.vertex_count
         _require(n and self.indices, "mesh must have positions and indices")
-        _require(n <= limits.MAX_VERTICES and self.triangle_count <= limits.MAX_TRIANGLES, "mesh too large")
+        _require(n <= presets.MAX_VERTICES and self.triangle_count <= presets.MAX_TRIANGLES, "mesh too large")
         _require(isinstance(self.name, str) and isinstance(self.extras, dict), "invalid mesh metadata")
         for rows, size in ((self.positions, 3), (self.normals, 3), (self.uvs, 2)):
             _require(len(rows) == n and _rows(rows, size, _float32), "invalid vertex data")
@@ -125,32 +132,18 @@ class MeshData:
             _require(len(self.colors) == n and _rows(self.colors, 4, _byte), "invalid RGBA8 colours")
         _require(_rows(self.indices, 3, lambda i: type(i) is int and 0 <= i < n), "invalid triangle index")
 
-
 def _float32(v):
     return type(v) in (int, float) and abs(v) <= _FLOAT_MAX
-
-
-def _cross(a: Vec3, b: Vec3, c: Vec3) -> Vec3:
-    x, y, z = (v - u for u, v in zip(a, b))
-    p, q, r = (v - u for u, v in zip(a, c))
-    return y*r - z*q, z*p - x*r, x*q - y*p
-
-
-def _unit(v) -> Vec3:
-    length = math.hypot(*v)
-    return (v[0]/length, v[1]/length, v[2]/length) if length >= 1e-12 else (0., 1., 0.)
-
 
 def compute_vertex_normals(positions: Sequence[Vec3], indices: Sequence[tuple[int, int, int]]) -> list[Vec3]:
     """Accumulate area-weighted face normals; degenerate vertices default to +Y."""
     acc = [[0.] * 3 for _ in positions]
     for a, b, c in indices:
-        face = _cross(positions[a], positions[b], positions[c])
+        face = face_cross(positions[a], positions[b], positions[c])
         for i in (a, b, c):
             for axis, value in enumerate(face):
                 acc[i][axis] += value
-    return list(map(_unit, acc))
-
+    return list(map(unit_normal, acc))
 
 # Wavefront: resolve inside the owner directory, then open each component once.
 def _asset(anchor: int, root: Path, parent: Path, name: str, limit: int) -> tuple[Path, bytes]:
@@ -178,11 +171,9 @@ def _asset(anchor: int, root: Path, parent: Path, name: str, limit: int) -> tupl
     except (OSError, RuntimeError) as exc:
         raise ValueError(f"cannot open sidecar {name!r}") from exc
 
-
 _TOKEN = re.compile(r'"[^"]*"|[^\s"]+')
 _NUMBER = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 _SWITCHES = {"-clamp", "-blendu", "-blendv", "-boost", "-bm", "-cc", "-imfchan", "-texres", "-type"}
-
 
 def _mtl_name(text: str) -> str:
     tokens = _TOKEN.findall(text)
@@ -201,29 +192,34 @@ def _mtl_name(text: str) -> str:
             return " ".join(t.strip('"') for t in tokens[i:])
     raise ValueError("missing map_Kd filename")
 
-
 def _lines(data):
     for i, match in enumerate(re.finditer(r"[^\r\n]+", data.decode("utf-8-sig"))):
-        _require(i < limits.MAX_LINES and len(match[0]) <= limits.MAX_LINE, "Wavefront record budget")
-        yield match[0].partition("#")[0].split(None, 1)
+        _require(i < presets.MAX_LINES and len(match[0]) <= presets.MAX_LINE, "Wavefront record budget")
+        line = re.fullmatch(r'((?:"[^"]*"|[^"#])*)(?:#.*)?', match[0])
+        if not line:
+            raise ValueError("unclosed Wavefront quote")
+        yield line[1].split(None, 1)
 
-
-def _texture(anchor: int, root: Path, libraries: list[str]) -> TextureImage | None:
-    missing = None
+def _texture(anchor: int, root: Path, libraries: list[str], selected) -> TextureImage | None:
+    missing, matched = None, False
     for name in libraries:
         try:
-            mtl, data = _asset(anchor, root, root, name, limits.MAX_MTL)
+            mtl, data = _asset(anchor, root, root, name, presets.MAX_MTL)
+            active = None
             for words in _lines(data):
-                if words and words[0] == "map_Kd":
+                if len(words) == 2 and words[0] == "newmtl":
+                    active = words[1].strip().strip('"')
+                    matched |= active == selected
+                if words and words[0] == "map_Kd" and (not selected or active == selected):
                     _require(len(words) == 2, "missing map_Kd filename")
-                    png, blob = _asset(anchor, root, mtl.parent, _mtl_name(words[1]), limits.MAX_FILE)
+                    png, blob = _asset(anchor, root, mtl.parent, _mtl_name(words[1]), presets.MAX_FILE)
                     return decode_png_bytes(blob, png.stem)
         except FileNotFoundError as exc:
             missing = exc
     if missing:
         raise missing
+    _require(not (libraries and selected) or matched, "unknown OBJ material")
     return None
-
 
 def _corner(token, counts):
     match = re.fullmatch(r"(-?\d+)(?:/(-?\d+)?(?:/(-?\d+)?)?)?", token)
@@ -237,10 +233,8 @@ def _corner(token, counts):
         return i - 1 if i > 0 else count + i
     return tuple(map(index, match.groups(), counts))
 
-
 def _obj_channel(value: float) -> int:
     return max(0, min(255, round(value if value > 1 else value * 255)))
-
 
 def load_obj(path: Path) -> MeshData:
     """Map one vertex per (position, UV, normal) corner; preserve UV seams."""
@@ -248,38 +242,41 @@ def load_obj(path: Path) -> MeshData:
     root = path.parent.resolve()
     anchor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        _, data = _asset(anchor, root, root, path.name, limits.MAX_OBJ)
+        _, data = _asset(anchor, root, root, path.name, presets.MAX_OBJ)
         return _parse_obj(path, data, anchor, root)
     finally:
         os.close(anchor)
 
-
 def _parse_obj(path, data, anchor, root):
     vertices, texcoords, normals, colors, libraries, indices = [], [], [], [], [], []
-    corners = {}
+    corners, materials, active = {}, set(), None
     for words in _lines(data):
         if not words:
             continue
         tag, text = words[0], words[1] if len(words) > 1 else ""
         if tag == "mtllib":
             libraries.extend(t.strip('"') for t in _TOKEN.findall(text))
-            _require(len(libraries) <= limits.MAX_LIBRARIES, "too many material libraries")
+            _require(len(libraries) <= presets.MAX_LIBRARIES, "too many material libraries")
+        elif tag == "usemtl":
+            active = text.strip().strip('"')
         elif tag in ("v", "vt", "vn"):
             values = tuple(map(float, text.split()))
             _require(len(values) >= (2 if tag == "vt" else 3) and all(map(_float32, values)), f"bad OBJ {tag}")
             if tag == "vt":
                 texcoords.append((values[0], 1 - values[1]))
             elif tag == "vn":
-                normals.append(_unit(values[:3]))
+                normals.append(unit_normal(values[:3]))
             else:
                 if len(values) >= 6:
                     colors.append((*map(_obj_channel, values[3:6]), 255))
                 vertices.append(values[:3])
         elif tag == "f":
+            materials.add(active)
+            _require(len(materials) == 1, "only a single OBJ material is supported")
             counts = len(vertices), len(texcoords), len(normals)
             face = [corners.setdefault(_corner(t, counts), len(corners)) for t in text.split()]
-            _require(3 <= len(face) <= limits.MAX_TRIANGLES - len(indices) + 2, "invalid OBJ face size")
-            _require(len(corners) <= limits.MAX_VERTICES, "too many OBJ corners")
+            _require(3 <= len(face) <= presets.MAX_TRIANGLES - len(indices) + 2, "invalid OBJ face size")
+            _require(len(corners) <= presets.MAX_VERTICES, "too many OBJ corners")
             indices.extend((face[0], face[i], face[i + 1]) for i in range(1, len(face) - 1))
     _require(indices, "OBJ has no faces")
     _require(not colors or len(colors) == len(vertices), "mixed OBJ vertex colours")
@@ -290,21 +287,18 @@ def _parse_obj(path, data, anchor, root):
     if len(norm) != len(pos):
         norm = compute_vertex_normals(pos, indices)
     return _checked(MeshData(path.stem, pos, norm, uv, rgb, indices,
-                             _texture(anchor, root, libraries), {"source": path.name}))
-
+                             _texture(anchor, root, libraries, materials.pop()), {"source": path.name}))
 
 def _checked(mesh: MeshData) -> MeshData:
     mesh.validate()
     return mesh
 
-
 # One buffer; targets distinguish index and vertex data for browser loaders.
 _FORMAT = {5121: "B", 5123: "H", 5125: "I", 5126: "f"}
 _WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 _LAYOUT = {"POSITION": ((5126,), ("VEC3",)), "NORMAL": ((5126,), ("VEC3",)),
-           "TEXCOORD_0": ((5126,), ("VEC2",)), "COLOR_0": ((5121, 5123, 5126), ("VEC3", "VEC4")),
+           "TEXCOORD_0": ((5121, 5123, 5126), ("VEC2",)), "COLOR_0": ((5121, 5123, 5126), ("VEC3", "VEC4")),
            "indices": ((5121, 5123, 5125), ("SCALAR",))}
-
 
 def write_glb(mesh: MeshData, path: Path | None = None) -> bytes:
     """Write one aligned, deterministic glTF 2.0 binary, optionally atomically to disk."""
@@ -348,7 +342,7 @@ def write_glb(mesh: MeshData, path: Path | None = None) -> bytes:
     doc["buffers"] = [{"byteLength": len(data)}]
     text = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode("ascii")
     text += b" " * (-len(text) % 4)
-    _require(len(text) <= limits.MAX_JSON and 28 + len(text) + len(data) <= limits.MAX_FILE, "GLB too large")
+    _require(len(text) <= presets.MAX_JSON and 28 + len(text) + len(data) <= presets.MAX_FILE, "GLB too large")
     header = struct.pack("<4sIII4s", b"glTF", 2, 28 + len(text) + len(data), len(text), b"JSON")
     out = header + text + struct.pack("<I4s", len(data), b"BIN\0") + data
     if path is not None:
@@ -358,33 +352,27 @@ def write_glb(mesh: MeshData, path: Path | None = None) -> bytes:
             try:
                 mode = path.lstat().st_mode & 0o777
             except FileNotFoundError:
-                pass
-            else:
-                staged.chmod(mode & staged.stat().st_mode)
+                mode = 0o600
+            staged.chmod(mode & staged.stat().st_mode)
             os.replace(staged, path)
     return out
-
 
 def _uint(value) -> int:
     _require(type(value) in (int, float) and 0 <= value < 2**53 and value == int(value), "invalid GLB integer")
     return int(value)
 
-
 def _object(obj):
     _require(isinstance(obj, dict), "expected GLB object")
     return obj
-
 
 def _ref(items, index):
     i = _uint(index)
     _require(isinstance(items, list) and i < len(items), "GLB index out of range")
     return _object(items[i])
 
-
 def _one(items, key):
     _require(isinstance(items, list) and len(items) == 1, f"expected exactly one GLB {key}")
     return _object(items[0])
-
 
 class _Reader:
     """Validate the requested subset and its total cost before materializing rows."""
@@ -401,7 +389,7 @@ class _Reader:
             _require("uri" not in buffer, "ambiguous GLB buffer")
         # Tolerate an unpadded last BIN only at its exact logical length. Exports always align it.
         padding = len(data) - size
-        _require(padding in (0, -size % 4), "invalid GLB buffer")
+        _require(padding in (0, -size % 4) and not any(data[size:]), "invalid GLB buffer")
         self.doc, self.data, self.cost = doc, memoryview(data)[:size], 0
 
     def view(self, index):
@@ -416,11 +404,15 @@ class _Reader:
         component, shape = acc.get("componentType"), acc.get("type")
         allowed, shapes = _LAYOUT[name]
         _require(type(component) is int and component in allowed and shape in shapes, f"invalid {name} type")
-        normalized = acc.get("normalized", False)
-        _require(type(normalized) is bool and (not normalized or name == "COLOR_0" and component != 5126),
-                 f"invalid {name} normalization")
+        normalized = name != "indices" and component != 5126
+        _require(acc.get("normalized", False) is normalized, f"invalid {name} normalization")
+        if name == "POSITION":
+            _require(all(isinstance(acc.get(k), list) and len(acc[k]) == 3 and all(map(_float32, acc[k]))
+                         for k in ("min", "max")), "missing or invalid POSITION bounds")
         _require("sparse" not in acc, "sparse GLB data not supported")
         view, data = self.view(acc.get("bufferView"))
+        target = 34963 if name == "indices" else 34962
+        _require(view.get("target", target) == target, f"invalid {name} target")
         row = struct.Struct("<" + _FORMAT[component] * _WIDTH[shape])
         size = struct.calcsize("<" + _FORMAT[component])
         count, offset = _uint(acc.get("count")), _uint(acc.get("byteOffset", 0))
@@ -428,10 +420,10 @@ class _Reader:
         if name == "indices":
             _require("byteStride" not in view, "strided indices")
             self.restart = (1 << (8 * size)) - 1
-            limit = 3 * limits.MAX_TRIANGLES
+            limit = 3 * presets.MAX_TRIANGLES
         else:
-            _require(offset % 4 == stride % 4 == 0, "misaligned vertex data")
-            limit = limits.MAX_VERTICES
+            _require(offset % 4 == stride % 4 == _uint(view.get("byteOffset", 0)) % 4 == 0, "misaligned vertex data")
+            limit = presets.MAX_VERTICES
         _require(count <= limit, "GLB accessor decode budget exceeded")
         if "byteStride" in view:
             _require(4 <= stride <= 252 and stride % 4 == 0, "invalid GLB byteStride")
@@ -440,12 +432,18 @@ class _Reader:
         _require(count and offset + (count - 1) * stride + row.size <= len(data), "short GLB accessor")
         self.cost += count * row.size
         _require(self.cost <= 32 << 20, "GLB accessor decode budget exceeded")
-        return (row.unpack_from(data, offset + i * stride) for i in range(count))
+        rows = (row.unpack_from(data, offset + i * stride) for i in range(count))
+        if name == "TEXCOORD_0" and normalized:
+            scale = 255 if component == 5121 else 65535
+            return ((u / scale, v / scale) for u, v in rows)
+        return rows
 
     def texture(self, prim):
         if "material" not in prim:
             return None
         mat = _ref(self.doc.get("materials"), prim["material"])
+        _require(mat.get("alphaMode", "OPAQUE") == "OPAQUE" and not mat.get("doubleSided"), "unsupported material")
+        _require(not mat.get("extensions"), "unsupported material extension")
         pbr = _object(mat.get("pbrMetallicRoughness", {}))
         _require(pbr.get("baseColorFactor", [1]*4) == [1]*4, "unsupported base colour factor")
         base = pbr.get("baseColorTexture")
@@ -453,6 +451,9 @@ class _Reader:
             return None
         _require(_object(base).get("texCoord", 0) == 0 and not base.get("extensions"), "unsupported UV mapping")
         tex = _ref(self.doc.get("textures"), base.get("index"))
+        if "sampler" in tex:
+            sampler = _ref(self.doc.get("samplers"), tex["sampler"])
+            _require(all(sampler.get(k, 10497) == 10497 for k in ("wrapS", "wrapT")), "expected repeat wrapping")
         image = _ref(self.doc.get("images"), tex.get("source"))
         if "bufferView" in image:
             _require("uri" not in image and image.get("mimeType") == "image/png", "expected embedded PNG")
@@ -460,7 +461,6 @@ class _Reader:
         uri = image.get("uri")
         _require(isinstance(uri, str) and uri.startswith("data:image/png;base64,"), "expected inline PNG")
         return decode_png_bytes(b64decode(uri.split(",", 1)[1], validate=True))
-
 
 def _color(row, component) -> RGBA8:
     _require(all(map(math.isfinite, row)), "non-finite GLB COLOR_0 value")
@@ -470,18 +470,22 @@ def _color(row, component) -> RGBA8:
         row = tuple(c >> 8 for c in row)
     return row[0], row[1], row[2], row[3] if len(row) == 4 else 255
 
+def _finite(text):
+    value = float(text)
+    _require(math.isfinite(value), "non-finite GLB JSON number")
+    return value
 
 def read_glb(source: Path | bytes) -> MeshData:
     """Read one non-instanced triangle primitive; no external resources."""
     if isinstance(source, Path):
         with source.open("rb") as src:
-            data = src.read(limits.MAX_FILE + 1)
+            data = src.read(presets.MAX_FILE + 1)
     else:
         data = source
-    _require(20 <= len(data) <= limits.MAX_FILE, "invalid GLB size")
+    _require(20 <= len(data) <= presets.MAX_FILE, "invalid GLB size")
     magic, version, length, n, tag = struct.unpack_from("<4sIII4s", data)
     _require((magic, version, length) == (b"glTF", 2, len(data)), "invalid GLB header")
-    _require(tag == b"JSON" and n % 4 == 0 and n <= limits.MAX_JSON and 20+n <= length, "invalid GLB JSON chunk")
+    _require(tag == b"JSON" and n % 4 == 0 and n <= presets.MAX_JSON and 20+n <= length, "invalid GLB JSON chunk")
     binary = None
     if 20 + n != length:
         _require(28 + n <= length, "short GLB chunk header")
@@ -489,7 +493,7 @@ def read_glb(source: Path | bytes) -> MeshData:
         _require(tag == b"BIN\0" and 28 + n + size == length, "invalid GLB BIN chunk")
         binary = memoryview(data)[28+n:]
     try:
-        doc = _object(json.loads(data[20:20 + n].decode("utf-8")))
+        doc = _object(json.loads(data[20:20 + n].decode("utf-8"), parse_float=_finite, parse_constant=_finite))
     except RecursionError as exc:
         raise ValueError("GLB JSON too deeply nested") from exc
     _require(_object(doc.get("asset")).get("version") == "2.0", "expected glTF 2.0")
@@ -497,8 +501,12 @@ def read_glb(source: Path | bytes) -> MeshData:
     prim = _one(mesh.get("primitives"), "primitive")
     nodes = doc.get("nodes", [])
     _require(isinstance(nodes, list), "invalid GLB nodes")
-    refs = [_uint(v["mesh"]) for v in nodes if "mesh" in _object(v)]
-    _require(refs in ([], [0]), "expected at most one node referencing mesh 0")
+    if nodes or "scenes" in doc or "scene" in doc:
+        node = _one(nodes, "node")
+        _require(_uint(node.get("mesh")) == 0 and not node.get("children"), "expected a single mesh node")
+    if "scenes" in doc or "scene" in doc:
+        scene = _one(doc.get("scenes"), "scene")
+        _require(_uint(doc.get("scene", 0)) == 0 and scene.get("nodes") == [0], "expected mesh in active scene")
     _require(not any(doc.get(k) for k in ("skins", "animations", "extensionsRequired")), "unsupported scene data")
     transforms = {"translation", "rotation", "scale", "matrix", "skin", "weights", "extensions"}
     _require(not any(transforms.intersection(node) for node in nodes), "only static, untransformed nodes")
@@ -511,6 +519,10 @@ def read_glb(source: Path | bytes) -> MeshData:
             if name in attrs}
     indexed = reader.accessor("indices", prim["indices"]) if "indices" in prim else None
     pos = list(rows["POSITION"])
+    bounds = _ref(doc["accessors"], attrs["POSITION"])
+    for key, bound in (("min", min), ("max", max)):
+        expected = struct.unpack("<3f", struct.pack("<3f", *bounds[key]))
+        _require(tuple(map(bound, zip(*pos))) == expected, "incorrect POSITION bounds")
     ids = [row[0] for row in indexed] if indexed is not None else range(len(pos))
     _require(len(ids) % 3 == 0 and max(ids) < min(len(pos), getattr(reader, "restart", len(pos))),
              "invalid GLB triangle indices")
@@ -526,7 +538,6 @@ def read_glb(source: Path | bytes) -> MeshData:
     _require(isinstance(name, str), "invalid GLB mesh name")
     return _checked(MeshData(name, pos, normals, uvs, colors, indices, reader.texture(prim), dict(extras)))
 
-
 # Procedural examples. Keep independent vertices across flat faces and UV seams.
 @dataclass
 class _Builder:
@@ -538,7 +549,7 @@ class _Builder:
     def emit(self, points, uvs, tris):
         base = len(self.positions)
         a, b, c = tris[0]
-        normal = _unit(_cross(points[a], points[b], points[c]))
+        normal = unit_normal(face_cross(points[a], points[b], points[c]))
         self.positions.extend(points)
         self.normals.extend([normal] * len(points))
         self.uvs.extend(uvs)
@@ -549,9 +560,7 @@ class _Builder:
         return _checked(MeshData(name, self.positions, self.normals, self.uvs,
                                  indices=self.indices, texture=TextureImage(64, 64, pixels)))
 
-
 _QUAD = [(0, 1, 2), (0, 2, 3)]
-
 
 def _append_box(b: _Builder, p0: Vec3, p1: Vec3) -> None:
     x0, y0, z0 = p0
@@ -566,11 +575,9 @@ def _append_box(b: _Builder, p0: Vec3, p1: Vec3) -> None:
     ):
         b.emit(quad, [(0, 1), (1, 1), (1, 0), (0, 0)], _QUAD)
 
-
 def _ring(y: float, radius: float, sides: int) -> list[Vec3]:
     return [(radius * math.cos(math.tau * i / sides), y, radius * math.sin(math.tau * i / sides))
             for i in range(sides)]
-
 
 def _cap(b: _Builder, ring: list[Vec3], up: bool) -> None:
     n = len(ring)
@@ -581,7 +588,6 @@ def _cap(b: _Builder, ring: list[Vec3], up: bool) -> None:
         fan = [(i, k, j) for i, j, k in fan]
     b.emit([(0., ring[0][1], 0.), *ring], [(.5, .5), *uv], fan)
 
-
 def _append_prism(b: _Builder, y0: float, y1: float, r0: float, r1: float, sides: int = 8) -> None:
     bottom, top = _ring(y0, r0, sides), _ring(y1, r1, sides)
     for i in range(sides):
@@ -591,20 +597,17 @@ def _append_prism(b: _Builder, y0: float, y1: float, r0: float, r1: float, sides
     _cap(b, top, True)
     _cap(b, bottom, False)
 
-
 def _append_pyramid(b: _Builder, y0: float, y1: float, r0: float, sides: int = 8) -> None:
     ring = _ring(y0, r0, sides)
     for i in range(sides):
         b.emit([ring[i], (0., y1, 0.), ring[(i + 1) % sides]], [(0, 1), (.5, 0), (1, 1)], [(0, 1, 2)])
     _cap(b, ring, False)
 
-
 def build_lowpoly_crate() -> MeshData:
     b = _Builder()
-    for bounds in limits.crate_boxes():
+    for bounds in presets.crate_boxes():
         _append_box(b, *bounds)
-    return b.finish("lowpoly_crate", limits.plank_pixel)
-
+    return b.finish("lowpoly_crate", presets.plank_pixel)
 
 def build_retro_totem() -> MeshData:
     """Stacked stone, wing segments, face relief and a closed crown."""
@@ -612,19 +615,17 @@ def build_retro_totem() -> MeshData:
     for section in ((-.90, -.62, .62, .54), (-.62, -.40, .54, .44), (-.40, -.10, .40, .38),
                     (-.10, .18, .38, .41), (.18, .42, .41, .44)):
         _append_prism(b, *section)
-    for bounds in limits.totem_boxes():
+    for bounds in presets.totem_boxes():
         _append_box(b, *bounds)
     _append_prism(b, .42, .56, .48, .40)
     _append_prism(b, .56, .68, .40, .30)
     _append_pyramid(b, .68, .94, .30)
-    return b.finish("retro_totem", limits.stone_pixel)
-
+    return b.finish("retro_totem", presets.stone_pixel)
 
 BUILTIN_MESHES: dict[str, Callable[[], MeshData]] = {
     "lowpoly_crate": build_lowpoly_crate,
     "retro_totem": build_retro_totem,
 }
-
 
 def load_mesh(spec: str | Path) -> MeshData:
     """Resolve a builtin or read a mesh file from disk."""
