@@ -74,18 +74,6 @@ Tests: `node --test tests/js/tty/*.test.mjs` (core, pacing, faults, station, exp
 headless-Chromium check `DMK_BROWSER_TESTS=1 python3 -m unittest tests.test_web_tty_browser` after
 `python3 -m dmk web -o site` (it runs `tools/verify_web_tty.mjs`).
 
-## Teleprinter target (`tty-asr33`)
-
-The first line-printer pack. It builds a transcript and a paper tape instead of a ROM, needs Node.js
-26.13.1 (Linux x64) in `DMK_NODE_HOME`, and is checked by the `terminal` QA adapter at 10 characters per
-second. Install, instruction set and hardware sources: `targets/tty-asr33/SOURCES.md`.
-
-```bash
-python3 -m dmk build targets/tty-asr33/conformance
-python3 -m dmk qa targets/tty-asr33/conformance    # about 15 s of real printing
-python3 -m dmk conformance tty-asr33
-```
-
 ## New target packs and conformance
 
 ```bash
@@ -105,7 +93,7 @@ Results come from a real `dmk conformance` run; never write one by hand.
 - `PLAN.md` — Phased roadmap (Game Boy -> MS-DOS/Win 3.1 -> Packaging/REA bridge -> Community Target Packs).
 - `schemas/` — Draft 2020-12 JSON Schemas for the 3-file IR.
 - `dmk/` — Python CLI (`targets`, `check`, `cutsheet`, `build`, `qa`, `web`) and emulator adapters.
-- `targets/` — Pluggable Target Packs (`targets/gameboy/` via GBDK-2020, `targets/snes/` via PVSnesLib, `targets/tty-asr33/` via Node.js).
+- `targets/` — Pluggable Target Packs (`targets/gameboy/` via GBDK-2020, `targets/snes/` via PVSnesLib).
 - `showcases/` — End-to-end verified demakes (`showcases/agent-chat-gb/`, `showcases/blockcraft-gb/`, `showcases/blockcraft-snes/`).
 - `web/` — Playable web showcase shell: vendored MIT cores, `binjgb` for Game Boy (`web/vendor/LICENSE.binjgb`) and a reproducible LakeSnes WebAssembly build for SNES (`web/vendor/LICENSE.lakesnes`, `tools/lakesnes/`). Both play on a canvas in the page with no iframe and no third-party host; check with `node tools/verify_web_snes.mjs` (headless Chromium).
 

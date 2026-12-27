@@ -5,10 +5,22 @@ small host (`vm.mjs`) that runs under Node.js and prints through the shared devi
 This is not hardware emulation, a pseudoterminal or a SIMH guest, and a QA run measures that software
 device, not a real machine.
 
-## Hardware figures (`platform.yaml`)
+## Citations
 
-"Article" is https://en.wikipedia.org/wiki/Teletype_Model_33 (a secondary source, re-read 2026-12-26).
-`web/tty/SOURCES.md` covers the device core's own choices.
+- Teletype Model 33, hardware figures ("article" below; a secondary source, re-read 2026-12-26):
+  https://en.wikipedia.org/wiki/Teletype_Model_33
+- Node.js 26.13.1 release archive and checksums: https://nodejs.org/dist/v26.13.1/
+- The device core's own choices and sources: `web/tty/SOURCES.md` in this repository.
+
+## Use
+
+```bash
+python3 -m dmk build targets/tty-asr33/conformance
+python3 -m dmk qa targets/tty-asr33/conformance    # about 15 s of real printing
+python3 -m dmk conformance tty-asr33
+```
+
+## Hardware figures (`platform.yaml`)
 
 | Field | Value | Source |
 | --- | --- | --- |
