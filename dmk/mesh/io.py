@@ -105,15 +105,16 @@ def _text(path: Path) -> str:
     """Read UTF-8 text, reporting decoding failures as ValueError."""
     try: return path.read_text(encoding="utf-8-sig")
     except UnicodeError as exc: raise ValueError(f"invalid UTF-8 in {path}: {exc}") from exc
+_MTL_ARITY = {"-s": 3, "-o": 3, "-t": 3, "-b": 3, "-mm": 2, "-bm": 1, "-blendu": 1, "-blendv": 1, "-cc": 1, "-co": 1, "-clamp": 1}
 def _mtl_name(rest: str) -> str:
-    """Strip MTL options, honour quotes and keep filenames with spaces."""
+    """Strip known MTL options, honour quotes and keep filenames with spaces."""
     tokens = [a or b for a, b in re.findall(r'"([^"]*)"|(\S+)', rest) if a or b]
-    while tokens and (tokens[0].startswith("-") or
-                      (tokens[0].lstrip("-.").isdigit() and len(tokens) > 1)):
-        tokens.pop(0)
-    if not tokens or tokens[0].startswith("-"):
-        raise ValueError("map_Kd has no filename")
-    return " ".join(tokens)
+    i = 0
+    while i < len(tokens) and tokens[i].startswith("-"):
+        if tokens[i] not in _MTL_ARITY: raise ValueError(f"unknown MTL option: {tokens[i]!r}")
+        i += _MTL_ARITY[tokens[i]] + 1
+    if i >= len(tokens): raise ValueError("map_Kd has no filename")
+    return " ".join(tokens[i:])
 _FACE_RE = re.compile(r"(-?\d+)(?:/(-?\d*))?(?:/(-?\d*))?/?")
 def _face_index(token: str, count: int) -> int:
     value = int(token)
@@ -147,10 +148,10 @@ def load_obj(path: Path) -> MeshData:
                 elif arity != color_arity:
                     raise ValueError("mixed OBJ vertex colour formats")
                 if arity >= 3:
-                    rgb = tuple(
-                        (int(float(x)) if float(x) > 1 else round(float(x) * 255))
-                        for x in parts[4:7]
-                    )
+                    channels = [float(x) for x in parts[4:7]]
+                    if any(not math.isfinite(c) for c in channels):
+                        raise ValueError("non-finite OBJ vertex colour")
+                    rgb = tuple((int(c) if c > 1 else round(c * 255)) for c in channels)
                     colors.append((*rgb, 255))  # type: ignore[arg-type]
             elif tag == "vt" and len(parts) >= 3:
                 uvs_obj.append((float(parts[1]), 1.0 - float(parts[2])))
@@ -305,8 +306,7 @@ def write_glb(mesh: MeshData, path: Path | None = None) -> bytes:
     return out
 def _gltf_int(value: Any, label: str) -> int:
     """Coerce a glTF JSON number to a non-negative int with a clear error."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or (
-        int(value) != value or int(value) < 0):
+    if (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or int(value) != value or int(value) < 0):
         raise ValueError(f"invalid GLB {label}: {value!r}")
     return int(value)
 def _gltf_ref(container: Any, index: Any, label: str) -> dict[str, Any]:

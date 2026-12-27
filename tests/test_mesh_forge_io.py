@@ -389,20 +389,16 @@ class TestOBJ(unittest.TestCase):
                 load_obj(obj)
     def test_missing_and_bad_input(self):
         with tempfile.TemporaryDirectory(prefix="dmk-mesh-test-") as tmp:
-            with self.assertRaises(FileNotFoundError):
-                load_obj(Path(tmp) / "absent.obj")
+            with self.assertRaises(FileNotFoundError): load_obj(Path(tmp) / "absent.obj")
             bad = self._write(Path(tmp), "v 0 0 0\n")
-            with self.assertRaises(ValueError):
-                load_obj(bad)
+            with self.assertRaises(ValueError): load_obj(bad)
             bad = self._write(Path(tmp), "v 0 0 0\nv 1 0 0\nf 1 9 2\n")
-            with self.assertRaises(ValueError):
-                load_obj(bad)
+            with self.assertRaises(ValueError): load_obj(bad)
             fbx = Path(tmp) / "model.fbx"
             fbx.write_bytes(b"")
-            with self.assertRaises(ValueError):
-                load_mesh(fbx)
+            with self.assertRaises(ValueError): load_mesh(fbx)
     def test_glb_malformed_inputs_are_value_errors(self):
-        """Adversarial GLB shapes escape as ValueError, never IndexError/struct.error."""
+        """Adversarial GLB shapes raise ValueError, never IndexError/struct.error/OverflowError."""
         base, blob = _glb_parts(_triangle_glb())
         cases = []
         for key in ("bufferViews", "accessors", "meshes"):
@@ -412,6 +408,7 @@ class TestOBJ(unittest.TestCase):
         for label, patch in (
             ("count0", lambda g: g["accessors"][0].update(count=0)),
             ("count-neg", lambda g: g["accessors"][0].update(count=-1)),
+            ("non-finite", lambda g: (g["accessors"][0].update(byteOffset=float("inf"), count=float("inf")), g["bufferViews"][0].update(byteLength=float("inf"), byteStride=float("-inf")))),
             ("view-oob", lambda g: g["accessors"][0].update(bufferView=9)),
             ("no-position", lambda g: g["meshes"][0]["primitives"][0].update(attributes={})),
             ("index-oob", lambda g: g["meshes"][0]["primitives"][0].update(indices=9)),
@@ -437,13 +434,18 @@ class TestOBJ(unittest.TestCase):
             binary = self._write(base, "v 0 0 0\n")
             binary.write_bytes(b"v 0 0 0\n\xff\xfe\n")
             with self.assertRaises(ValueError): load_obj(binary)
+            inf_color = self._write(base, "v 0 0 0 inf 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+            with self.assertRaises(ValueError): load_obj(inf_color)
             mesh = load_obj(self._write(base, "v 0 0 0\nv 1 0 0\nv 0 1 0\n"
                 "vt 0 0\nvt 1 0\nvt 0 1\nf 1/1/ 2/2/ 3/3/\n"))
             self.assertEqual(len(mesh.indices), 1)
             (base / "my tex.png").write_bytes(encode_png_rgb([[(12, 34, 56)]]))
+            (base / "3.png").write_bytes((base / "my tex.png").read_bytes())
             (base / "b.mtl").write_text("newmtl oak\n", encoding="utf-8")
             obj = self._write(base, "mtllib model.mtl b.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
                 "newmtl oak\nmap_Kd -s 1 1 1 my tex.png\n")
+            self.assertEqual(load_obj(obj).texture.pixels, [[(12, 34, 56)]])
+            (base / "model.mtl").write_text("newmtl oak\nmap_Kd -clamp on 3.png\n")
             self.assertEqual(load_obj(obj).texture.pixels, [[(12, 34, 56)]])
     def test_readers_validate_output(self):
         gltf, blob = _glb_parts(_triangle_glb()); base = json.loads(json.dumps(gltf))
