@@ -61,6 +61,10 @@ h1 { font-size: 1.2rem; letter-spacing: .08em; text-transform: uppercase; }
 
 .controls { display: grid; gap: 1rem; margin-top: 1rem; }
 .speed { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; border: 1px solid #5b574f; }
+.tape, .faults { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.25rem; border: 1px solid #5b574f; }
+.tape .hint { color: #b9b3a0; font-size: .9rem; }
+.faults p { flex-basis: 100%; margin: 0; }
+.paper[data-fault="paper-out"], .paper[data-fault="jam"] { outline: 3px solid #b0412e; }
 .ribbon { display: flex; align-items: center; gap: .6rem; }
 .ribbon meter { width: 10rem; }
 .keys { display: grid; gap: .3rem; }

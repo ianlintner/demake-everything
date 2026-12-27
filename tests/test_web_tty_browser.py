@@ -1,6 +1,7 @@
 """Headless-Chromium check of the teleprinter room (opt-in: DMK_BROWSER_TESTS=1, needs chromium and node)."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -38,6 +39,11 @@ class TestTeleprinterRoomInBrowser(unittest.TestCase):
                 capture_output=True, text=True, timeout=300, check=False,
             )
             print(res.stdout)  # the measured times go in the PR
+            evidence = [line for line in res.stdout.splitlines() if line.startswith("  {")]
+            self.assertTrue(evidence, res.stdout + res.stderr)
+            # The real response header for the built hub's core: streaming compile needs it.
+            wasm = json.loads(evidence[0]).get("hub_wasm", {})
+            self.assertEqual(wasm.get("content_type"), "application/wasm", res.stdout + res.stderr)
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
 
@@ -74,7 +80,7 @@ class TestRoomFiles(unittest.TestCase):
             build_web_showcase(site)
             for name in ("index.html", "room.css", "main.js", "room.js", "pacing.js", "head.js", "ink.js",
                          "device.js", "package.json", "SOURCES.md", "scroll.js", "export.js", "pdf.js", "png.js",
-                         "paperimage.js"):
+                         "paperimage.js", "faults.js", "station.js", "tape.js"):
                 self.assertTrue((site / "tty" / name).is_file(), name)
 
     def test_room_loads_nothing_from_other_hosts(self) -> None:
@@ -83,8 +89,23 @@ class TestRoomFiles(unittest.TestCase):
                 text = path.read_text(encoding="utf-8")
                 self.assertNotRegex(text, r"https?://", f"{path.name} names a remote host")
 
-    def test_hub_does_not_link_the_room_yet(self) -> None:
-        self.assertNotIn("tty/", (REPO / "web" / "index.html").read_text(encoding="utf-8"))
+    def test_hub_links_the_room_without_embedding_it(self) -> None:
+        hub = (REPO / "web" / "index.html").read_text(encoding="utf-8")
+        self.assertRegex(hub, r'<a [^>]*id="nav-tty"[^>]*href="\./tty/"')
+        self.assertNotRegex(hub, r"<(iframe|embed|object)\b[^>]*tty/")
+
+    def test_built_hub_links_the_room(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp) / "site"
+            build_web_showcase(site)
+            self.assertIn('href="./tty/"', (site / "index.html").read_text(encoding="utf-8"))
+            self.assertTrue((site / "tty" / "index.html").is_file())
+
+    def test_faults_are_off_in_the_page_markup(self) -> None:
+        page = (REPO / "web" / "tty" / "index.html").read_text(encoding="utf-8")
+        for box in ("fault-paper-out", "fault-jam"):
+            tag = next(t for t in page.split("<") if f'id="{box}"' in t)
+            self.assertNotIn("checked", tag, box)
 
 
 if __name__ == "__main__":
