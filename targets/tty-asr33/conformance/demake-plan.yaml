@@ -19,13 +19,20 @@ dispositions:
   - {feature_id: draws, action: keep, rationale: "Every pack must draw."}
   - {feature_id: sound, action: keep, rationale: "The teleprinter has a bell."}
   - {feature_id: save, action: keep, rationale: "Paper tape is the storage of an ASR machine."}
+# Input and save each take two different values on the same instructions.
 qa_script:
   - {expect: "READY", within_s: 8, probe: boots}
-  - {type: "AB42\r"}
-  - {expect: "REVERSED", within_s: 5}
-  - {expect: "24BA", within_s: 5, probe: input}
-  - {expect_bell: true, within_s: 5, probe: sound}
   - {type: "Q7X\r"}
   - {reset: true}
   - {expect: "ASR-33 PROBE", within_s: 8, probe: draws}
   - {expect: "TAPE Q7X", within_s: 8, probe: save}
+  - {type: "AB42\r"}
+  - {expect: "REVERSED 24BA", within_s: 5, probe: input}
+  - {expect_bell: true, within_s: 5, probe: sound}
+  - {type: "Z9\r"}
+  - {reset: true}
+  - {expect: "TAPE Z9", within_s: 8, probe: save}
+  - {type: "CD17\r"}
+  - {expect: "REVERSED 71DC", within_s: 5, probe: input}
+  - {type: "W3\r"}
+  - {expect: "PUNCHED", within_s: 5}

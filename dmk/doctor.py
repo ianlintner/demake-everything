@@ -169,7 +169,10 @@ def _probe(toolchain: Mapping[str, Any], home: Path) -> tuple[str | None, bool]:
             return None, False
         parts[0] = found
     try:
-        proc = subprocess.run(parts, cwd=str(home), capture_output=True, text=True,
+        # NODE_* and OPENSSL_CONF change what a Node.js host does before it prints its version.
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("NODE_") and k != "OPENSSL_CONF"}
+        proc = subprocess.run(parts, cwd=str(home), capture_output=True, text=True, env=env,
                               timeout=PROBE_TIMEOUT_S, check=False)
     except (OSError, subprocess.TimeoutExpired):
         # The probe exists but did not report a version: that is a mismatch,

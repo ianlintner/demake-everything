@@ -238,7 +238,10 @@ class TranscriptTextVerifier:
             return VerifyResult(errors=[f"Transcript not found: {path}"])
         # Bytes, not universal newlines: a CR is an overstrike pass on the same paper row, and every
         # CR and LF costs printing time.
-        text = path.read_bytes().decode("utf-8")
+        try:
+            text = path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            return VerifyResult(errors=[f"Transcript is not UTF-8 text: {path.name}"])
         errors: list[str] = []
         lines = text.split("\n")
         if lines[-1] == "":

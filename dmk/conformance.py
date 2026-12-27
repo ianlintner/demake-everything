@@ -11,6 +11,7 @@ from typing import Any, Callable
 
 from dmk.adapters.emu_qa import run_emu_qa
 from dmk.adapters.terminal import bound_files, run_terminal
+from dmk.paths import confined
 from dmk.rules.conformance import PROBES, STEP_PROBES, _na_condition
 from dmk.validator import load_yaml, validate_demake
 
@@ -131,10 +132,17 @@ def _pack_status(pack_dir: Path) -> tuple[bool, str]:
         if problem:
             return False, f"{name}: {problem}"
         # A transcript alone does not identify the run: a terminal result binds every file it read.
-        if platform.get("emulator", {}).get("adapter") == "terminal" \
-                and result.get("bindings") != bound_files(pack_dir, plan):
+        if _effective(pack_dir, platform, profile).get("emulator", {}).get("adapter") == "terminal" \
+                and result.get("bindings") != bound_files(pack_dir, plan, profile):
             return False, f"{name}: a file bound by the result changed (stale result)"
     return True, "conformant"
+
+
+def _effective(pack_dir: Path, platform: dict[str, Any], profile: str | None) -> dict[str, Any]:
+    if profile is None:
+        return platform
+    from dmk.rules.profiles import effective_platform
+    return effective_platform(platform, profile, platform_path=pack_dir / "platform.yaml")
 
 
 def label_steps(script: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -263,16 +271,21 @@ def run_conformance(pack_dir: Path, qa: Callable[..., dict[str, Any]] | None = N
         }
         results.append(result)
         out = result_path(pack_dir, profile)
+        confined(out.parent, pack_dir)  # results are never removed or written through a link
         out.unlink(missing_ok=True)  # a stale pass must not outlive a failed rebuild or QA run
         if build(conformance, pack_dir.parent, profile) != 0:
             continue
         artifact = artifact_path(pack_dir, plan, profile)
         result["probes"] = {"builds": "pass"}
         script = plan.get("qa_script_by_profile", {}).get(profile, plan["qa_script"]) if profile else plan["qa_script"]
+        effective = _effective(pack_dir, platform, profile)
+        result["adapter"] = effective["emulator"]["adapter"]
         if result["adapter"] == "terminal":  # transcript evidence: no ROM labels or RAM evaluation
-            rep = run_terminal(pack_dir, conformance, {**plan, "qa_script": script}, platform)
+            rep = run_terminal(pack_dir, conformance, {**plan, "qa_script": script}, effective,
+                               profile=profile)
             result["probes"].update(rep["probes"])
-            result["bindings"] = bound_files(pack_dir, plan)
+            if rep["ok"]:  # a failed run may have no complete set of files to bind
+                result["bindings"] = bound_files(pack_dir, plan, profile)
             result["metrics"] = {k: v for k, v in rep.items() if k not in ("ok", "probes", "run_id")}
         else:
             with tempfile.TemporaryDirectory() as tmp:

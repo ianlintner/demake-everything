@@ -92,7 +92,8 @@ class TestPack(unittest.TestCase):
                    "conformance/expected/conformance.txt", "conformance/expected/conformance.tape",
                    "conformance/demake-plan.yaml", "conformance/src/program.tty",
                    "conformance/src/input.json", "vm.mjs", "build.sh", "platform.yaml",
-                   "../../web/tty/device.js", "../../web/tty/pacing.js", "../../web/tty/charset.js")
+                   "../../web/tty/device.js", "../../web/tty/pacing.js", "../../web/tty/charset.js",
+                   "../../web/tty/package.json")
         for name in changed:
             with self.subTest(file=name), tempfile.TemporaryDirectory() as tmp:
                 pack = copy_tree(Path(tmp))
@@ -165,6 +166,156 @@ class TestAdapterRules(unittest.TestCase):
                     with self.assertRaises(terminal.TerminalUnavailable):
                         terminal.run_terminal(PACK, CONF, load_yaml(CONF / "demake-plan.yaml"), platform)
                     popen.assert_not_called()
+
+
+class TestReviewContract(unittest.TestCase):
+    """Cases that need no Node.js: a shell script stands in for the program host."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.pack = copy_tree(self.tmp / "repo")
+        self.conf = self.pack / "conformance"
+        self.outside = self.tmp / "outside"
+        self.outside.write_bytes(b"not part of the pack\n")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def plan(self) -> dict:
+        return load_yaml(self.conf / "demake-plan.yaml")
+
+    def platform(self) -> dict:
+        return load_yaml(self.pack / "platform.yaml")
+
+    def run_host(self, body: str, plan=None, platform=None) -> dict:
+        host = self.tmp / "host"
+        host.write_text(f"#!/bin/sh\n{body}\n")
+        host.chmod(0o755)
+        with patch.object(terminal, "node_executable", return_value=host):
+            return terminal.run_terminal(self.pack, self.conf, plan or self.plan(),
+                                         platform or self.platform())
+
+    def test_one_value_is_not_enough_for_the_input_or_save_probe(self) -> None:
+        for probe in ("input", "save"):
+            script = [{"expect": "A"}, {"type": "B\r"}, {"reset": True},
+                      {"expect": "SAME", "probe": probe}, {"type": "C\r"}, {"reset": True},
+                      {"expect": "SAME", "probe": probe}]
+            with self.subTest(probe=probe):
+                self.assertTrue(any(probe in e for e in terminal.validate_steps(script)))
+        self.assertEqual(terminal.validate_steps(self.plan()["qa_script"]), [])
+
+    def test_non_finite_and_non_numeric_timing_is_a_failed_report(self) -> None:
+        for bad in (float("inf"), float("nan"), 10 ** 400, -1, "10", True):
+            with self.subTest(within=bad):
+                self.assertTrue(terminal.validate_steps([{"expect": "A", "within_s": bad}]))
+            for where, key in (("timing", "chars_per_second"), ("timing", "boot_seconds"),
+                               ("timing", "baud"), ("timing_budget", "max_boot_seconds"),
+                               ("timing_budget", "max_session_seconds")):
+                plan, platform = self.plan(), self.platform()
+                (platform if where == "timing" else plan)[where][key] = bad
+                with self.subTest(key=key, bad=bad):
+                    report = self.run_host("exit 0", plan, platform)
+                    self.assertFalse(report["ok"])
+                    self.assertIn(key, report["error"])
+
+    def test_ten_characters_are_enough_to_judge_the_rate(self) -> None:
+        self.assertEqual(terminal.check_rate([[i * 0.1 for i in range(12)]], 10)[1], [])
+
+    def test_bad_host_output_is_a_failed_report_not_a_traceback(self) -> None:
+        cases = {
+            "not json": "echo nonsense",
+            "not an object": "echo '[1]'",
+            "no kind": "echo '{}'",
+            "unknown kind": "echo '{\"ev\": \"x\"}'",
+            "bad events": "echo '{\"ev\": \"char\", \"src\": \"program\", \"events\": 3}'",
+            "bad char": "echo '{\"ev\": \"char\", \"src\": \"program\", \"events\": [{\"type\": \"print\"}]}'",
+            "bad paper": "echo '{\"ev\": \"paper\", \"text\": 5}'",
+            "not utf-8": "printf '\\377\\n'",
+            "endless line": "head -c 3000000 /dev/zero; sleep 5",
+            "early exit": "exit 3",
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                report = self.run_host(body)
+                self.assertFalse(report["ok"])
+                self.assertTrue(report["error"])
+
+    def test_evidence_paths_may_not_leave_the_pack(self) -> None:
+        for name in ("build/conformance.txt", "expected/conformance.tape", "src/program.tty"):
+            path = self.conf / name
+            saved = path.read_bytes()
+            path.unlink()
+            path.symlink_to(self.outside)
+            with self.subTest(name):
+                with self.assertRaises(ValueError):
+                    terminal.bound_files(self.pack, self.plan())
+                report = self.run_host("exit 0")
+                self.assertIn("outside", report["error"])
+                self.assertFalse(pack_status(self.pack)[0])
+            path.unlink()
+            path.write_bytes(saved)
+        plan = self.plan()
+        plan["artifacts"][0]["path"] = "../../../../outside"
+        self.assertIn("outside", self.run_host("exit 0", plan)["error"])
+
+    def test_the_report_is_not_written_through_a_link(self) -> None:
+        fake = {"ok": True, "error": None, "run_id": "tty-x", "boot_seconds": 1, "peak_cps": 10,
+                "samples": 1}
+        for link in ("qa", "qa/terminal-report.json"):
+            (self.conf / link).parent.mkdir(exist_ok=True)
+            target = self.tmp / "elsewhere" if link == "qa" else self.outside
+            if link == "qa":
+                target.mkdir()
+            (self.conf / link).symlink_to(target)
+            with self.subTest(link), patch("dmk.cli.run_terminal", return_value=fake):
+                rc, out, err = run_cli("qa", str(self.conf), "--targets-dir", str(self.pack.parent))
+                self.assertEqual(rc, 1, out + err)
+                self.assertEqual(self.outside.read_bytes(), b"not part of the pack\n")
+                self.assertFalse((self.tmp / "elsewhere" / "terminal-report.json").exists())
+            (self.conf / link).unlink()
+            if link == "qa":
+                (self.conf / "qa").mkdir(exist_ok=True)
+
+    def test_the_interpreting_code_and_manifest_are_bound(self) -> None:
+        bound = terminal.bound_files(self.pack, self.plan())
+        for name in ("../../web/tty/package.json", "dmk/adapters/terminal.py", "dmk/rules/timing.py"):
+            self.assertIn(name, bound)
+
+    def test_a_profile_binds_its_own_file_and_artifacts(self) -> None:
+        (self.pack / "profiles").mkdir()
+        (self.pack / "profiles/asr.yaml").write_text("id: asr\n")
+        plan = self.plan()
+        for artifact in plan["artifacts"]:
+            path = Path(artifact["path"])
+            artifact["path"] = f"build/{path.stem}-{{profile}}{path.suffix}"
+            for folder in ("build", "expected"):
+                (self.conf / folder / f"{path.stem}-asr{path.suffix}").write_bytes(b"x")
+        bound = terminal.bound_files(self.pack, plan, "asr")
+        for name in ("profiles/asr.yaml", "conformance/build/conformance-asr.txt",
+                     "conformance/expected/conformance-asr.tape"):
+            self.assertIn(name, bound)
+
+    def test_node_variables_do_not_reach_the_version_probe(self) -> None:
+        home = self.tmp / "node"
+        (home / "bin").mkdir(parents=True)
+        binary = home / "bin/node"
+        binary.write_text('#!/bin/sh\n[ -z "$NODE_OPTIONS$NODE_PATH$NODE_V8_COVERAGE" ] || exit 9\n'
+                          'echo v26.13.1\n')
+        binary.chmod(0o755)
+        with patch.dict(os.environ, {"DMK_NODE_HOME": str(home), "NODE_OPTIONS": "--nonsense",
+                                     "NODE_PATH": "/x", "NODE_V8_COVERAGE": "/x"}):
+            self.assertEqual(toolchain_status(self.platform()["toolchain"]), "ok")
+            proc = subprocess.run(["bash", str(PACK / "build.sh"), str(CONF / "src"),
+                                   str(self.tmp / "out.txt")], capture_output=True, text=True,
+                                  check=False)
+            self.assertNotIn("reports", proc.stderr)
+
+    def test_a_transcript_that_is_not_text_is_an_error_not_a_crash(self) -> None:
+        path = self.tmp / "t.txt"
+        path.write_bytes(b"\xff\n")
+        result = get_verifier("transcript_text").verify(path, {}, {"timing": {"chars_per_second": 10}})
+        self.assertTrue(result.errors)
 
 
 class TestDoctor(unittest.TestCase):
@@ -276,7 +427,8 @@ class TestRealRuns(unittest.TestCase):
         self.assert_fails("deadline")
 
     def test_missing_tape_fails(self) -> None:
-        edit(self.conf / "src/program.tty", "PUNCH\n", "")
+        path = self.conf / "src/program.tty"
+        path.write_bytes(path.read_bytes().replace(b"PUNCH\n", b""))
         self.assert_fails("TAPE Q7X")
 
     def test_corrupted_tape_fails(self) -> None:
@@ -286,12 +438,29 @@ class TestRealRuns(unittest.TestCase):
 
     def test_output_from_before_the_input_is_stale(self) -> None:
         edit(self.conf / "src/program.tty", "INPUT\nPRINTREV REVERSED\n",
-             "PRINT REVERSED 24BA\nINPUT\nPRINTREV REVERSED\n")
-        edit(self.conf / "src/program.tty", "PRINTREV REVERSED\nBELL", "BELL")
+             "PRINT REVERSED 24BA\nINPUT\n")
         self.assert_fails("REVERSED")
 
+    def test_literal_output_cannot_stand_in_for_the_typed_input(self) -> None:
+        edit(self.conf / "src/program.tty", "PRINTREV REVERSED\n", "PRINT REVERSED 24BA\n")
+        self.assert_fails("71DC")
+
+    def test_literal_output_cannot_stand_in_for_the_tape_read_back(self) -> None:
+        edit(self.conf / "src/program.tty", "TAPE TAPE\n", "PRINT TAPE Q7X\n")
+        self.assert_fails("TAPE Z9")
+
+    def test_a_baud_derived_rate_is_enough(self) -> None:
+        edit(self.pack / "platform.yaml", "  chars_per_second: 10\n", "")
+        report = self.run_pack()
+        self.assertTrue(report["ok"], report["error"])
+
     def test_echo_of_the_typed_keys_is_not_program_output(self) -> None:
-        self.plan(lambda plan: plan["qa_script"].insert(2, {"expect": "AB42", "within_s": 3}))
+        def add(plan):
+            script = plan["qa_script"]
+            at = script.index({"type": "AB42\r"}) + 1
+            script.insert(at, {"expect": "AB42", "within_s": 3})
+
+        self.plan(add)
         self.assert_fails("AB42")
 
     def test_missing_input_fails(self) -> None:

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import selectors
 import statistics
@@ -22,17 +23,25 @@ import uuid
 from pathlib import Path
 from typing import Any, Mapping
 
-from dmk import doctor
+from dmk import doctor, paths
+from dmk.rules import timing
 from dmk.rules.conformance import STEP_PROBES
 
-WINDOW = 10            # characters; nine intervals
+WINDOW = 10            # characters; nine intervals. One complete window calibrates the rate.
 TOLERANCE = 1.05       # SPEC-V2 section 4: more than 5 % too fast fails
-MIN_SAMPLES = 30       # one power-on at least this long calibrates the measured rate
+MAX_SECONDS = 86400.0  # no rate, deadline or budget is larger than this
+MAX_FILE = 1 << 20     # evidence and source files
+MAX_MESSAGE = 1 << 18  # one protocol line from the program host
+MAX_CHARS = 100_000    # characters one power-on may report
 MAX_LINE = 40          # keys in one typed line, before Return
 DEFAULT_STEP_S = 10.0
 DEFAULT_SESSION_S = 600.0
 # Files outside a pack whose behaviour its evidence depends on, relative to the pack directory.
-SHARED_SOURCES = ("../../web/tty/device.js", "../../web/tty/pacing.js", "../../web/tty/charset.js")
+SHARED_SOURCES = ("../../web/tty/device.js", "../../web/tty/pacing.js", "../../web/tty/charset.js",
+                  "../../web/tty/package.json")
+# The code that judges a run, keyed by repository path.
+INTERPRETERS = {"dmk/adapters/terminal.py": Path(__file__), "dmk/rules/timing.py": Path(timing.__file__),
+                "dmk/paths.py": Path(paths.__file__)}
 
 
 class TerminalUnavailable(ValueError):
@@ -43,35 +52,72 @@ class TerminalFailure(Exception):
     """A real run that did not meet the plan."""
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def _positive(value: Any) -> bool:
+    """A finite number above zero; NaN, infinity, booleans and text are not."""
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and 0 < value <= MAX_SECONDS)
 
 
-def bound_files(pack_dir: Path, plan: Mapping[str, Any]) -> dict[str, str]:
-    """Digest of everything a terminal result is evidence about. A missing file raises."""
-    names = ["platform.yaml", "build.sh", "vm.mjs", "conformance/demake-plan.yaml",
-             "conformance/source-spec.yaml", *SHARED_SOURCES]
-    for artifact in plan["artifacts"]:
-        names.append(f"conformance/{artifact['path']}")
-        names.append(f"conformance/expected/{Path(artifact['path']).name}")
-    names += sorted(f"conformance/src/{p.name}" for p in (pack_dir / "conformance" / "src").iterdir()
-                    if p.is_file())
-    return {name: _sha256(pack_dir / name) for name in names}
+def _read(path: Path, root: Path) -> bytes:
+    """A regular file of bounded size that really is inside ``root``."""
+    real = paths.confined(path, root)
+    if not real.is_file():
+        raise FileNotFoundError(f"{path.name} is missing or not a regular file")
+    with real.open("rb") as handle:
+        data = handle.read(MAX_FILE + 1)
+    if len(data) > MAX_FILE:
+        raise ValueError(f"{path.name} is longer than {MAX_FILE} bytes")
+    return data
+
+
+def _artifact_names(plan: Mapping[str, Any], profile: str | None) -> list[tuple[str, str]]:
+    """(kind, path relative to the showcase) of every artifact, for one profile."""
+    return [(a["kind"], a["path"].replace("{profile}", profile) if profile else a["path"])
+            for a in plan["artifacts"]]
+
+
+def bound_files(pack_dir: Path, plan: Mapping[str, Any], profile: str | None = None) -> dict[str, str]:
+    """Digest of everything a terminal result is evidence about.
+
+    A missing file raises OSError; one that leaves its root or is too large raises ValueError.
+    """
+    conformance = pack_dir / "conformance"
+    files = {name: (pack_dir / name, pack_dir) for name in ("platform.yaml", "build.sh", "vm.mjs")}
+    if profile:
+        files[f"profiles/{profile}.yaml"] = (pack_dir / "profiles" / f"{profile}.yaml", pack_dir)
+    # Shared inputs are the one thing outside the pack: the repository's device core.
+    shared = pack_dir.resolve().parent.parent / "web" / "tty"
+    files.update((name, (pack_dir / name, shared)) for name in SHARED_SOURCES)
+    names = ["demake-plan.yaml", "source-spec.yaml"]
+    for _, path in _artifact_names(plan, profile):
+        names += [path, f"expected/{Path(path).name}"]
+    src = paths.confined(conformance / "src", pack_dir)
+    names += sorted(f"src/{p.name}" for p in src.iterdir() if p.is_symlink() or p.is_file())
+    files.update((f"conformance/{name}", (conformance / name, conformance)) for name in names)
+    files.update((name, (path, path.parent)) for name, path in INTERPRETERS.items())
+    return {name: hashlib.sha256(_read(path, root)).hexdigest() for name, (path, root) in files.items()}
 
 
 def validate_steps(script: list[Mapping[str, Any]]) -> list[str]:
     errors: list[str] = []
+    if not isinstance(script, list) or not all(isinstance(step, Mapping) for step in script):
+        return ["qa_script: must be a list of steps"]
+    proofs: dict[str, set[tuple[int, str]]] = {"input": set(), "save": set()}
+    power_on = 0
     for index, step in enumerate(script):
         where = f"qa_script[{index}]"
         actions = [key for key in ("type", "expect", "expect_bell", "reset") if key in step]
         extra = set(step) - {"type", "expect", "expect_bell", "reset", "within_s", "probe"}
         if len(actions) != 1 or extra:
-            errors.append(f"{where}: exactly one of type, expect, expect_bell, reset (got {sorted(step)})")
+            errors.append(f"{where}: exactly one of type, expect, expect_bell, reset "
+                          f"(got {sorted(map(str, step))})")
             continue
-        within = step.get("within_s")
-        if within is not None and (isinstance(within, bool) or not isinstance(within, (int, float))
-                                   or not within > 0):
-            errors.append(f"{where}.within_s: must be a positive number")
+        if step.get("within_s") is not None and not _positive(step["within_s"]):
+            errors.append(f"{where}.within_s: must be a finite positive number")
+        probe = step.get("probe")
+        if probe is not None and not isinstance(probe, str):
+            errors.append(f"{where}.probe: must be a name")
+            probe = None
         value = step[actions[0]]
         if actions[0] == "type":
             body = value[:-1] if isinstance(value, str) and value.endswith("\r") else None
@@ -81,15 +127,31 @@ def validate_steps(script: list[Mapping[str, Any]]) -> list[str]:
         elif actions[0] == "expect":
             if not isinstance(value, str) or not value.strip() or not all(" " <= c <= "_" for c in value):
                 errors.append(f"{where}.expect: non-blank text of the device set")
+            elif probe in proofs:
+                proofs[probe].add((power_on, value))
         elif value is not True:
             errors.append(f"{where}.{actions[0]}: must be true")
+        elif actions[0] == "reset":
+            power_on += 1
+    # One value could be a literal in the program: input and read-back must each differ between two
+    # assertions, and read-back must follow a reset.
+    tagged = {step.get("probe") for step in script if isinstance(step.get("probe"), str)}
+    for probe, seen in proofs.items():
+        if probe == "save":
+            seen = {(on, text) for on, text in seen if on > 0}
+            enough = len({on for on, _ in seen}) > 1 and len({text for _, text in seen}) > 1
+        else:
+            enough = len({text for _, text in seen}) > 1
+        if probe in tagged and not enough:
+            errors.append(f"qa_script: the {probe} probe needs two different expected values"
+                          + (" after two resets" if probe == "save" else ""))
     return errors
 
 
 def check_rate(sessions: list[list[float]], cps: float) -> tuple[float | None, list[str]]:
     """Peak speed over any ten consecutive characters of each power-on, and why it is not acceptable."""
-    if not any(len(stamps) >= MIN_SAMPLES for stamps in sessions):
-        return None, [f"timing: fewer than {MIN_SAMPLES} characters in one power-on; cannot calibrate"]
+    if not any(len(stamps) >= WINDOW for stamps in sessions):
+        return None, [f"timing: fewer than {WINDOW} characters in one power-on; cannot calibrate"]
     rates = [(WINDOW - 1) / (b - a) if b > a else float("inf")
              for stamps in sessions for a, b in zip(stamps, stamps[WINDOW - 1:])]
     peak = max(rates)
@@ -130,38 +192,61 @@ class _Session:
         self.paper: str | None = None
 
     def pump(self, timeout: float) -> None:
-        if not self.selector.select(max(timeout, 0)):
+        if not self.selector.select(min(max(timeout, 0), 60)):
             return
         chunk = os.read(self.proc.stdout.fileno(), 65536)
         arrived = time.monotonic()
         if not chunk:
-            self.stderr.seek(0)
+            self.stderr.seek(max(self.stderr.seek(0, os.SEEK_END) - 4096, 0))
             detail = self.stderr.read().decode("utf-8", "replace").strip()[-300:]
             raise TerminalFailure(f"the program host exited early {detail}")
         *lines, self.pending = (self.pending + chunk).split(b"\n")
+        if len(self.pending) > MAX_MESSAGE or any(len(line) > MAX_MESSAGE for line in lines):
+            raise TerminalFailure("protocol: a line from the program host is too long")
         for line in lines:
-            self._take(json.loads(line), arrived)
+            try:
+                message = json.loads(line.decode("utf-8"))
+            except (ValueError, RecursionError):
+                raise TerminalFailure("protocol: the program host sent something that is not JSON") from None
+            self._take(message, arrived)
 
-    def _take(self, message: Mapping[str, Any], arrived: float) -> None:
-        kind = message["ev"]
+    def _take(self, message: Any, arrived: float) -> None:
+        def require(ok: bool) -> None:
+            if not ok:
+                raise TerminalFailure("protocol: malformed message from the program host")
+
+        require(isinstance(message, dict))
+        kind = message.get("ev")
         if kind == "char":
+            events = message.get("events")
+            require(isinstance(events, list) and message.get("src") in ("program", "key"))
             self.stamps.append(arrived)
-            for event in message["events"]:
-                if event["type"] == "bell":
+            if len(self.stamps) > MAX_CHARS:
+                raise TerminalFailure(f"protocol: more than {MAX_CHARS} characters in one power-on")
+            for event in events:
+                require(isinstance(event, dict))
+                what = event.get("type")
+                if what == "bell":
                     text = "\a"
                 elif message["src"] != "program":
                     continue
-                elif event["type"] == "print":
-                    text = event["char"]
+                elif what == "print":
+                    text = event.get("char")
+                    require(isinstance(text, str) and len(text) == 1)
                 else:
-                    text = {"space": " ", "line_feed": "\n", "carriage_return": "\r"}[event["type"]]
+                    text = {"space": " ", "line_feed": "\n", "carriage_return": "\r"}.get(str(what), "")
                 self.printed += text
         elif kind == "idle":
+            require(message.get("state") in ("input", "halted"))
             self.state = message["state"]
         elif kind == "paper":
-            self.paper = message["text"]
+            text = message.get("text")
+            require(isinstance(text, str) and all(ord(c) < 256 for c in text))
+            self.paper = text
         elif kind == "error":
-            raise TerminalFailure(f"program error: {message['message']}")
+            raise TerminalFailure(f"program error: {str(message.get('message'))[:300]}")
+        else:
+            require(False)
 
     def find(self, text: str) -> bool:
         at = self.printed.find(text, self.cursor)
@@ -223,10 +308,20 @@ class _Run:
         session.close()
 
 
-def _boot_limit(plan: Mapping[str, Any], platform: Mapping[str, Any]) -> float | None:
-    values = (platform.get("timing", {}).get("boot_seconds"),
-              plan.get("timing_budget", {}).get("max_boot_seconds"))
-    return min((v for v in values if v is not None), default=None)
+def _timing(plan: Mapping[str, Any], platform: Mapping[str, Any]) -> tuple[float, float | None, float]:
+    """(characters per second, boot limit, session budget), each finite and positive."""
+    device = platform.get("timing") or {}
+    budget = plan.get("timing_budget") or {}
+    for where, block, keys in (("timing", device, ("baud", "bits_per_char", "chars_per_second", "boot_seconds")),
+                               ("timing_budget", budget, ("max_boot_seconds", "max_session_seconds"))):
+        for key in keys:
+            if block.get(key) is not None and not _positive(block[key]):
+                raise TerminalFailure(f"{where}.{key}: must be a finite positive number")
+    cps, errors = timing.effective_cps(device)  # the same derivation `dmk check` uses
+    if errors or cps is None:
+        raise TerminalFailure("; ".join(errors) or "timing.chars_per_second is not set and cannot be derived")
+    boots = [v for v in (device.get("boot_seconds"), budget.get("max_boot_seconds")) if v is not None]
+    return cps, min(boots, default=None), budget.get("max_session_seconds") or DEFAULT_SESSION_S
 
 
 def _drive(run: _Run, script: list[Mapping[str, Any]], boot_limit: float | None) -> float | None:
@@ -257,21 +352,23 @@ def _drive(run: _Run, script: list[Mapping[str, Any]], boot_limit: float | None)
     return boot_seconds
 
 
-def _compare(showcase: Path, plan: Mapping[str, Any], actual: Mapping[str, bytes]) -> None:
-    for artifact in plan["artifacts"]:
-        kind = artifact["kind"]
+def _compare(showcase: Path, plan: Mapping[str, Any], profile: str | None,
+             actual: Mapping[str, bytes]) -> None:
+    for kind, name in _artifact_names(plan, profile):
         label = "tape" if kind == "paper_tape" else kind
-        built = showcase / artifact["path"]
+        built = showcase / name
         expected = showcase / "expected" / built.name
-        for path, name in ((expected, "expected evidence"), (built, "built artifact")):
-            if not path.is_file():
-                raise TerminalFailure(f"{label}: {name} {path.name} is missing")
-            if path.read_bytes() != actual[kind]:
-                raise TerminalFailure(f"{label}: the live run differs from the {name} {path.name}")
+        for path, what in ((expected, "expected evidence"), (built, "built artifact")):
+            try:
+                data = _read(path, showcase)
+            except FileNotFoundError:
+                raise TerminalFailure(f"{label}: {what} {path.name} is missing") from None
+            if data != actual.get(kind):
+                raise TerminalFailure(f"{label}: the live run differs from the {what} {path.name}")
 
 
 def run_terminal(pack_dir: Path, showcase: Path, plan: Mapping[str, Any],
-                 platform: Mapping[str, Any]) -> dict[str, Any]:
+                 platform: Mapping[str, Any], profile: str | None = None) -> dict[str, Any]:
     """Run the plan against the pack's program host and report one verdict for the whole run.
 
     Raises TerminalUnavailable when the pinned host is absent. Every other shortfall is a report with
@@ -279,47 +376,53 @@ def run_terminal(pack_dir: Path, showcase: Path, plan: Mapping[str, Any],
     """
     script = plan.get("qa_script", [])
     node = node_executable(platform)
-    cps = platform.get("timing", {}).get("chars_per_second")
-    budget = plan.get("timing_budget", {})
     report: dict[str, Any] = {
         "ok": False, "error": None, "run_id": f"tty-{uuid.uuid4().hex}",
         "boot_seconds": None, "peak_cps": None, "sustained_cps": None, "samples": 0,
         "session_seconds": None, "transcript_sha256": None, "tape_sha256": None,
     }
-    tagged = {step.get("probe") for step in script} & set(STEP_PROBES)
-    report["probes"] = {probe: "fail" for probe in STEP_PROBES if probe in tagged}
+    report["probes"] = {}
     started = time.monotonic()
     try:
         errors = validate_steps(script)
-        if errors or not cps:
-            raise TerminalFailure("; ".join(errors) or "timing.chars_per_second is not set")
+        if errors:
+            raise TerminalFailure("; ".join(errors))
+        tagged = {step.get("probe") for step in script}
+        report["probes"] = {probe: "fail" for probe in STEP_PROBES if probe in tagged}
+        cps, boot_limit, session_s = _timing(plan, platform)
+        # Refuse to run a source or compare evidence that lives somewhere else.
+        sources = paths.confined(showcase / "src", showcase)
+        for path in sources.iterdir():
+            paths.confined(path, showcase)
+        for _, name in _artifact_names(plan, profile):
+            paths.confined(showcase / name, showcase)
+            paths.confined(showcase / "expected" / Path(name).name, showcase)
         with tempfile.TemporaryDirectory() as tmp:
             tape = Path(tmp) / "session.tape"
-            run = _Run([str(node), str((pack_dir / "vm.mjs").resolve()), "serve",
-                        str((showcase / "src").resolve()), str(tape)],
-                       budget.get("max_session_seconds", DEFAULT_SESSION_S))
+            run = _Run([str(node), str(paths.confined(pack_dir / "vm.mjs", pack_dir)), "serve",
+                        str(sources), str(tape)], session_s)
             try:
-                report["boot_seconds"] = _drive(run, script, _boot_limit(plan, platform))
+                report["boot_seconds"] = _drive(run, script, boot_limit)
             finally:
                 for session in run.sessions:
                     session.close()
                 stamps = [session.stamps for session in run.sessions]
                 report["samples"] = sum(map(len, stamps))
             actual = {"transcript": "".join(run.papers).encode("latin-1"),
-                      "paper_tape": tape.read_bytes() if tape.is_file() else b""}
+                      "paper_tape": _read(tape, Path(tmp)) if tape.exists() else b""}
         report["transcript_sha256"] = hashlib.sha256(actual["transcript"]).hexdigest()
         report["tape_sha256"] = hashlib.sha256(actual["paper_tape"]).hexdigest()
         peak, errors = check_rate(stamps, cps)
-        report["peak_cps"] = None if peak is None else round(peak, 3)
+        report["peak_cps"] = None if peak is None or math.isinf(peak) else round(peak, 3)
         if errors:
             raise TerminalFailure("; ".join(errors))
         report["sustained_cps"] = round(statistics.median(
             (WINDOW - 1) / (b - a) for s in stamps for a, b in zip(s, s[WINDOW - 1:])), 3)
-        _compare(showcase, plan, actual)
+        _compare(showcase, plan, profile, actual)
         report["ok"] = True
         report["probes"] = dict.fromkeys(report["probes"], "pass")
-    except TerminalFailure as exc:
-        report["error"] = str(exc)
+    except (TerminalFailure, OSError, ValueError) as exc:
+        report["error"] = str(exc) or type(exc).__name__
     report["session_seconds"] = round(time.monotonic() - started, 3)
     if report["boot_seconds"] is not None:
         report["boot_seconds"] = round(report["boot_seconds"], 3)

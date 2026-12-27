@@ -16,7 +16,7 @@ if [[ ! -x "$NODE" ]]; then
   echo "ERROR: Node.js not found at $NODE" >&2
   exit 1
 fi
-unset NODE_OPTIONS NODE_PATH
+for name in ${!NODE_@} OPENSSL_CONF; do unset "$name"; done
 FOUND="$("$NODE" --version)"
 if [[ "$FOUND" != "$PINNED" ]]; then
   echo "ERROR: $NODE reports $FOUND; this pack is pinned to ${PINNED#v}" >&2

@@ -2,6 +2,11 @@
 // Inputs and expectations here are deliberately different from the conformance fixture.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { assemble, runBuild } from '../../../targets/tty-asr33/vm.mjs';
 
 const PROGRAM = [
@@ -45,5 +50,47 @@ test('the assembler refuses everything outside the small bounded instruction set
     'constructor\n', '',
   ]) {
     assert.throws(() => assemble(source), Error, JSON.stringify(source.slice(0, 20)));
+  }
+});
+
+const VM = fileURLToPath(new URL('../../../targets/tty-asr33/vm.mjs', import.meta.url));
+
+function host(files, mode = 'build', input = '') {
+  const dir = mkdtempSync(join(tmpdir(), 'tty-vm-'));
+  const all = { 'program.tty': PROGRAM, 'input.json': '{"sessions": [["A", "B"]]}', ...files };
+  for (const [name, data] of Object.entries(all)) {
+    if (typeof data === 'object') symlinkSync(data.link, join(dir, name));
+    else writeFileSync(join(dir, name), data);
+  }
+  const last = mode === 'build' ? join(dir, 'out.txt') : join(dir, 'session.tape');
+  return spawnSync(process.execPath, [VM, mode, dir, last], { input, encoding: 'utf8', timeout: 20000 });
+}
+
+test('the reader takes the last record punched', () => {
+  const source = 'IFTAPE SAVED\nINPUT\nPUNCH\nINPUT\nPUNCH\nHALT\n:SAVED\nTAPE HELD\nHALT\n';
+  assert.match(build([['ONE', 'TWO'], []], source).transcript, /HELD TWO\n$/);
+});
+
+test('oversized and linked sources are refused before they are parsed', () => {
+  assert.equal(host({}).status, 0);
+  for (const [files, what] of [
+    [{ 'program.tty': `;${'x'.repeat(100000)}\nHALT\n` }, /program\.tty is longer/],
+    [{ 'input.json': `{"sessions": []}${' '.repeat(100000)}` }, /input\.json is longer/],
+    [{ 'program.tty': { link: '/etc/hostname' } }, /program\.tty/],
+    [{ 'input.json': { link: '/etc/hostname' } }, /input\.json/],
+  ]) {
+    const result = host(files);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, what);
+  }
+});
+
+test('an oversized tape and an oversized or malformed command are reported errors', () => {
+  const full = host({ 'session.tape': 'A'.repeat(100000), 'program.tty': 'IFTAPE S\nHALT\n:S\nHALT\n' }, 'serve');
+  assert.match(full.stdout, /"ev":"error","message":"session\.tape is longer/);
+  for (const input of ['x'.repeat(100000), 'null\n', '{"type": 3}\n', 'nonsense\n']) {
+    const result = host({ 'program.tty': 'INPUT\nHALT\n' }, 'serve', input);
+    assert.equal(result.status, 1, input.slice(0, 20));
+    assert.match(result.stdout, /"ev":"error"/);
   }
 });

@@ -16,7 +16,7 @@ device, not a real machine.
 
 ```bash
 python3 -m dmk build targets/tty-asr33/conformance
-python3 -m dmk qa targets/tty-asr33/conformance    # about 15 s of real printing
+python3 -m dmk qa targets/tty-asr33/conformance    # about 25 s of real printing
 python3 -m dmk conformance tty-asr33
 ```
 
@@ -61,7 +61,7 @@ python3 -m dmk doctor --target tty-asr33 --download   # status "ok"; verifies th
 ```
 
 `build.sh` and QA run `$DMK_NODE_HOME/bin/node` and nothing else: no `node` from `PATH`, no other
-version, and `NODE_OPTIONS`/`NODE_PATH` are not passed on.
+version, and no `NODE_*` variable or `OPENSSL_CONF` is passed on (the version check included).
 
 ## Programs
 
@@ -76,19 +76,21 @@ instructions and 4 KB; text is upper-case device characters, at most 200 per ins
 | `PRINTREV text` | print the text and the register backwards |
 | `BELL` | ring |
 | `PUNCH` | punch the register and a Return (DC2 ... DC4) |
-| `TAPE text` | start the reader (DC1), take one record into the register, print text and register |
+| `TAPE text` | start the reader (DC1), take the last record punched into the register, print text and register |
 | `IFTAPE LABEL` | jump forward when the reader holds tape |
 | `HALT` | stop |
 
 `src/input.json` is `{"sessions": [[line, ...], ...]}`: the keys of each power-on. Only the tape
-survives from one to the next.
+survives from one to the next. Program, input and tape files are size-limited regular files, not links.
+Reading the last record is a choice of this host: a real reader reads wherever the tape is loaded.
 
 ## QA evidence
 
 `dmk qa` and `dmk conformance` run the plan through the `terminal` adapter (`dmk/adapters/terminal.py`),
 which timestamps each printed character itself and fails a run faster than 10.5 characters per second
-over any ten in a row. Expected output and tape are hand-written in `conformance/expected/`. A result
-records the SHA-256 of every file it depends on, including `web/tty/device.js`, `pacing.js` and
-`charset.js`: after changing any of them, rebuild and run `python3 -m dmk conformance tty-asr33`.
+over any ten in a row (at least one such window must exist). An `input` or `save` probe needs two
+different expected values, `save` after two resets, so a printed literal cannot pass it. Expected output and tape are hand-written in `conformance/expected/`. A result
+records the SHA-256 of every file it depends on, including `web/tty` (`device.js`, `pacing.js`,
+`charset.js`, `package.json`) and the adapter that judged it: after changing any of them, rebuild and run `python3 -m dmk conformance tty-asr33`.
 The check is about timing on a loaded computer: a stall long enough to make the pacer catch up fails
 the run rather than passing it.

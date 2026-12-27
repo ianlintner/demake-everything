@@ -7,10 +7,10 @@
 //
 // This is a program host for a peripheral that has no processor. It is not hardware emulation.
 import {
-  appendFileSync, existsSync, readFileSync, realpathSync, writeFileSync,
+  appendFileSync, closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync,
+  writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
-import { createInterface } from 'node:readline';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createTeletype } from '../../web/tty/device.js';
 import { createPacer } from '../../web/tty/pacing.js';
@@ -23,6 +23,8 @@ const MAX_OPS = 64;
 const MAX_TEXT = 200;
 const MAX_LINE = 40; // one typed line, and one tape record
 const MAX_TAPE = 4096;
+const MAX_INPUT_JSON = 8192;
+const MAX_COMMAND = 1024; // one JSON command line from the QA adapter
 
 // word -> what follows it: printable text, a label, or nothing
 const WORDS = new Map([
@@ -73,10 +75,37 @@ export function assemble(source) {
   return ops;
 }
 
+// At most `max` bytes of a regular file that is not a link. Nothing larger is ever held in memory.
+function readBounded(path, max) {
+  const name = basename(path);
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    throw new Error(`cannot open ${name}: ${error.code}`);
+  }
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(`${name} is not a regular file`);
+    const buffer = Buffer.alloc(max + 1);
+    let length = 0;
+    let read = 1;
+    while (read > 0 && length < buffer.length) {
+      read = readSync(fd, buffer, length, buffer.length - length, null);
+      length += read;
+    }
+    if (length > max) throw new Error(`${name} is longer than ${max} bytes`);
+    return buffer.subarray(0, length);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// The reader takes the last record punched: the tape ends with its Return.
 const readRecord = (bytes) => {
-  const end = bytes.indexOf(CR);
-  if (end < 1 || end > MAX_LINE || !bytes.subarray(0, end).every(isPrintable)) return null;
-  return String.fromCharCode(...bytes.subarray(0, end));
+  if (bytes.at(-1) !== CR) return null;
+  const record = bytes.subarray(bytes.lastIndexOf(CR, bytes.length - 2) + 1, -1);
+  if (record.length < 1 || record.length > MAX_LINE || !record.every(isPrintable)) return null;
+  return String.fromCharCode(...record);
 };
 
 export function memoryTape() {
@@ -93,7 +122,7 @@ export function memoryTape() {
 }
 
 function fileTape(path) {
-  const bytes = () => (existsSync(path) ? readFileSync(path) : new Uint8Array(0));
+  const bytes = () => (existsSync(path) ? readBounded(path, MAX_TAPE) : new Uint8Array(0));
   return {
     present: () => bytes().length > 0,
     punch(code) {
@@ -217,10 +246,11 @@ export function runBuild(ops, sessions) {
   return { transcript, tape: tape.bytes() };
 }
 
-const load = (srcDir) => assemble(readFileSync(join(srcDir, 'program.tty'), 'latin1'));
+const load = (srcDir) => assemble(readBounded(join(srcDir, 'program.tty'), MAX_SOURCE).toString('latin1'));
 
 function build(srcDir, outPath) {
-  const { sessions } = JSON.parse(readFileSync(join(srcDir, 'input.json'), 'utf8'));
+  const input = readBounded(join(srcDir, 'input.json'), MAX_INPUT_JSON).toString('utf8');
+  const sessions = JSON.parse(input)?.sessions;
   if (!Array.isArray(sessions) || sessions.length > 4
       || !sessions.every((s) => Array.isArray(s) && s.length <= 16 && s.every((l) => typeof l === 'string'))) {
     throw new Error('input.json: sessions must be up to 4 lists of up to 16 lines');
@@ -265,17 +295,34 @@ function serve(srcDir, tapePath) {
       now: () => performance.now(),
       observe: (code, src, events) => say({ ev: 'char', code, src, events }),
     });
-    createInterface({ input: process.stdin }).on('line', (line) => guard(() => {
+    const obey = (line) => {
       const command = JSON.parse(line);
-      if (command.finish === true) {
+      if (command?.finish === true) {
         say({ ev: 'paper', text: machine.tty.transcript() });
         stop(0);
-      } else {
+      } else if (typeof command?.type === 'string') {
         machine.type(command.type);
         reported = null;
         run();
+      } else throw new Error('command: expected finish or type');
+    };
+    // Split lines here: the length limit applies before a line is held or parsed.
+    let pending = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk) => guard(() => {
+      pending += chunk;
+      while (!process.stdin.destroyed) {
+        const end = pending.indexOf('\n');
+        if ((end < 0 ? pending.length : end) > MAX_COMMAND) throw new Error('command line is too long');
+        if (end < 0) break;
+        const line = pending.slice(0, end);
+        pending = pending.slice(end + 1);
+        obey(line);
       }
-    })).on('close', () => clearTimeout(timer));
+    })).on('end', () => guard(() => {
+      if (pending) obey(pending);
+      clearTimeout(timer);
+    }));
     run();
   });
 }
