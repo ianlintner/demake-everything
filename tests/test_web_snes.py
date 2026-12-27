@@ -4,6 +4,7 @@ No third-party player, host or CDN may remain anywhere in the repo or the built 
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -14,7 +15,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from dmk.validator import REPO_ROOT
-from dmk.web import build_web_showcase
+from dmk.web import build_web_showcase, compute_display_policy
 
 # Assembled so this file does not itself contain the forbidden word.
 FORBIDDEN = "emulator" + "js"
@@ -150,6 +151,60 @@ class TestChromiumDiscovery(unittest.TestCase):
             empty = Path(tmp) / "empty-pw"
             empty.mkdir()
             self.assertIsNone(_find_chromium({"PATH": "", "PLAYWRIGHT_BROWSERS_PATH": str(empty)}))
+
+
+class TestDisplayPolicy(unittest.TestCase):
+    def test_handheld_and_tube_tv_policies(self) -> None:
+        gameboy = {"id": "gameboy", "display": {
+            "width": 160, "height": 144, "ui_paradigm": "tilemap"}}
+        snes = {"id": "snes", "display": {
+            "width": 256, "height": 224, "ui_paradigm": "tilemap"}}
+        self.assertEqual(compute_display_policy(gameboy), {
+            "shell": "handheld", "allow_zoom": True, "native_width": 160,
+            "native_height": 144, "default_scale": 2, "max_integer_scale": 4,
+        })
+        self.assertEqual(compute_display_policy(snes), {
+            "shell": "tube_tv", "allow_zoom": True, "native_width": 256,
+            "native_height": 224, "default_scale": 2, "max_integer_scale": 3,
+        })
+        # platform.get("id", "") fallback and explicit target overrides.
+        no_id = {"display": {"width": 256, "height": 224, "ui_paradigm": "tilemap"}}
+        self.assertEqual(compute_display_policy(no_id)["shell"], "standard")
+        self.assertEqual(compute_display_policy(snes, target_id="nes")["shell"], "tube_tv")
+        self.assertEqual(compute_display_policy(snes, target_id="nes")["native_height"], 224)
+        self.assertEqual(compute_display_policy(snes, target_id="gameboy")["shell"], "handheld")
+        self.assertEqual(compute_display_policy(snes, target_id="gameboy")["max_integer_scale"], 3)
+
+    def test_wide_standard_and_line_printer_policies(self) -> None:
+        wide = {"id": "dos", "display": {
+            "width": 320, "height": 240, "ui_paradigm": "bitmap"}}
+        self.assertEqual(compute_display_policy(wide), {
+            "shell": "standard", "allow_zoom": True, "native_width": 320,
+            "native_height": 240, "default_scale": 1, "max_integer_scale": 2,
+        })
+        too_wide = {"id": "dos", "display": {
+            "width": 640, "height": 240, "ui_paradigm": "bitmap"}}
+        self.assertEqual(compute_display_policy(too_wide)["allow_zoom"], False)
+        self.assertEqual(compute_display_policy(too_wide)["max_integer_scale"], 1)
+        line_printer = {"id": "tty", "display": {
+            "width": 80, "height": 25, "ui_paradigm": "line_printer"}}
+        self.assertEqual(compute_display_policy(line_printer)["allow_zoom"], False)
+        text_grid = {"id": "tty", "display": {
+            "width": 80, "height": 25, "ui_paradigm": "text_grid"}}
+        self.assertEqual(compute_display_policy(text_grid)["allow_zoom"], False)
+        self.assertEqual(compute_display_policy({}, target_id="dos")["shell"], "standard")
+        self.assertEqual(compute_display_policy({}, target_id="dos")["allow_zoom"], False)
+
+    def test_manifest_emits_display_policy(self) -> None:
+        keys = {"shell", "allow_zoom", "native_width", "native_height",
+                "default_scale", "max_integer_scale"}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "site"
+            build_web_showcase(out)
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            self.assertTrue(manifest["showcases"])
+            for sc in manifest["showcases"]:
+                self.assertEqual(set(sc["display_policy"]), keys, sc["slug"])
 
 
 class TestNoThirdPartyPlayer(unittest.TestCase):

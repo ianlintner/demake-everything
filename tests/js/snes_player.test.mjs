@@ -7,13 +7,14 @@ import vm from 'node:vm';
 
 const SRC = readFileSync(fileURLToPath(new URL('../../web/snes.js', import.meta.url)), 'utf8');
 
-function makeEnv(createLakeSnes) {
+function makeEnv(createLakeSnes, opts = {}) {
   const listeners = { window: {}, document: {} };
   const reg = (bag) => (type, fn) => { (bag[type] ??= new Set()).add(fn); };
   const unreg = (bag) => (type, fn) => { bag[type]?.delete(fn); };
   const window = {
     addEventListener: reg(listeners.window), removeEventListener: unreg(listeners.window),
-    localStorage: { getItem: () => null, setItem() {} }, devicePixelRatio: 1,
+    localStorage: { getItem: () => null, setItem() {} }, devicePixelRatio: opts.dpr ?? 1,
+    innerWidth: opts.innerWidth ?? 1280,
   };
   const document = { hidden: false, addEventListener: reg(listeners.document), removeEventListener: unreg(listeners.document) };
   const buttons = [];
@@ -24,12 +25,14 @@ function makeEnv(createLakeSnes) {
     _ls_frame() {}, _ls_button: (p, bit, v) => buttons.push([bit, v]),
   };
   const ctx = { createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} };
-  const canvas = { getContext: () => ctx, style: {}, parentElement: null };
+  const parent = opts.parentWidth === undefined ? null : { clientWidth: opts.parentWidth };
+  const canvas = { getContext: () => ctx, style: {}, parentElement: parent };
   const sandbox = { window, document, navigator: {}, console, atob, btoa,
     requestAnimationFrame: () => 1, cancelAnimationFrame() {}, createLakeSnes: createLakeSnes(mod) };
   vm.runInNewContext(SRC, sandbox);
   const fire = (type, ev) => { for (const fn of [...(listeners.window[type] ?? [])]) fn(ev); };
-  return { Snes: window.DmkSnes, canvas, buttons, fire };
+  const fireDoc = (type, ev) => { for (const fn of [...(listeners.document[type] ?? [])]) fn(ev); };
+  return { Snes: window.DmkSnes, window, canvas, buttons, mod, fire, fireDoc, listeners };
 }
 
 const keyEv = (code, extra = {}) => ({ code, preventDefault() {}, target: { tagName: 'CANVAS' }, ...extra });
@@ -61,5 +64,79 @@ test('a modified key press does not press the button', async () => {
   fire('keydown', keyEv('ArrowRight', { ctrlKey: true }));
   player.applyInput();
   assert.equal(buttons.some(([bit, v]) => bit === 7 && v === 1), false);
+  player.destroy();
+});
+
+test('integerScale honours dpr, maxScale and requestedScale', () => {
+  const { Snes } = makeEnv((mod) => () => Promise.resolve(mod));
+  for (const dpr of [1, 1.25, 1.5, 2]) {
+    const fit = Snes.integerScale(300, dpr);
+    assert.equal(fit.scale, Math.max(1, Math.floor((300 * dpr) / Snes.WIDTH)));
+    assert.equal(fit.cssWidth, (Snes.WIDTH * fit.scale) / dpr);
+    assert.equal(fit.cssHeight, (Snes.HEIGHT * fit.scale) / dpr);
+  }
+  assert.equal(Snes.integerScale(300, 1, 1).scale, 1);
+  assert.equal(Snes.integerScale(300, 1, 1).cssWidth, Snes.WIDTH);
+  assert.equal(Snes.integerScale(300, 1, 1).cssHeight, Snes.HEIGHT);
+  assert.equal(Snes.integerScale(532, 1, 3).scale, 2);
+  assert.equal(Snes.integerScale(532, 1, 3, 3).scale, 2);
+  assert.equal(Snes.integerScale(532, 1, 3, 99).scale, 2);
+  assert.equal(Snes.integerScale(768, 1, 3, 3).scale, 3);
+  assert.equal(Snes.integerScale(200, 1, 3, 2).scale, 1);
+});
+
+test('fit uses responsive sizing only with a host and a fitting trigger', async () => {
+  const noHost = makeEnv((mod) => () => Promise.resolve(mod));
+  await noHost.Snes.start({ canvas: noHost.canvas, slug: 'x' }, new ArrayBuffer(8));
+  assert.equal(noHost.canvas.style.width, SnesWidth(noHost) + 'px');
+
+  for (const [dpr, avail] of [[1, 220], [2, 220]]) {
+    const env = makeEnv((mod) => () => Promise.resolve(mod), { dpr, parentWidth: avail, innerWidth: 1280 });
+    await env.Snes.start({ canvas: env.canvas, slug: 'x', maxScale: 4 }, new ArrayBuffer(8));
+    assert.equal(env.canvas.style.width, '100%');
+    assert.equal(env.canvas.style.aspectRatio, '256 / 224');
+  }
+  for (const [dpr, avail, expected] of [[1, 532, 2], [2, 532, 4]]) {
+    const env = makeEnv((mod) => () => Promise.resolve(mod), { dpr, parentWidth: avail, innerWidth: 1280 });
+    await env.Snes.start({ canvas: env.canvas, slug: 'x', maxScale: 4 }, new ArrayBuffer(8));
+    assert.equal(env.canvas.style.width, (env.Snes.WIDTH * expected) / dpr + 'px');
+    assert.equal(env.canvas.style.height, (env.Snes.HEIGHT * expected) / dpr + 'px');
+  }
+
+  const narrow = makeEnv((mod) => () => Promise.resolve(mod), { parentWidth: 532, innerWidth: 390, dpr: 2 });
+  await narrow.Snes.start({ canvas: narrow.canvas, slug: 'x' }, new ArrayBuffer(8));
+  assert.equal(narrow.canvas.style.width, '100%');
+  assert.equal(narrow.canvas.style.aspectRatio, '256 / 224');
+
+  const zeroHost = makeEnv((mod) => () => Promise.resolve(mod), { parentWidth: 0 });
+  await zeroHost.Snes.start({ canvas: zeroHost.canvas, slug: 'x' }, new ArrayBuffer(8));
+  assert.ok(zeroHost.canvas.style.width.endsWith('px'));
+});
+
+function SnesWidth(env) {
+  return env.Snes.WIDTH;
+}
+
+test('setScaleMode applies native and integer caps, fit responds to orientationchange', async () => {
+  const env = makeEnv((mod) => () => Promise.resolve(mod), { parentWidth: 532, innerWidth: 1280, dpr: 1 });
+  const player = await env.Snes.start({ canvas: env.canvas, slug: 'x' }, new ArrayBuffer(8));
+  assert.equal(env.canvas.style.width, '512px');
+  player.setScaleMode(1, 4);
+  assert.equal(env.canvas.style.width, '256px');
+  player.setScaleMode('fit', 4);
+  assert.equal(env.canvas.style.width, '100%');
+  player.setScaleMode(3, 1);
+  assert.equal(env.canvas.style.width, '256px');
+  // Native cap disables responsive auto even when the viewport is narrow.
+  env.window.innerWidth = 390;
+  env.fire('orientationchange');
+  assert.equal(env.canvas.style.width, '256px');
+  player.setScaleMode('auto', 3);
+  env.fire('orientationchange');
+  assert.equal(env.canvas.style.width, '100%');
+  env.window.innerWidth = 1280;
+  player.setScaleMode(3, 3);
+  env.fire('resize');
+  assert.equal(env.canvas.style.width, '512px');
   player.destroy();
 });

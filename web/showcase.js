@@ -65,6 +65,13 @@
   const clipMedia = document.getElementById("clip-media");
   const romUpload = document.getElementById("rom-upload");
   const dropZone = document.getElementById("drop-zone");
+  const workspace = document.querySelector(".workspace");
+  const btnZoom = document.getElementById("btn-zoom");
+  const btnTheater = document.getElementById("btn-theater");
+
+  let zoomPref = "auto";
+  let theaterMode = false;
+  let touchPadMode = "auto";
 
   let binjgbModule = null;
   let emulator = null;
@@ -303,21 +310,87 @@
     return "none";
   }
 
+  // Pure canvas-fits: integer device-pixel scaling, or responsive fit when requested/narrow.
+  // Exposed on window for browser assertions; no DOM lookups here.
+  function computeCanvasFit(nativeW, nativeH, availCssWidth, dpr, maxScale, scaleMode, isNarrow, hasHost) {
+    const safeAvail = availCssWidth > 0 ? availCssWidth : nativeW;
+    const allowResponsiveAuto = maxScale === null || maxScale > 1;
+    const useResponsiveFit = Boolean(hasHost) && (
+      safeAvail < nativeW || scaleMode === "fit" || (scaleMode === "auto" && isNarrow && allowResponsiveAuto)
+    );
+    if (useResponsiveFit) {
+      return { useResponsiveFit: true, width: "100%", height: "auto", aspectRatio: nativeW + " / " + nativeH, scale: null };
+    }
+    const safeDpr = dpr > 0 ? dpr : 1;
+    const maxFitDev = Math.max(1, Math.floor((safeAvail * safeDpr) / nativeW));
+    const maxDev = maxScale != null ? Math.max(1, Math.floor(maxScale * safeDpr)) : maxFitDev;
+    const capDev = Math.min(maxFitDev, maxDev);
+    const reqDev = typeof scaleMode === "number" ? Math.max(1, Math.floor(scaleMode * safeDpr)) : capDev;
+    const scale = Math.max(1, Math.min(reqDev, capDev));
+    const cssWidth = (nativeW * scale) / safeDpr;
+    const cssHeight = (nativeH * scale) / safeDpr;
+    return { useResponsiveFit: false, width: cssWidth + "px", height: cssHeight + "px", aspectRatio: "", scale };
+  }
+
+  function getDisplayPolicy(sc) {
+    if (sc && sc.display_policy) return sc.display_policy;
+    const isTv = Boolean(sc && playerFor(sc) === "lakesnes");
+    return {
+      shell: isTv ? "tube_tv" : "handheld",
+      allow_zoom: true,
+      native_width: isTv ? 256 : 160,
+      native_height: isTv ? 224 : 144,
+      default_scale: 2,
+      max_integer_scale: isTv ? 3 : 4,
+    };
+  }
+
+  function syncZoomButton(policy) {
+    if (!btnZoom) return;
+    btnZoom.disabled = !policy.allow_zoom;
+    if (!policy.allow_zoom) btnZoom.textContent = "Zoom: Native (1x)";
+    else if (zoomPref === "fit") btnZoom.textContent = "Zoom: Fit";
+    else if (typeof zoomPref === "number") btnZoom.textContent = "Zoom: " + zoomPref + "x";
+    else btnZoom.textContent = "Zoom: Auto";
+  }
+
+  function fitGbCanvas() {
+    const policy = getDisplayPolicy(currentShowcase);
+    const maxScale = policy.allow_zoom ? policy.max_integer_scale : 1;
+    const mode = policy.allow_zoom ? zoomPref : 1;
+    const host = canvas.parentElement;
+    const avail = (host && host.clientWidth > 0) ? host.clientWidth : SCREEN_WIDTH;
+    const isNarrow = Boolean(window.innerWidth && window.innerWidth <= 640);
+    const fit = computeCanvasFit(SCREEN_WIDTH, SCREEN_HEIGHT, avail, window.devicePixelRatio || 1,
+      maxScale, mode, isNarrow, Boolean(host));
+    canvas.style.aspectRatio = fit.aspectRatio;
+    canvas.style.width = fit.width;
+    canvas.style.height = fit.height;
+  }
+
   // mode: "binjgb" | "lakesnes" | "none". `cgb` hides the DMG-only palette button for Game Boy Color ROMs.
-  function applyMode(mode, cgb) {
+  function applyMode(mode, cgb, sc = currentShowcase) {
+    const isBinjgb = mode === "binjgb";
     const isSnes = mode === "lakesnes";
     const isNone = mode === "none";
+    const policy = getDisplayPolicy(sc);
     playerMode = mode;
     snesMode = isSnes;
-    cgbMode = Boolean(cgb) && mode === "binjgb";
-    dmgShell.classList.toggle("hidden", mode !== "binjgb");
-    document.querySelector(".workspace").classList.toggle("snes-active", isSnes);
+    cgbMode = Boolean(cgb) && isBinjgb;
+    dmgShell.classList.toggle("hidden", !isBinjgb);
+    workspace.classList.toggle("snes-active", isSnes);
+    workspace.classList.toggle("theater-mode", Boolean(theaterMode) && !isNone);
     snesStage.classList.toggle("hidden", !isSnes);
     clipStage.classList.toggle("hidden", !isNone);
-    document.querySelectorAll(".gb-only").forEach((el) => el.classList.toggle("hidden", mode !== "binjgb"));
-    btnPalette.classList.toggle("hidden", mode !== "binjgb" || cgbMode);
-    for (const el of [btnAudio, btnPause, btnReset]) el.classList.toggle("hidden", isNone);
-    if (mode !== "binjgb") document.querySelectorAll("[data-btn].pressed").forEach((el) => el.classList.remove("pressed"));
+    document.querySelectorAll(".gb-only").forEach((el) => el.classList.toggle("hidden", !isBinjgb));
+    btnPalette.classList.toggle("hidden", !isBinjgb || cgbMode);
+    document.querySelectorAll(".snes-only").forEach((el) => el.classList.toggle("hidden", !isSnes));
+    for (const el of [btnAudio, btnPause, btnReset, btnZoom, btnTheater]) el.classList.toggle("hidden", isNone);
+    if (!policy.allow_zoom || (typeof zoomPref === "number" && zoomPref > policy.max_integer_scale)) zoomPref = "auto";
+    syncZoomButton(policy);
+    if (isBinjgb) fitGbCanvas();
+    else if (isSnes && snesPlayer) snesPlayer.fit();
+    if (!isBinjgb) document.querySelectorAll("[data-btn].pressed").forEach((el) => el.classList.remove("pressed"));
   }
 
   // Stage for targets with no browser core: the recorded QA clip (or contact sheet) and the ROM download.
@@ -365,16 +438,21 @@
       if (!resp.ok) throw new Error("ROM HTTP " + resp.status);
       const buf = await resp.arrayBuffer();
       if (token !== loadToken) return;
+      const policy = getDisplayPolicy(currentShowcase || sc);
       const player = await DmkSnes.start({
         canvas: snesCanvas,
         slug: sc.slug,
         getAudioContext: () => (audioEnabled ? audioCtx : null),
+        scaleMode: policy.allow_zoom ? zoomPref : 1,
+        maxScale: policy.allow_zoom ? policy.max_integer_scale : 1,
       }, buf);
       if (token !== loadToken) {
         player.destroy();
         return;
       }
       snesPlayer = player;
+      const livePolicy = getDisplayPolicy(currentShowcase || sc);
+      player.setScaleMode(livePolicy.allow_zoom ? zoomPref : 1, livePolicy.allow_zoom ? livePolicy.max_integer_scale : 1);
       btnPause.textContent = "Pause";
       setSnesOverlay("");
     } catch (err) {
@@ -414,6 +492,7 @@
     // Advance 1 frame immediately so the LCD shows pixels even before rAF settles
     emulator.runUntil(emulator.ticks + CPU_TICKS_PER_SECOND / 30);
     emulator.start();
+    fitGbCanvas();
     setOverlay("");
   }
 
@@ -433,12 +512,13 @@
     document.getElementById("meta-rom-badge").textContent =
       `${(sc.rom_bytes / 1024).toFixed(1)} KB / ${sc.max_rom_kb} KB`;
 
-    const counts = sc.summary.dispositions;
+    const summary = sc.summary || {};
+    const counts = summary.dispositions || {};
     document.getElementById("stat-strip").innerHTML = `
-      <span class="stat-pill stat-keep">Keep: ${counts.keep}</span>
-      <span class="stat-pill stat-compress">Compress: ${counts.compress}</span>
-      <span class="stat-pill stat-substitute">Substitute: ${counts.substitute}</span>
-      <span class="stat-pill stat-drop">Drop: ${counts.drop}</span>
+      <span class="stat-pill stat-keep">Keep: ${counts.keep ?? 0}</span>
+      <span class="stat-pill stat-compress">Compress: ${counts.compress ?? 0}</span>
+      <span class="stat-pill stat-substitute">Substitute: ${counts.substitute ?? 0}</span>
+      <span class="stat-pill stat-drop">Drop: ${counts.drop ?? 0}</span>
     `;
 
     renderCutSheetPanel(sc);
@@ -449,12 +529,13 @@
   function renderCutSheetPanel(sc) {
     const el = document.getElementById("panel-cutsheet");
     const actions = ["all", "keep", "compress", "substitute", "drop"];
+    const dispositions = sc.dispositions || [];
     const filtered = filterAction === "all"
-      ? sc.dispositions
-      : sc.dispositions.filter((d) => d.action === filterAction);
+      ? dispositions
+      : dispositions.filter((d) => d.action === filterAction);
 
     const chips = actions.map((a) => {
-      const label = a === "all" ? `All (${sc.dispositions.length})` : a.toUpperCase();
+      const label = a === "all" ? `All (${dispositions.length})` : a.toUpperCase();
       return `<button type="button" class="filter-chip ${filterAction === a ? "active" : ""}" data-filter="${a}">${label}</button>`;
     }).join("");
 
@@ -489,7 +570,7 @@
     const hw = sc.hardware || {};
     const disp = sc.display || {};
     const el = document.getElementById("panel-controls");
-    const rows = sc.controls.map((c) => {
+    const rows = (sc.controls || []).map((c) => {
       const kind = ["button", "key", "pointer", "text"].find((k) => c[k] !== undefined);
       const val = kind ? c[kind] : "—";
       return `
@@ -500,7 +581,7 @@
       </tr>
     `;
     }).join("");
-    const loopItems = sc.core_loop.map((s) => `<li>${escapeHtml(s)}</li>`).join("");
+    const loopItems = (sc.core_loop || []).map((s) => `<li>${escapeHtml(s)}</li>`).join("");
     const isTextGrid = disp.ui_paradigm === "text_grid" || disp.ui_paradigm === "block_form";
     const displayText = isTextGrid
       ? `${disp.columns ?? "?"}&times;${disp.rows ?? "?"} &middot; ${escapeHtml(disp.charset || "text")}`
@@ -769,14 +850,58 @@
 
   btnReset.addEventListener("click", resetCurrent);
 
+  function applyZoomOrTheater() {
+    const policy = getDisplayPolicy(currentShowcase);
+    if (snesPlayer) snesPlayer.setScaleMode(policy.allow_zoom ? zoomPref : 1, policy.allow_zoom ? policy.max_integer_scale : 1);
+    else fitGbCanvas();
+  }
+
+  btnZoom.addEventListener("click", () => {
+    if (playerMode === "none") return;
+    const policy = getDisplayPolicy(currentShowcase);
+    if (!policy.allow_zoom) return;
+    const cycle = ["auto", ...Array.from({ length: policy.max_integer_scale }, (_, i) => i + 1), "fit"];
+    const idx = cycle.indexOf(zoomPref);
+    zoomPref = cycle[(idx + 1) % cycle.length];
+    if (typeof zoomPref === "number" && zoomPref >= 3 && !theaterMode && window.innerWidth > 920) {
+      theaterMode = true;
+      workspace.classList.add("theater-mode");
+      btnTheater.textContent = "Theater: On";
+      btnTheater.setAttribute("aria-pressed", "true");
+    }
+    syncZoomButton(policy);
+    applyZoomOrTheater();
+  });
+
+  btnTheater.addEventListener("click", () => {
+    if (playerMode === "none") return;
+    const policy = getDisplayPolicy(currentShowcase);
+    theaterMode = !theaterMode;
+    if (!theaterMode && typeof zoomPref === "number" && zoomPref >= 3) zoomPref = "auto";
+    workspace.classList.toggle("theater-mode", theaterMode);
+    btnTheater.setAttribute("aria-pressed", String(theaterMode));
+    btnTheater.textContent = theaterMode ? "Theater: On" : "Theater: Off";
+    syncZoomButton(policy);
+    applyZoomOrTheater();
+  });
+
+  window.addEventListener("resize", () => {
+    if (playerMode === "binjgb") fitGbCanvas();
+    else if (playerMode === "lakesnes" && snesPlayer) snesPlayer.fit();
+  });
+  window.addEventListener("orientationchange", () => {
+    if (playerMode === "binjgb") fitGbCanvas();
+    else if (playerMode === "lakesnes" && snesPlayer) snesPlayer.fit();
+  });
+
   // Custom .gb upload & drag-drop
   async function loadUserRomFile(file) {
     const token = ++loadToken; // a newer switch (or upload) invalidates this read
     stopEmulator();
     currentRomBuffer = null;
-    applyMode("binjgb", /\.gbc$/i.test(file.name));
-    setSnesOverlay("");
     currentShowcase = null;
+    applyMode("binjgb", /\.gbc$/i.test(file.name), null);
+    setSnesOverlay("");
     btnHelpCard.classList.add("hidden");
     btnHelpCard.href = "#";
     cartTabsEl.querySelectorAll(".cart-btn").forEach((b) => b.classList.remove("active"));
@@ -834,9 +959,16 @@
         ready: Boolean(emulator || snesPlayer),
         gbButtons: [...heldButtons].sort(),
         snesKeyMask: snesPlayer ? snesPlayer.keyMask : 0,
+        shell: getDisplayPolicy(currentShowcase).shell,
+        allowZoom: Boolean(getDisplayPolicy(currentShowcase).allow_zoom),
+        zoom: zoomPref,
+        theater: theaterMode,
+        crt: "off",
+        touchPad: touchPadMode,
       };
     },
     selectShowcase,
+    computeCanvasFit,
     pressButton(name, ms = 120) {
       setVirtualButton(name, true);
       return new Promise((resolve) => {
