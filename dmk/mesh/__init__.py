@@ -28,6 +28,18 @@ and dmk_mesh metadata. Import ceilings are separate from baked budgets.
   0600. Set permissions on a separate copy for publication.
 """
 
+from .bake import (
+    BakeResult,
+    MeshBakeOptions,
+    MeshBudgetError,
+    bake_gouraud_ao,
+    bake_mesh,
+    build_median_cut_palette,
+    check_mesh,
+    quantize_positions,
+    quantize_texture,
+    render_dkc_spritesheet,
+)
 from .io import (
     BUILTIN_MESHES,
     MeshData,
@@ -58,9 +70,12 @@ from .presets import (
 )
 
 __all__ = [
-    "BUILTIN_MESHES", "DKC_PRESET", "N64_PRESET", "PRESETS", "PS1_PRESET",
+    "BUILTIN_MESHES", "BakeResult", "DKC_PRESET", "MeshBakeOptions",
+    "MeshBudgetError", "N64_PRESET", "PRESETS", "PS1_PRESET",
     "RGB", "RGBA8", "MeshData", "RetroMeshPreset", "TextureImage", "Vec2", "Vec3",
-    "build_lowpoly_crate", "build_retro_totem", "compute_texture_bytes", "compute_vertex_normals",
-    "decode_png_bytes", "get_preset", "load_mesh", "load_obj", "read_glb",
+    "bake_gouraud_ao", "bake_mesh", "build_lowpoly_crate", "build_median_cut_palette",
+    "build_retro_totem", "check_mesh", "compute_texture_bytes", "compute_vertex_normals",
+    "decode_png_bytes", "get_preset", "load_mesh", "load_obj", "quantize_positions",
+    "quantize_texture", "read_glb", "render_dkc_spritesheet",
     "snap_rgb555", "snap_rgb555_channel", "write_glb",
 ]
