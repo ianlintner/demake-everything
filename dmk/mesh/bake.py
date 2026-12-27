@@ -5,6 +5,7 @@ Y-up coordinates, CCW front faces and top-left glTF UVs.
 """
 from __future__ import annotations
 
+import importlib.util
 import math
 import re
 import shutil
@@ -80,8 +81,15 @@ class MeshBakeOptions:
                     raise ValueError("max_colors must be <= 256")
                 if name == "vertex_snap_bits" and value > 16:
                     raise ValueError("vertex_snap_bits must be <= 16")
-        if math.sqrt(_dot(self.light_dir, self.light_dir)) < 1e-9:
-            raise ValueError("light_dir must be non-zero")
+        if (len(self.light_dir) != 3
+                or not all(math.isfinite(float(v)) for v in self.light_dir)
+                or math.sqrt(_dot(self.light_dir, self.light_dir)) < 1e-9):
+            raise ValueError("light_dir must be a finite non-zero vector")
+        for name, color in (("ambient_sky", self.ambient_sky),
+                            ("ambient_ground", self.ambient_ground)):
+            if (len(color) != 3
+                    or not all(type(c) is int and 0 <= c <= 255 for c in color)):
+                raise ValueError(f"{name} must be three RGB bytes")
         if not _SYMBOL.fullmatch(self.symbol_prefix):
             raise ValueError(f"invalid symbol_prefix: {self.symbol_prefix!r}")
 
@@ -112,8 +120,9 @@ def quantize_positions(positions: Sequence[Vec3], snap_bits: int) -> list[Vec3]:
     steps = (1 << snap_bits) - 1
     out: list[Vec3] = []
     for p in positions:
-        snapped = tuple(round(((v - c) / half + 1.0) * .5 * steps) / steps * 2.0 - 1.0
-                        for v, c in zip(p, center))
+        normalized = tuple((v - c) / half for v, c in zip(p, center))
+        snapped = tuple(round((v + 1.0) * .5 * steps) / steps * 2.0 - 1.0
+                        for v in normalized)
         out.append(tuple(v * half + c for v, c in zip(snapped, center)))  # type: ignore[arg-type]
     return out
 
@@ -309,9 +318,13 @@ def render_dkc_spritesheet(mesh: MeshData, *, frame_size: int = 64,
                         tx = min(tex.width - 1, max(0, int(u * tex.width)))
                         ty = min(tex.height - 1, max(0, int(v * tex.height)))
                         albedo = tex.pixels[ty][tx]
-                    elif mesh.colors is not None:
-                        albedo = tuple(sum(w * mesh.colors[i][axis] for i, w in zip(ids, weights))
+                    if mesh.colors is not None:
+                        # COLOR_0 (baked Gouraud/AO) modulates the base albedo,
+                        # whether it came from the texture or defaults to white.
+                        vertex = tuple(sum(w * mesh.colors[i][axis]
+                                           for i, w in zip(ids, weights))
                                        for axis in range(3))
+                        albedo = tuple(round(albedo[c] * vertex[c] / 255.) for c in range(3))
                     ndl = max(0., _dot(n, key))
                     spec = max(0., _dot(n, half)) ** 24 * .65
                     rim = (1. - max(0., _dot(n, view))) ** 2.5 * .22
@@ -335,23 +348,38 @@ def render_dkc_spritesheet(mesh: MeshData, *, frame_size: int = 64,
                          bg_color=(0, 0, 0), sources=None)
 
 
+def _blender_command_builder():
+    """Load the bpy-free command builder from the optional Blender adapter."""
+    tool = REPO_ROOT / "tools" / "blender_retro_bake.py"
+    spec = importlib.util.spec_from_file_location("blender_retro_bake", tool)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.build_blender_command
+
+
 def _blender_bake(mesh: MeshData, options: MeshBakeOptions) -> MeshData:
     requested = options.blender_bin or "blender"
     found = shutil.which(requested)
     if found is None:
         candidate = Path(requested)
-        found = str(candidate) if candidate.is_file() else None
+        if candidate.is_file() and (candidate.stat().st_mode & 0o111):
+            found = str(candidate)
     if found is None:
         raise RuntimeError(f"Blender executable not found: {requested!r}")
+    max_tris = options.max_tris or PRESETS[options.preset].max_tris
+    if max_tris < 1:
+        raise ValueError("max_tris must be positive")
     with tempfile.TemporaryDirectory(prefix="dmk-mesh-blender-") as folder:
         tmp = Path(folder)
         source, dest = tmp / "in.glb", tmp / "out.glb"
         source.write_bytes(write_glb(mesh))
-        script = REPO_ROOT / "tools" / "blender_retro_bake.py"
-        command = [found, "--background", "--python", str(script), "--",
-                   "--in", str(source), "--out", str(dest),
-                   "--max-tris", str(options.max_tris or PRESETS[options.preset].max_tris)]
-        subprocess.run(command, check=True, capture_output=True)
+        command = _blender_command_builder()(found, source, dest, max_tris)
+        try:
+            subprocess.run(command, check=True, capture_output=True)
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError(f"Blender bake failed (exit {exc.returncode})") from exc
+        except OSError as exc:
+            raise RuntimeError(f"Blender could not be executed: {exc}") from exc
         if not dest.is_file():
             raise RuntimeError("Blender did not produce an output GLB")
         return load_mesh(dest)
@@ -422,7 +450,11 @@ def bake_mesh(mesh: MeshData, options: MeshBakeOptions | None = None) -> BakeRes
         fg_pixels = [buffers.rgb[y][x] for y in range(buffers.height)
                      for x in range(buffers.width) if buffers.materials[y][x] is not None]
         fg_colors = build_median_cut_palette(fg_pixels, 15)
-        pad = fg_colors[-1] if fg_colors else (24, 24, 24)
+        # Index 0 is reserved for the transparent background. Never let a
+        # foreground entry collide with it, or dark pixels quantize to alpha 0.
+        fg_colors = [color for color in fg_colors if color != (0, 0, 0)]
+        pad = next((color for color in reversed(fg_colors)
+                    if color != (0, 0, 0)), (24, 24, 24))
         fg_colors = (fg_colors + [pad] * 15)[:15]
         dkc_palette = PaletteSpec(name="dkc-snes-4bpp", colors=((0, 0, 0),) + tuple(fg_colors),
                                   transparent_index=0, max_on_screen=16)

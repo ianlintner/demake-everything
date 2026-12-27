@@ -5,7 +5,9 @@ import math
 import struct
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 from dmk import mesh as forge
 from dmk.art.palettes import rgb_to_bgr555
@@ -60,6 +62,13 @@ class TestHelpers(unittest.TestCase):
             with self.assertRaises(ValueError):
                 MeshBakeOptions(**kwargs)
         self.assertEqual(MeshBakeOptions(tex_size=32, max_colors=16).tex_size, 32)
+        for kwargs in ({"light_dir": (math.nan, 0, 0)},
+                       {"light_dir": (math.inf, 0, 0)},
+                       {"ambient_sky": (300, 0, 0)},
+                       {"ambient_ground": (0, -1, 0)},
+                       {"light_dir": (1, 0)}):
+            with self.assertRaises(ValueError):
+                MeshBakeOptions(**kwargs)
 
     def test_quantize_positions(self):
         pts = [(0., 0., 0.), (1., 2., 3.), (.5, -1., 2.)]
@@ -73,6 +82,25 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(quantize_positions([], 8), [])
         with self.assertRaises(ValueError):
             quantize_positions(pts, 2)
+        # Pin the exact spec formula: normalize into [-1, 1], level = round(
+        # (v + 1) * 0.5 * steps), de-normalize back to world scale.
+        sample = [(0., 0., 0.), (2., 0., 0.), (1., 3., 0.)]
+        for bits in (4, 8, 16):
+            steps = (1 << bits) - 1
+            half = 1.5  # max span 3 / 2
+            center = (1., 1.5, 0.)
+            expected = []
+            for p in sample:
+                snapped = tuple(round(((v - c) / half + 1.) * .5 * steps)
+                                / steps * 2. - 1.
+                                for v, c in zip(p, center))
+                expected.append(tuple(v * half + c for v, c in zip(snapped, center)))
+            self.assertEqual(quantize_positions(sample, bits), expected)
+        exact = quantize_positions(sample, 4)
+        for actual, expected in zip(exact, ((0.1, 0.0, 0.1), (1.9, 0.0, 0.1),
+                                            (1.1, 3.0, 0.1))):
+            for a, e in zip(actual, expected):
+                self.assertAlmostEqual(a, e, places=12)
 
     def test_gouraud_ao(self):
         positions = [(0., 0., 0.), (1., 0., 0.), (0., 1., 0.), (0., 0., 1.)]
@@ -155,6 +183,37 @@ class TestHelpers(unittest.TestCase):
                             .299 * view.rgb[y][x][0] + .587 * view.rgb[y][x][1]
                             + .114 * view.rgb[y][x][2]))
 
+    def test_rasterizer_applies_vertex_color_to_textured_mesh(self):
+        mesh = forge.load_mesh("builtin:retro_totem")
+        self.assertIsNotNone(mesh.texture)
+        colors = forge.bake_gouraud_ao(
+            mesh.positions, mesh.normals, mesh.indices,
+            light_dir=(0.5, 0.8, 0.3), ambient_sky=(200, 210, 230),
+            ambient_ground=(30, 30, 40))
+        shaded = replace(mesh, colors=colors)
+        self.assertIsNotNone(shaded.colors)
+        neutral = replace(mesh, colors=[(255, 255, 255, 255)] * mesh.vertex_count)
+        plain = render_dkc_spritesheet(neutral)
+        tinted = render_dkc_spritesheet(shaded)
+        self.assertEqual(tinted.foreground_count, plain.foreground_count)
+        differing = sum(tinted.rgb[y][x] != plain.rgb[y][x]
+                        for y in range(tinted.height) for x in range(tinted.width))
+        self.assertGreater(differing, 32)
+        neutral_colors = [(255, 255, 255, 255)] * mesh.vertex_count
+        untextured = replace(mesh, texture=None, colors=neutral_colors)
+        blue = render_dkc_spritesheet(replace(untextured,
+                                              colors=[(16, 64, 240, 255)] * mesh.vertex_count))
+        red = render_dkc_spritesheet(replace(untextured,
+                                             colors=[(240, 64, 16, 255)] * mesh.vertex_count))
+        self.assertGreater(blue.foreground_count, 0)
+        self.assertEqual(blue.foreground_count, red.foreground_count)
+        sample = next((x, y) for y in range(blue.height) for x in range(blue.width)
+                      if blue.materials[y][x] is not None)
+        self.assertGreater(blue.rgb[sample[1]][sample[0]][2],
+                           blue.rgb[sample[1]][sample[0]][0])
+        self.assertGreater(red.rgb[sample[1]][sample[0]][0],
+                           red.rgb[sample[1]][sample[0]][2])
+
 
 class TestBakes(unittest.TestCase):
     def check_snapped(self, mesh, mesh_after=None):
@@ -200,6 +259,49 @@ class TestBakes(unittest.TestCase):
                               max_colors=32)
         self.assertTrue(verified["ok"], verified["errors"])
         self.assertEqual(verified["tex_bytes"], result.report["tex_bytes"])
+
+    def test_clut_billing_boundaries(self):
+        from dmk.mesh import compute_texture_bytes
+        cases = ((16, 4, 2080), (17, 8, 4608),
+                 (16, 4, 8224), (17, 8, 16896), (256, 8, 16896))
+        for count, bpp, total in cases:
+            size = 64 if total < 8192 else 128
+            self.assertEqual(compute_texture_bytes(size, size, count), (bpp, total))
+        def ramp(count):
+            colors = [((i // 64) * 8, ((i // 8) % 8) * 8, (i % 8) * 8)
+                      for i in range(256)]
+            self.assertEqual(len({forge.snap_rgb555(c) for c in colors[:count]}), count)
+            return colors[:count]
+
+        for count, bpp, total in ((16, 4, 2080), (17, 8, 4608)):
+            palette = ramp(count)
+            rows = [[palette[i % count] for i in range(y * 64, y * 64 + 64)]
+                    for y in range(64)]
+            mesh = MeshData("clut", [(0, 0, 0), (1, 0, 0), (0, 1, 0)],
+                            [(0, 1, 0)] * 3, [(0, 0), (1, 0), (0, 1)],
+                            [(255, 255, 255, 255)] * 3, [(0, 1, 2)],
+                            TextureImage(64, 64, rows))
+            verified = check_mesh(mesh, preset="n64", max_colors=256)
+            self.assertEqual(verified["used_colors"], count)
+            self.assertEqual((verified["tex_bpp"], verified["tex_bytes"]), (bpp, total))
+            if count == 16:
+                self.assertTrue(verified["ok"], verified["errors"])
+            else:
+                self.assertFalse(verified["ok"])
+                self.assertTrue(any("exceeds limit" in e for e in verified["errors"]))
+        for count, total in ((17, 16896), (256, 16896)):
+            palette = ramp(count)
+            rows = [[palette[i % count] for i in range(y * 128, y * 128 + 128)]
+                    for y in range(128)]
+            mesh = MeshData("clut128", [(0, 0, 0), (1, 0, 0), (0, 1, 0)],
+                            [(0, 1, 0)] * 3, [(0, 0), (1, 0), (0, 1)],
+                            [(255, 255, 255, 255)] * 3, [(0, 1, 2)],
+                            TextureImage(128, 128, rows))
+            verified = check_mesh(mesh, preset="ps1", max_colors=256)
+            self.assertEqual(verified["used_colors"], count)
+            self.assertEqual(verified["tex_bytes"], total)
+            self.assertGreater(total, 16384)
+            self.assertFalse(verified["ok"])
 
     def test_n64_tmem_and_vertex_lighting(self):
         result = bake_mesh(forge.load_mesh("builtin:retro_totem"),
@@ -347,6 +449,21 @@ class TestDkcSnesBridge(unittest.TestCase):
         self.verify_pack(result)
         self.assertEqual(len(result.dkc_packed.used_colors), 16)
 
+    def test_dkc_dark_foreground_never_maps_to_transparent(self):
+        totem = forge.load_mesh("builtin:retro_totem")
+        dark = replace(totem, texture=None,
+                       colors=[(1, 1, 1, 255)] * totem.vertex_count)
+        result = bake_mesh(dark, MeshBakeOptions(preset="dkc", dither="none"))
+        self.verify_pack(result)
+        grid, palette = decode_4bpp(result.dkc_packed)
+        self.assertEqual(palette[0], (0, 0, 0))
+        self.assertTrue(all(color != (0, 0, 0) for color in palette[1:]))
+        buffers = result.dkc_buffers
+        assert buffers is not None
+        self.assertTrue(any(buffers.materials[y][x] is not None
+                            and grid[y][x] != 0
+                            for y in range(128) for x in range(256)))
+
 
 class TestBlenderAdapter(unittest.TestCase):
     @classmethod
@@ -371,6 +488,42 @@ class TestBlenderAdapter(unittest.TestCase):
             bake_mesh(forge.load_mesh("builtin:lowpoly_crate"),
                       MeshBakeOptions(use_blender=True,
                                       blender_bin="/nonexistent/blender-binary"))
+
+    def test_nonexecutable_file_rejected(self):
+        with tempfile.TemporaryDirectory(prefix="dmk-mesh-test-") as folder:
+            fake = Path(folder) / "blender"
+            fake.write_text("#!/bin/sh\nexit 0\n")
+            fake.chmod(0o644)
+            with self.assertRaisesRegex(RuntimeError, "Blender executable not found"):
+                bake_mesh(forge.load_mesh("builtin:lowpoly_crate"),
+                          MeshBakeOptions(use_blender=True, blender_bin=str(fake)))
+
+    def test_production_uses_shared_command_builder_and_wraps_errors(self):
+        from dmk.mesh import bake as bake_mod
+        crate = forge.load_mesh("builtin:lowpoly_crate")
+        with mock.patch.object(bake_mod, "_blender_command_builder",
+                               return_value=self.module.build_blender_command) as builder, \
+             mock.patch.object(bake_mod.shutil, "which", return_value="blender"), \
+             mock.patch.object(bake_mod.subprocess, "run",
+                               side_effect=bake_mod.subprocess.CalledProcessError(3, "blender")):
+            with self.assertRaisesRegex(RuntimeError, "Blender bake failed"):
+                bake_mesh(crate, MeshBakeOptions(use_blender=True,
+                                                  blender_bin="blender", max_tris=12))
+        builder.assert_called_once()
+        command = builder.return_value
+        self.assertIs(command, self.module.build_blender_command)
+        with mock.patch.object(bake_mod, "_blender_command_builder",
+                               return_value=self.module.build_blender_command), \
+             mock.patch.object(bake_mod.shutil, "which", return_value="blender"), \
+             mock.patch.object(bake_mod.subprocess, "run", side_effect=OSError("nope")):
+            with self.assertRaisesRegex(RuntimeError, "Blender could not be executed"):
+                bake_mesh(crate, MeshBakeOptions(use_blender=True, blender_bin="blender"))
+
+    def test_max_tris_validation_reaches_blender(self):
+        # The option validator rejects non-positive budgets before any
+        # subprocess is spawned, so no invalid argv can reach Blender.
+        with self.assertRaises(ValueError):
+            MeshBakeOptions(use_blender=True, blender_bin="blender", max_tris=0)
 
 
 if __name__ == "__main__":
