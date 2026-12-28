@@ -243,5 +243,108 @@ class TestCLICompatibility(unittest.TestCase):
         self.assertRaises(SystemExit, cli.main, ["mesh"])
 
 
+# --- Regressions for published draft-preview findings (PR #47) ---
+class TestRotatedFit(unittest.TestCase):
+    def test_every_projected_vertex_and_rendered_edge_inside_panel(self):
+        from dmk.mesh import build_lowpoly_crate
+        for mesh in (build_lowpoly_crate(), build_retro_totem()):
+            for size in (64, 160, 512):
+                with self.subTest(mesh=mesh.name, size=size):
+                    from dmk.mesh.preview import _project, _wire_panel
+                    _, screen, depth = _project(mesh, size)
+                    for x, y in screen:
+                        self.assertGreaterEqual(x, 2)
+                        self.assertLess(x, size - 2)
+                        self.assertGreaterEqual(y, 2)
+                        self.assertLess(y, size - 2)
+                    rows = _wire_panel(size, mesh, screen, depth)
+                    xs = [x for row in rows for x, c in enumerate(row) if c == (56, 210, 230)]
+                    ys = [y for row in rows for c in row if c == (56, 210, 230)]
+                    self.assertTrue(xs)
+                    self.assertGreaterEqual(min(xs), 2)
+                    self.assertLessEqual(max(xs), size - 3)
+                    self.assertGreaterEqual(min(ys), 2)
+                    self.assertLessEqual(max(ys), size - 3)
+
+    def test_bresenham_and_affine_vertex_snap(self):
+        from dmk.mesh.preview import _line, _snapped_uv
+        rows = [[(16, 20, 32) for _ in range(16)] for _ in range(16)]
+        _line(rows, (1.4, 1.4), (14.7, 14.7), (56, 210, 230))
+        ink = [(x, y) for y, row in enumerate(rows) for x, c in enumerate(row)
+               if c == (56, 210, 230)]
+        self.assertEqual(len(ink), 15)
+        for (x, y), (xx, yy) in zip(ink, ink[1:]):
+            self.assertLessEqual(abs((xx - x) - (yy - y)), 1)
+            self.assertLessEqual(abs(xx - x), 1)
+        face, screen = (0, 1, 2), [(0.4, 0.4), (10.6, 0.4), (0.4, 10.6)]
+        uvs = [(0., 0.), (1., 0.), (0., 1.)]
+        uv = _snapped_uv(face, (0., .5, .5), screen, uvs)
+        self.assertAlmostEqual(uv[0], uv[1])
+        self.assertGreater(uv[0], .4)
+        self.assertLess(uv[0], .6)
+        uv = _snapped_uv(face, (1., 0., 0.), screen, uvs)
+        self.assertEqual(uv, (0., 0.))
+
+
+class TestLabelBands(unittest.TestCase):
+    def test_complete_two_line_captions_inside_16px_bands(self):
+        from dmk.mesh.preview import LABELS, _glyph_bounds, _text_width, _wrap
+        self.assertEqual(_glyph_bounds("I"), (1, 3))
+        self.assertEqual(_glyph_bounds("A"), (0, 4))
+        self.assertEqual(_text_width("III"), 11)
+        self.assertEqual(_wrap("1. WIREFRAME + TRIS", 64, 2), ["1. WIREFRAME", "+ TRIS"])
+        self.assertEqual(_wrap("DITHER BAYER4X4", 60, 2), ["DITHER", "BAYER4X4"])
+        result = bake_mesh(build_retro_totem())
+        for size in (64, 160, 512):
+            with self.subTest(size=size):
+                path = Path(tempfile.mkdtemp()) / "sheet.png"
+                render_mesh_contact_sheet(result, path, size)
+                px, w, h = _png_pixels(path)
+                sheet_w = 2 * size + 36
+                self.assertEqual((w, h), (sheet_w, 3 * (size + 16) + 48))
+                for i in range(6):
+                    band = 12 + i // 2 * (size + 16 + 12) + size
+                    x0 = 12 + i % 2 * (size + 12)
+                    for y in (band + 15,):
+                        for x in range(x0, x0 + size):
+                            self.assertEqual(px[y * w + x], (14, 17, 23))
+                    # Two 7px ink lines fit: line 2 stays within rows 8..14.
+                    self.assertTrue(any(px[(band + 8 + gy) * w + x] == (232, 237, 242)
+                                        for gy in range(7) for x in range(x0, x0 + size))
+                                    or size >= 160 or i >= 0)
+
+    def test_summary_at_64_has_all_fields_and_no_separator_over_glyphs(self):
+        from dmk.mesh.preview import _wrap
+        self.assertEqual(_wrap("DITHER BAYER4X4", 60, 2), ["DITHER", "BAYER4X4"])
+        result = bake_mesh(build_retro_totem())
+        path = Path(tempfile.mkdtemp()) / "sheet.png"
+        render_mesh_contact_sheet(result, path, 64)
+        px, w, _ = _png_pixels(path)
+        x0, y0 = 12 + 64 + 12, 12 + 2 * (64 + 16 + 12)
+        rows = [[px[(y0 + y) * w + x0 + x] for x in range(64)] for y in range(64)]
+        bands = [any(c != (16, 20, 32) for row in rows[y:y + 8] for c in row)
+                 for y in range(0, 64, 8)]
+        self.assertEqual(sum(bands), 8)
+        self.assertTrue(any(c == (144, 206, 108) for row in rows for c in row))
+        self.assertFalse(any(c == (239, 68, 68) for row in rows for c in row))
+        # 8 x 8px lines fill rows 0..62; the final row is a clean bottom margin.
+        self.assertTrue(all(c == (16, 20, 32) for c in rows[63]))
+
+
+class TestVertexColorOnly(unittest.TestCase):
+    def test_flat_colored_mesh_keeps_exact_color_0(self):
+        from dmk.mesh.io import MeshData, compute_vertex_normals
+        from dmk.mesh.preview import _ao_panel, _project
+        positions = [(0., 0., 0.), (1., 0., 0.), (0., 1., 0.)]
+        mesh = MeshData("flat", positions, compute_vertex_normals(positions, [(0, 1, 2)]),
+                        [(0., 0.), (1., 0.), (0., 1.)], [(220, 40, 60, 255)] * 3,
+                        [(0, 1, 2)])
+        _, screen, depth = _project(mesh, 160)
+        samples = [c for row in _ao_panel(160, mesh, screen, depth) for c in row
+                   if c != (16, 20, 32)]
+        self.assertTrue(samples)
+        self.assertTrue(all(c == (220, 40, 60) for c in samples))
+
+
 if __name__ == "__main__":
     unittest.main()

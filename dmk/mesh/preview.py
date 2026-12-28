@@ -29,64 +29,100 @@ def _clamp(value: float) -> int:
     return max(0, min(255, int(value)))
 
 
-def _glyph_width(ch: str) -> int:
+def _glyph_bounds(ch: str) -> tuple[int, int]:
+    """Inclusive left/right ink columns of a 5x7 glyph (both margins trimmed)."""
     rows = FONT_5X7.get(ch, FONT_5X7[" "])
-    cols = [any(row[x] == "#" for row in rows) for x in range(5)]
-    return max((x + 1 for x, filled in enumerate(cols) if filled), default=0)
+    filled = [x for x in range(5) if any(row[x] == "#" for row in rows)]
+    return (filled[0], filled[-1]) if filled else (0, -1)
+
+
+def _text_width(text: str) -> int:
+    if not text:
+        return 0
+    bounds = [_glyph_bounds(c) for c in text]
+    total = 0
+    for i, (left, right) in enumerate(bounds):
+        if right < left:
+            total += 1
+            continue
+        total += right - left + 1
+        if i:
+            # Gap between consecutive glyph ink columns: 1px minimum advance.
+            prev_right = bounds[i - 1][1]
+            total += max(1, left - prev_right)
+    return total
+
+
+def _wrap(text: str, width: int, max_lines: int) -> list[str]:
+    """Word-wrap on real whitespace; no glyph compression (space is ink-free)."""
+    lines: list[str] = []
+    line = ""
+    for word in text.split():
+        candidate = f"{line} {word}" if line else word
+        if _text_width(candidate) <= width or not line:
+            line = candidate
+        else:
+            lines.append(line)
+            line = word
+    lines.append(line)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+    return lines
 
 
 def _label(rows: list[list[RGB]], label: str, x0: int, y0: int, width: int,
-           colour: RGB = FG, nowrap: bool = False) -> None:
-    """Draw a label in up to two 7px lines, trimming blank glyph columns."""
-    words, line = label.split(), ""
-    lines: list[str] = []
-    if nowrap:
-        lines = [label]
-    else:
-        for word in words:
-            candidate = f"{line} {word}" if line else word
-            if sum(_glyph_width(c) + 1 for c in candidate) - 1 > width and line:
-                lines.append(line)
-                line = word
-            else:
-                line = candidate
-        lines.append(line)
-    for row, text in enumerate(lines[:2]):
-        widths = [_glyph_width(c) for c in text]
-        total = sum(w + 1 for w in widths) - 1
-        factor = min(1., width / total) if total else 1.
+           colour: RGB = FG, max_lines: int = 2) -> None:
+    """Draw up to two intact 7px lines inside 16px bands; never compress glyphs."""
+    for row, text in enumerate(_wrap(label.upper(), width, max_lines)):
+        base_y = y0 + row * 8
+        if base_y + 7 > len(rows):
+            break
         pos = 0
-        for ch, gw in zip(text, widths):
-            pattern = FONT_5X7.get(ch, FONT_5X7[" "])
-            for gx in range(gw):
-                if any(pattern[gy][gx] == "#" for gy in range(7)):
-                    px = x0 + round((pos + gx) * factor)
-                    for gy in range(7):
-                        if pattern[gy][gx] == "#":
-                            py = y0 + row * 8 + gy
-                            if py < len(rows) and px < width + x0:
-                                rows[py][px] = colour
-            pos += gw + 1
+        for i, ch in enumerate(text):
+            left, right = _glyph_bounds(ch)
+            if right < left:
+                pos += 1
+                continue
+            pattern = FONT_5X7[ch]
+            if i:
+                prev_right = _glyph_bounds(text[i - 1])[1]
+                pos += max(1, left - prev_right)
+            for gx in range(left, right + 1):
+                px = x0 + pos + gx - left
+                if px >= x0 + width:
+                    break
+                for gy in range(7):
+                    if pattern[gy][gx] == "#":
+                        rows[base_y + gy][px] = colour
+            pos += right - left + 1
 
 
 def _project(mesh: MeshData, size: int) -> tuple[list[tuple[float, float, float]],
                                                  list[tuple[float, float]], list[float]]:
+    """Fit the ROTATED projected XY bounds in one aspect-preserving scale."""
     lo, hi = mesh.bounds()
     center = tuple((a + b) * .5 for a, b in zip(lo, hi))
-    radius = max(max(b - a for a, b in zip(lo, hi)), 1e-6) * .5
     yaw, pitch = math.radians(35), math.radians(20)
     cy, sy, cp, sp = math.cos(yaw), math.sin(yaw), math.cos(pitch), math.sin(pitch)
-    scale = (size - 8) * .5 / radius
-    points, screen, depth = [], [], []
+    points: list[tuple[float, float, float]] = []
     for p in mesh.positions:
         x, y, z = (v - c for v, c in zip(p, center))
         rx = x * cy + z * sy
         rz = z * cy - x * sy
         ry = y * cp - rz * sp
-        rz = y * sp + rz * cp
-        points.append((rx, ry, rz))
-        screen.append((size * .5 + rx * scale, size * .5 - ry * scale))
-        depth.append(rz)
+        points.append((rx, y * sp + rz * cp, ry))
+    xs = [p[0] for p in points]
+    ys = [p[2] for p in points]
+    span_x = max(max(xs) - min(xs), 1e-6)
+    span_y = max(max(ys) - min(ys), 1e-6)
+    inset = 4
+    usable = max(1, size - 2 * inset)
+    scale = usable / max(span_x, span_y)
+    draw_w, draw_h = span_x * scale, span_y * scale
+    ox = (size - draw_w) * .5 - min(xs) * scale
+    oy = (size - draw_h) * .5 + max(ys) * scale
+    screen = [(ox + rx * scale, oy - ry * scale) for rx, _, ry in points]
+    depth = [p[1] for p in points]
     return points, screen, depth
 
 
@@ -123,14 +159,26 @@ def _raster(size: int, mesh: MeshData, screen: list[tuple[float, float]],
 
 def _line(rows: list[list[RGB]], p: tuple[float, float], q: tuple[float, float],
           colour: RGB) -> None:
-    x0, y0 = round(p[0]), round(p[1])
+    """Integer Bresenham between rounded (integer-snapped) screen vertices."""
+    x, y = round(p[0]), round(p[1])
     x1, y1 = round(q[0]), round(q[1])
-    steps = max(abs(x1 - x0), abs(y1 - y0))
-    for i in range(steps + 1):
-        x = round(x0 + (x1 - x0) * i / max(steps, 1))
-        y = round(y0 + (y1 - y0) * i / max(steps, 1))
-        if 0 <= x < len(rows[0]) and 0 <= y < len(rows):
+    dx, dy = abs(x1 - x), abs(y1 - y)
+    sx = 1 if x < x1 else -1
+    sy = 1 if y < y1 else -1
+    err = dx - dy
+    height, width = len(rows), len(rows[0])
+    while True:
+        if 0 <= x < width and 0 <= y < height:
             rows[y][x] = colour
+        if x == x1 and y == y1:
+            break
+        e2 = 2 * err
+        if e2 > -dy:
+            err -= dy
+            x += sx
+        if e2 < dx:
+            err += dx
+            y += sy
 
 
 def _wire_panel(size: int, mesh: MeshData, screen, depth) -> list[list[RGB]]:
@@ -156,15 +204,13 @@ def _normal_panel(size: int, mesh: MeshData, screen, depth) -> list[list[RGB]]:
 
 
 def _ao_panel(size: int, mesh: MeshData, screen, depth) -> list[list[RGB]]:
+    """Interpolated COLOR_0 only: no second depth-based darkening factor."""
     colors = mesh.colors or [(255, 255, 255, 255)] * mesh.vertex_count
-    hi, lo = max(depth), min(depth)
-    span = max(hi - lo, 1e-6)
 
     def shade(face, weights):
-        z = sum(w * depth[i] for w, i in zip(weights, face))
-        # Cheap ambient occlusion: recessed (farther) faces receive less light.
-        ao = .55 + .45 * (hi - z) / span
-        return tuple(_clamp(sum(w * colors[i][axis] for w, i in zip(weights, face)) * ao)
+        total = sum(weights) or 1.
+        return tuple(round(sum(w / total * colors[i][axis]
+                               for w, i in zip(weights, face)))
                      for axis in range(3))
     return _raster(size, mesh, screen, depth, shade)
 
@@ -173,6 +219,26 @@ def _sample(texture: TextureImage, u: float, v: float) -> RGB:
     x = int(u * texture.width) % texture.width
     y = int(v * texture.height) % texture.height
     return texture.pixels[y][x]
+
+
+def _snapped_uv(face, weights, screen, uvs) -> tuple[float, float]:
+    """Interpolate UVs using integer-snapped screen vertices (affine presets)."""
+    a, b, c = face
+    ax, ay = round(screen[a][0]), round(screen[a][1])
+    bx, by = round(screen[b][0]), round(screen[b][1])
+    cx, cy = round(screen[c][0]), round(screen[c][1])
+    px = sum(w * screen[i][0] for w, i in zip(weights, face))
+    py = sum(w * screen[i][1] for w, i in zip(weights, face))
+    # Quantize the sampled pixel to the same integer lattice as the snapped vertices.
+    px, py = round(px), round(py)
+    det = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+    if abs(det) < 1e-9:
+        return (sum(w * uvs[i][0] for w, i in zip(weights, face)),
+                sum(w * uvs[i][1] for w, i in zip(weights, face)))
+    fv = ((py - ay) * (bx - ax) - (px - ax) * (by - ay)) / det
+    fw = ((px - ax) * (cy - ay) - (py - ay) * (cx - ax)) / det
+    return (uvs[a][0] * (1 - fv - fw) + uvs[b][0] * fv + uvs[c][0] * fw,
+            uvs[a][1] * (1 - fv - fw) + uvs[b][1] * fv + uvs[c][1] * fw)
 
 
 def _retro_panel(size: int, result: BakeResult, screen, depth) -> list[list[RGB]]:
@@ -204,8 +270,9 @@ def _retro_panel(size: int, result: BakeResult, screen, depth) -> list[list[RGB]
             u = sum(w * mesh.uvs[i][0] for w, i in zip(weights, face))
             v = sum(w * mesh.uvs[i][1] for w, i in zip(weights, face))
             if result.preset.affine_uv:
-                u = math.floor(u * texture.width) / texture.width
-                v = math.floor(v * texture.height) / texture.height
+                # PS1/N64 affine mapping: snap the triangle's screen vertices to
+                # integers and resample UVs on that integer lattice (not UV flooring).
+                u, v = _snapped_uv(face, weights, screen, mesh.uvs)
             base = _sample(texture, u, v)
         return tuple(_clamp(c * channel) for c, channel in zip(base, lit))
     return _raster(size, mesh, screen, depth, shade)
@@ -238,20 +305,28 @@ def _summary_panel(size: int, result: BakeResult) -> list[list[RGB]]:
     dkc = rep.get("dkc_snes") or {}
     fields = [
         f"PRESET {rep.get('preset', '?')}",
-        f"TRIS {rep.get('tris', 0)}/{rep.get('max_tris', 0)}",
+        (f"TRIS {rep.get('tris', 0)}" if size < 128 else
+         f"TRIS {rep.get('tris', 0)}/{rep.get('max_tris', 0)}"),
         f"TEX {rep.get('tex_width', 0)}x{rep.get('tex_height', 0)}",
         f"TMEM {rep.get('tex_bytes', 0)}B",
         f"COLORS {rep.get('used_colors', 0)}",
         f"DITHER {rep.get('dither', '?')}",
-        f"CHR {dkc.get('chr_bytes', 0)}B",
-        f"STATUS: {'PASS' if rep.get('ok') else 'FAIL'}",
     ]
+    if size >= 128:
+        fields.append(f"CHR {dkc.get('chr_bytes', 0)}B")
+    fields.append(f"STATUS: {'PASS' if rep.get('ok') else 'FAIL'}")
     step = 8 if size < 128 else 16
-    for i, text in enumerate(fields):
+    text_x, text_w = (1, size - 2) if size < 128 else (2, size - 4)
+    lines: list[str] = []
+    for field in fields:
+        lines.extend(_wrap(field.upper(), text_w, 8 - len(lines)))
+    for i, text in enumerate(lines[:8]):
         colour = (GREEN if rep.get("ok") else RED) if text.startswith("STATUS") else FG
-        _label(rows, text.upper(), 2, i * step, size - 4, colour, nowrap=True)
-        if i * step + 7 < size:
-            rows[i * step + 7] = [(24, 30, 44) for _ in range(size)]
+        _label(rows, text, text_x, i * step, text_w, colour)
+        # Separators live only in blank rows below a full 7px glyph band.
+        sep = i * step + 7
+        if sep + 7 < size and i + 1 < len(lines) and not lines[i + 1]:
+            rows[sep] = [(24, 30, 44) for _ in range(size)]
     if not rep.get("ok"):
         for y in range(size - 3, size):
             for x in range(size):
@@ -283,7 +358,7 @@ def render_mesh_contact_sheet(result: BakeResult, out_path: Path,
         y0 = PAD + (i // 2) * (panel_size + LABEL_H + PAD)
         for y, row in enumerate(panel):
             rows[y0 + y][x0:x0 + panel_size] = row
-        _label(rows, LABELS[i], x0, y0 + panel_size + 3, panel_size)
+        _label(rows, LABELS[i], x0, y0 + panel_size, panel_size)
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_path.with_name(f".{out_path.name}.tmp.{os.getpid()}")
