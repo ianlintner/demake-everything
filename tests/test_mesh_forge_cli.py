@@ -12,6 +12,11 @@ from dmk import cli
 import dmk.mesh.io as mesh_io
 from dmk.mesh import (BakeResult, MeshBakeOptions, bake_mesh, build_retro_totem, get_preset,
                       render_mesh_contact_sheet, write_glb)
+from dmk.mesh.io import MeshData, TextureImage, compute_vertex_normals
+from dmk.mesh.preview import (
+    _albedo_panel, _ao_panel, _glyph, _glyph_bounds, _label, _line, _normal_panel, _project,
+    _retro_panel, _sample, _sample_3point, _summary_panel, _text_width, _wire_panel, _wrap,
+)
 from dmk.rules.profiles import _png_pixels
 PRESETS = ("ps1", "n64", "dkc")
 DKC_FILES = {"tiles.chr", "tilemap.bin", "palette.pal", "art_assets.h", "spritesheet.png"}
@@ -159,8 +164,8 @@ class TestMeshPreview(unittest.TestCase):
     def test_dkc_preview_uses_packed_pixels(self):
         result = bake_mesh(build_retro_totem(), MeshBakeOptions(preset="dkc"))
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "dkc.png"
-            render_mesh_contact_sheet(result, path, 64)
+            path = Path(tmp) / "nested" / "dkc.png"
+            self.assertEqual(render_mesh_contact_sheet(result, str(path), 64), path)
             pixels, width, height = _png_pixels(path)
             self.assertEqual((width, height), (164, 288))
             source = set(tuple(px) for row in result.dkc_packed.quantized_rgb for px in row)
@@ -209,7 +214,6 @@ class TestRotatedFit(unittest.TestCase):
         for mesh in (build_lowpoly_crate(), build_retro_totem()):
             for size in (64, 160, 512):
                 with self.subTest(mesh=mesh.name, size=size):
-                    from dmk.mesh.preview import _project, _wire_panel
                     _, screen, depth = _project(mesh, size)
                     for x, y in screen:
                         self.assertGreaterEqual(x, 2)
@@ -225,9 +229,6 @@ class TestRotatedFit(unittest.TestCase):
                     self.assertGreaterEqual(min(ys), 2)
                     self.assertLessEqual(max(ys), size - 3)
     def test_ps1_snaps_screen_geometry_before_rasterising(self):
-        from dmk.mesh.preview import _retro_panel
-        from dmk.mesh.io import MeshData, compute_vertex_normals
-        from dmk.mesh.io import TextureImage
         white = TextureImage(64, 64, [[(255, 255, 255)] * 64 for _ in range(64)])
         pos = [(0., 0., 0.), (1., 0., 0.), (0., 0., 1.)]
         mesh = MeshData("tri", pos, compute_vertex_normals(pos, [(0, 1, 2)]), [(0., 0.), (1., 0.), (0., 1.)], [(198, 206, 222, 255)] * 3, [(0, 1, 2)], white)
@@ -250,7 +251,6 @@ class TestRotatedFit(unittest.TestCase):
         self.assertTrue(all(all(v >= 254 for v in c) for c in ink))
 class TestLabelBands(unittest.TestCase):
     def test_complete_two_line_captions_inside_16px_bands(self):
-        from dmk.mesh.preview import LABELS, _glyph_bounds, _text_width, _wrap
         self.assertEqual(_glyph_bounds("I"), (1, 3))
         self.assertEqual(_glyph_bounds("A"), (0, 4))
         self.assertEqual(_text_width("III"), 11)
@@ -280,7 +280,6 @@ class TestLabelBands(unittest.TestCase):
                                         for x in range(x0, x0 + size)),
                                     f"missing caption ink for label {i} at size {size}")
     def test_summary_at_64_has_all_fields_and_no_separator_over_glyphs(self):
-        from dmk.mesh.preview import _wrap
         self.assertEqual(_wrap("DITHER BAYER4X4", 60, 2), ["DITHER", "BAYER4X4"])
         result = bake_mesh(build_retro_totem())
         path = Path(tempfile.mkdtemp()) / "sheet.png"
@@ -296,8 +295,6 @@ class TestLabelBands(unittest.TestCase):
         # 8 x 8px lines fill rows 0..62; the final row is a clean bottom margin.
         self.assertTrue(all(c == (16, 20, 32) for c in rows[63]))
     def test_n64_uses_3point_filter_and_ps1_uses_nearest(self):
-        from dmk.mesh.preview import _sample, _sample_3point
-        from dmk.mesh.io import TextureImage
         tex = TextureImage(2, 2, [[(0, 0, 0), (90, 90, 90)], [(180, 180, 180), (240, 240, 240)]])
         self.assertEqual(_sample(tex, .1, .1), (0, 0, 0))
         # Half-texel sampling: texel centres are exact, off-centres interpolate.
@@ -310,7 +307,6 @@ class TestLabelBands(unittest.TestCase):
         self.assertEqual(bake_mesh(build_retro_totem()).preset.filter_mode, "nearest")
         self.assertEqual(bake_mesh(build_retro_totem(), MeshBakeOptions(preset="n64")).preset.filter_mode, "n64_3point")
     def test_summary_status_guard_rejects_unfittable_field(self):
-        from dmk.mesh.preview import _summary_panel
         result = bake_mesh(build_retro_totem())
         original = result.report["preset"]
         result.report["preset"] = "X" * 200
@@ -318,14 +314,12 @@ class TestLabelBands(unittest.TestCase):
             _summary_panel(64, result)
         result.report["preset"] = original
     def test_missing_question_mark_glyph_renders_visibly(self):
-        from dmk.mesh.preview import _glyph, _glyph_bounds, _label
         self.assertTrue(any("#" in row for row in _glyph("?")))
         self.assertGreater(_glyph_bounds("?")[1], _glyph_bounds("?")[0])
         rows = [[(16, 20, 32) for _ in range(16)] for _ in range(8)]
         _label(rows, "?", 0, 0, 16)
         self.assertIn((232, 237, 242), [c for row in rows for c in row])
     def test_separator_drawn_in_gap_without_covering_glyphs(self):
-        from dmk.mesh.preview import _summary_panel
         result = bake_mesh(build_retro_totem())
         rows = _summary_panel(64, result)
         gaps = [rows[i * 8 + 7] for i in range(7)]
@@ -336,7 +330,6 @@ class TestLabelBands(unittest.TestCase):
                 if y < 64:
                     self.assertNotIn((24, 30, 44), rows[y])
     def test_wireframe_uses_integer_bresenham(self):
-        from dmk.mesh.preview import _line
         rows = [[(16, 20, 32) for _ in range(16)] for _ in range(16)]
         _line(rows, (1.4, 1.4), (14.7, 14.7), (56, 210, 230))
         ink = [(x, y) for y, row in enumerate(rows) for x, c in enumerate(row)
@@ -347,8 +340,6 @@ class TestLabelBands(unittest.TestCase):
             self.assertLessEqual(abs(xx - x), 1)
 class TestVertexColorOnly(unittest.TestCase):
     def test_flat_colored_mesh_keeps_exact_color_0(self):
-        from dmk.mesh.io import MeshData, compute_vertex_normals
-        from dmk.mesh.preview import _ao_panel, _project
         positions = [(0., 0., 0.), (1., 0., 0.), (0., 1., 0.)]
         mesh = MeshData("flat", positions, compute_vertex_normals(positions, [(0, 1, 2)]), [(0., 0.), (1., 0.), (0., 1.)], [(220, 40, 60, 255)] * 3, [(0, 1, 2)])
         _, screen, depth = _project(mesh, 160)
@@ -357,7 +348,6 @@ class TestVertexColorOnly(unittest.TestCase):
         self.assertTrue(samples)
         self.assertTrue(all(c == (220, 40, 60) for c in samples))
     def test_failure_status_keeps_red_glyphs_at_small_sizes(self):
-        from dmk.mesh.preview import _summary_panel
         original = bake_mesh(build_retro_totem())
         failed = replace(original, report={**original.report, "ok": False})
         for size in (64, 65, 66):
@@ -372,7 +362,6 @@ class TestVertexColorOnly(unittest.TestCase):
                 self.assertTrue(sum(c == (239, 68, 68) for row in rows for c in row) >= 20)
                 self.assertEqual(rows[size - 1], [(16, 20, 32)] * size)
                 # Red ink matches the real font glyphs, not a decorative bar.
-                from dmk.mesh.preview import _label
                 expected = [[(16, 20, 32)] * size for _ in range(size)]
                 _label(expected, "STATUS: FAIL", 1, 56, size - 2, (239, 68, 68))
                 self.assertEqual([[c for c in row if c == (239, 68, 68)]
@@ -381,8 +370,6 @@ class TestVertexColorOnly(unittest.TestCase):
                                   for row in expected[56:63]])
 class TestReviewRegressions(unittest.TestCase):
     def test_front_face_wins_depth_test(self):
-        from dmk.mesh.io import MeshData
-        from dmk.mesh.preview import _ao_panel, _normal_panel, _retro_panel
         pos = [(10., 10., 0.), (50., 10., 0.), (10., 50., 0.)] * 2
         mesh = MeshData("overlap", pos, [(0., 0., 1.)] * 3 + [(1., 0., 0.)] * 3, [(0., 0.)] * 6, [(255, 0, 0, 255)] * 3 + [(0, 0, 255, 255)] * 3, [(0, 1, 2), (3, 4, 5)])
         screen = [(10., 10.), (50., 10.), (10., 50.)] * 2
@@ -398,8 +385,6 @@ class TestReviewRegressions(unittest.TestCase):
                             for row in _retro_panel(64, result, screen, depth)))
         self.assertEqual(_ao_panel(64, mesh, screen, depth)[0][0], (16, 20, 32))
     def test_subunit_mesh_still_fills_panel(self):
-        from dmk.mesh.io import MeshData, compute_vertex_normals
-        from dmk.mesh.preview import _project, _wire_panel
         k = 1e-10
         pos = [(0., 0., 0.), (k, 0., 0.), (0., k, 0.)]
         mesh = MeshData("tiny", pos, compute_vertex_normals(pos, [(0, 1, 2)]), [(0., 0.)] * 3, [(255, 255, 255, 255)] * 3, [(0, 1, 2)])
@@ -421,16 +406,32 @@ class TestReviewRegressions(unittest.TestCase):
             link.symlink_to(real, target_is_directory=True)
             render_mesh_contact_sheet(bake_mesh(build_retro_totem()), link / "preview.png", 64)
             self.assertTrue((real / "preview.png").exists())
+    def test_retry_only_reads_a_bounded_failure_report(self):
+        from dmk.mesh.presets import MAX_JSON
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "mesh_report.json"
+            payload = b'{"ok": false}'.ljust(MAX_JSON, b' ')
+            argv = ["mesh", "bake", "builtin:retro_totem", "--preset", "ps1", "--out", tmp, "--json"]
+            report.write_bytes(payload + b' ')
+            self.assertEqual(run(argv)[0], 1)
+            self.assertEqual(report.read_bytes(), payload + b' ')
+            report.write_bytes(payload)
+            self.assertEqual(run(argv)[0], 0)
     def test_mid_publish_failure_rolls_back_and_allows_retry(self):
         real = mesh_io._publish
         def flaky(path, data):
-            if Path(path).name == "palette.pal":
-                raise OSError("injected")
+            if path.name == "palette.pal":
+                raise failure("injected")
             return real(path, data)
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
+            argv = ["mesh", "bake", "builtin:retro_totem", "--preset", "dkc", "--out", str(out), "--json"]
             with mock.patch.object(mesh_io, "_publish", side_effect=flaky):
-                rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "dkc", "--out", str(out), "--json"])
+                failure = KeyboardInterrupt
+                self.assertRaises(KeyboardInterrupt, run, argv)
+                self.assertEqual(list(out.iterdir()), [])
+                failure = OSError
+                rc, stdout, _ = run(argv)
             self.assertEqual(rc, 1); self.assertFalse(json.loads(stdout)["ok"])
             self.assertEqual([p.name for p in out.iterdir()], ["mesh_report.json"])
             rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "dkc", "--out", str(out), "--json"])
@@ -456,7 +457,6 @@ class TestReviewRegressions(unittest.TestCase):
                     self.assertIn("already contains", failure["error"])
                 self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()}, before)
     def test_summary_and_palette_keep_all_diagnostics(self):
-        from dmk.mesh.preview import _albedo_panel, _summary_panel
         result = bake_mesh(build_retro_totem(), MeshBakeOptions(preset="dkc"))
         result.report["max_tris"] = 999999999
         rows = _summary_panel(64, result)

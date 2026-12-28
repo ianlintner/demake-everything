@@ -338,7 +338,7 @@ def _summary_panel(size: int, result: BakeResult) -> list[list[RGB]]:
     return rows
 
 
-def render_mesh_contact_sheet(result: BakeResult, out_path: Path,
+def render_mesh_contact_sheet(result: BakeResult, out_path: Path | str,
                               panel_size: int = 160) -> Path:
     """Render the six diagnostics atomically and return the output path."""
     if type(panel_size) is not int or not 64 <= panel_size <= 512:
@@ -363,6 +363,7 @@ def render_mesh_contact_sheet(result: BakeResult, out_path: Path,
         for y, row in enumerate(panel):
             rows[y0 + y][x0:x0 + panel_size] = row
         _label(rows, LABELS[i], x0, y0 + panel_size, panel_size)
-    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     _publish(out_path, encode_png_rgb(rows))
     return out_path

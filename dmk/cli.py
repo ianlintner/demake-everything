@@ -525,16 +525,21 @@ def cmd_art(args: argparse.Namespace) -> int:
 MESH_ARTIFACTS = ("model.glb", "preview.png", "tiles.chr", "tilemap.bin",
                   "palette.pal", "art_assets.h", "spritesheet.png", "mesh_report.json")
 
-def _mesh_destination(out: Path) -> None:
-    """Only a lone failure report may be superseded, on success or failure."""
-    out.mkdir(parents=True, exist_ok=True)
-    prior = [name for name in MESH_ARTIFACTS if os.path.lexists(out / name)]
-    report = out / "mesh_report.json"
-    if prior == [report.name] and not report.is_symlink() and report.is_file():
+def _mesh_destination(fd: int) -> None:
+    """Only a lone, bounded failure report may be superseded."""
+    import stat
+    from dmk.mesh import io, presets
+    with os.scandir(fd) as entries:
+        prior = sorted(e.name for e in entries if e.name in MESH_ARTIFACTS)
+    if prior == ["mesh_report.json"]:
         try:
-            saved = json.loads(report.read_bytes())
-            if isinstance(saved, dict) and saved.get("ok") is False:
-                return
+            report = os.stat(prior[0], dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISREG(report.st_mode) and report.st_size <= presets.MAX_JSON:
+                with os.fdopen(io._walk(Path(prior[0]), fd), "rb") as src:
+                    data = src.read(presets.MAX_JSON + 1)
+                saved = json.loads(data) if len(data) <= presets.MAX_JSON else None
+                if isinstance(saved, dict) and saved.get("ok") is False:
+                    return
         except (OSError, ValueError, RecursionError):
             pass
     if prior:
@@ -543,15 +548,15 @@ def _mesh_destination(out: Path) -> None:
 
 def _write_mesh_files(out: Path, files: dict[str, bytes]) -> None:
     from dmk.mesh import io
-    _mesh_destination(out)
-    # Pin the rollback directory and remember each file, not just its name.
+    out.mkdir(parents=True, exist_ok=True)
     fd = io._walk(out.resolve())
     published: dict[str, os.stat_result] = {}
     try:
+        _mesh_destination(fd)
         for name, data in files.items():
             io._publish(out / name, data)
             published[name] = os.stat(name, dir_fd=fd, follow_symlinks=False)
-    except Exception:
+    except BaseException:
         for name, saved in published.items():
             try:
                 current = os.stat(name, dir_fd=fd, follow_symlinks=False)
