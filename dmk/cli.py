@@ -525,55 +525,58 @@ def cmd_art(args: argparse.Namespace) -> int:
 MESH_ARTIFACTS = ("model.glb", "preview.png", "tiles.chr", "tilemap.bin",
                   "palette.pal", "art_assets.h", "spritesheet.png", "mesh_report.json")
 
-def _mesh_destination(fd: int) -> None:
-    """Only a lone, bounded failure report may be superseded."""
+def _mesh_destination(fd: int) -> int:
+    """Refuse to overwrite anything but an owned, bounded failure report."""
     import stat
     from dmk.mesh import io, presets
     with os.scandir(fd) as entries:
         prior = sorted(e.name for e in entries if e.name in MESH_ARTIFACTS)
+    if not prior:
+        return 0o600
     if prior == ["mesh_report.json"]:
         try:
-            report = os.stat(prior[0], dir_fd=fd, follow_symlinks=False)
-            if stat.S_ISREG(report.st_mode) and report.st_size <= presets.MAX_JSON:
-                with os.fdopen(io._walk(Path(prior[0]), fd), "rb") as src:
+            with open(prior[0], "rb", opener=lambda p, _: io._walk(Path(p), fd)) as src:
+                info = os.fstat(src.fileno())
+                if stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid():
                     data = src.read(presets.MAX_JSON + 1)
-                saved = json.loads(data) if len(data) <= presets.MAX_JSON else None
-                if isinstance(saved, dict) and saved.get("ok") is False:
-                    return
+                    saved = json.loads(data) if len(data) <= presets.MAX_JSON else None
+                    if isinstance(saved, dict) and saved.get("ok") is False:
+                        return info.st_mode & 0o600
         except (OSError, ValueError, RecursionError):
             pass
-    if prior:
-        raise ValueError(f"output directory already contains mesh artifacts: {prior}")
+    raise ValueError(f"output directory already contains mesh artifacts: {prior}")
 
 
-def _write_mesh_files(out: Path, files: dict[str, bytes]) -> None:
-    from dmk.mesh import io
-    out.mkdir(parents=True, exist_ok=True)
-    fd = io._walk(out.resolve())
+def _write_mesh_files(fd: int, files: dict[str, bytes]) -> None:
+    from contextlib import suppress
+    report_mode = _mesh_destination(fd)
     published: dict[str, os.stat_result] = {}
     try:
-        _mesh_destination(fd)
         for name, data in files.items():
-            io._publish(out / name, data)
-            published[name] = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            tmp = ".mesh-" + os.urandom(16).hex()
+            staged = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
+            try:
+                with os.fdopen(staged, "wb") as dest:
+                    dest.write(data)
+                    os.fchmod(staged, report_mode if name == "mesh_report.json" else 0o600)
+                    published[name] = os.fstat(staged)
+                os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
+            except BaseException:
+                with suppress(FileNotFoundError):
+                    os.unlink(tmp, dir_fd=fd)
+                raise
     except BaseException:
         for name, saved in published.items():
-            try:
+            with suppress(OSError):
                 current = os.stat(name, dir_fd=fd, follow_symlinks=False)
                 if current.st_uid == os.geteuid() and os.path.samestat(saved, current):
                     os.unlink(name, dir_fd=fd)
-            except OSError:
-                pass
         raise
-    finally:
-        os.close(fd)
 
 
 def cmd_mesh(args: argparse.Namespace) -> int:
-    from dmk.mesh import MeshBakeOptions, bake_mesh, check_mesh, load_mesh, render_mesh_contact_sheet
-
-    checking = args.mesh_command == "check"
-    report: dict[str, Any]
+    from dmk.mesh import MeshBakeOptions, bake_mesh, check_mesh, io, load_mesh, render_mesh_contact_sheet
+    checking, fd = args.mesh_command == "check", None
     limits = dict(preset=args.preset, max_tris=args.max_tris,
                   max_colors=args.max_colors, max_tex_bytes=args.max_tex_bytes)
     try:
@@ -582,6 +585,8 @@ def cmd_mesh(args: argparse.Namespace) -> int:
             report = check_mesh(model, **limits)
         else:
             out = Path(args.out)
+            out.mkdir(parents=True, exist_ok=True)
+            fd = io._walk(out.resolve())
             options = MeshBakeOptions(**limits, tex_size=args.tex_size, dither=args.dither,
                                       vertex_snap_bits=args.vertex_snap_bits, use_blender=args.blender,
                                       blender_bin=args.blender_bin, symbol_prefix=args.prefix,
@@ -601,19 +606,21 @@ def cmd_mesh(args: argparse.Namespace) -> int:
             report = {**result.report, "preview_png": "preview.png" if args.preview else None,
                       "files": sorted([*files, "mesh_report.json"])}
             files["mesh_report.json"] = json.dumps(report, indent=2).encode()
-            _write_mesh_files(out, files)
+            _write_mesh_files(fd, files)
     except Exception as exc:
         payload = {"ok": False, "error": str(exc), "preset": args.preset}
-        if not checking:
+        if not checking and fd is None:
+            payload["report_write_error"] = str(exc)
+        if fd is not None:
             try:
-                _write_mesh_files(out, {"mesh_report.json": json.dumps(payload, indent=2).encode()})
+                _write_mesh_files(fd, {"mesh_report.json": json.dumps(payload, indent=2).encode()})
             except (OSError, ValueError) as error:
                 payload["report_write_error"] = str(error)
-        if args.json:
-            print(json.dumps(payload))
-        else:
-            print(f"ERROR: {exc}", file=sys.stderr)
+        print(json.dumps(payload) if args.json else f"ERROR: {exc}", file=sys.stdout if args.json else sys.stderr)
         return 1
+    finally:
+        if fd is not None:
+            os.close(fd)
     if args.json:
         print(json.dumps(report))
     elif checking:
@@ -685,35 +692,30 @@ def main(argv: list[str] | None = None) -> int:
     p_art.add_argument("--json", action="store_true", help="Emit JSON report")
     p_art.set_defaults(func=cmd_art)
 
-    p_mesh = sub.add_parser(
-        "mesh", help="Bake and validate retro PS1/N64/DKC low-poly 3D assets")
+    p_mesh = sub.add_parser("mesh", help="Bake and validate retro PS1/N64/DKC low-poly 3D assets")
     mesh_sub = p_mesh.add_subparsers(dest="mesh_command", required=True)
     p_bake = mesh_sub.add_parser("bake", help="Bake a mesh into budget-checked retro assets")
-    p_bake.add_argument("input", help="builtin:<name>, OBJ or GLB path")
-    p_bake.add_argument("--preset", choices=("ps1", "n64", "dkc"), required=True)
+    p_mcheck = mesh_sub.add_parser("check", help="Validate a mesh against retro budgets")
+    for cmd, source in ((p_bake, "input"), (p_mcheck, "model")):
+        cmd.add_argument(source, help="builtin:<name>, OBJ or GLB path")
+        cmd.add_argument("--preset", choices=("ps1", "n64", "dkc"), required=True)
+        cmd.add_argument("--max-tex-bytes", "--tmem-limit", type=int)
+        cmd.add_argument("--json", action="store_true")
+        cmd.set_defaults(func=cmd_mesh)
+    p_mcheck.add_argument("--max-tris", type=int)
+    p_mcheck.add_argument("--max-colors", type=int)
     p_bake.add_argument("-o", "--out", required=True, help="Output directory")
     p_bake.add_argument("--tris", "--max-tris", dest="max_tris", type=int)
-    p_bake.add_argument("--tex-size", type=int)
     p_bake.add_argument("--colors", "--max-colors", dest="max_colors", type=int)
-    p_bake.add_argument("--max-tex-bytes", "--tmem-limit", dest="max_tex_bytes", type=int)
     p_bake.add_argument("--dither", choices=("bayer4x4", "none"), default="bayer4x4")
+    p_bake.add_argument("--panel-size", type=int, default=160)
+    p_bake.add_argument("--prefix", default="MESH")
+    p_bake.add_argument("--blender-bin")
+    p_bake.add_argument("--targets-dir")
+    p_bake.add_argument("--tex-size", type=int)
     p_bake.add_argument("--vertex-snap-bits", type=int)
     p_bake.add_argument("--blender", action="store_true")
-    p_bake.add_argument("--blender-bin")
-    p_bake.add_argument("--prefix", default="MESH")
-    p_bake.add_argument("--targets-dir")
-    p_bake.add_argument("--panel-size", type=int, default=160)
     p_bake.add_argument("--preview", action="store_true")
-    p_bake.add_argument("--json", action="store_true")
-    p_bake.set_defaults(func=cmd_mesh)
-    p_mcheck = mesh_sub.add_parser("check", help="Validate a mesh against retro budgets")
-    p_mcheck.add_argument("model", help="builtin:<name>, OBJ or GLB path")
-    p_mcheck.add_argument("--preset", choices=("ps1", "n64", "dkc"), required=True)
-    p_mcheck.add_argument("--max-tris", type=int)
-    p_mcheck.add_argument("--max-tex-bytes", "--tmem-limit", dest="max_tex_bytes", type=int)
-    p_mcheck.add_argument("--max-colors", type=int)
-    p_mcheck.add_argument("--json", action="store_true")
-    p_mcheck.set_defaults(func=cmd_mesh)
 
     p_new = sub.add_parser("new-target", help="Write a new target pack from the template")
     p_new.add_argument("id", help="Target id (lowercase letters, digits, hyphens)")

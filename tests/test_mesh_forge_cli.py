@@ -95,7 +95,10 @@ class TestMeshBakeCLI(unittest.TestCase):
             self.assertEqual(stderr, "")
     def test_bake_without_json_prints_summary(self):
         with tempfile.TemporaryDirectory() as tmp:
-            rc, stdout, stderr = run(["mesh", "bake", "builtin:retro_totem", "--preset", "n64", "--out", str(Path(tmp) / "n64")])
+            out = Path(tmp) / "n64"
+            with mock.patch.object(mesh_io, "_walk", wraps=mesh_io._walk) as walk:
+                rc, stdout, stderr = run(["mesh", "bake", "builtin:retro_totem", "--preset", "n64", "--out", str(out)])
+            self.assertEqual(sum(c.args[0] == out.resolve() for c in walk.call_args_list), 1)
             self.assertEqual((rc, stderr), (0, ""))
             self.assertRegex(stdout, r"^mesh: n64 -> .*\(\d+ tris, \d+ B tex, \d+ colors\)")
 class TestMeshCheckCLI(unittest.TestCase):
@@ -267,9 +270,8 @@ class TestLabelBands(unittest.TestCase):
                 for i in range(6):
                     band = 12 + i // 2 * (size + 16 + 12) + size
                     x0 = 12 + i % 2 * (size + 12)
-                    for y in (band + 15,):
-                        for x in range(x0, x0 + size):
-                            self.assertEqual(px[y * w + x], (14, 17, 23))
+                    for x in range(x0, x0 + size):
+                        self.assertEqual(px[(band + 15) * w + x], (14, 17, 23))
                     # Ink only in the two 7px lines (rows 0..6, 8..14); row 7
                     # is the inter-line gap and row 15 is the bottom margin.
                     for gy in (7, 15):
@@ -418,15 +420,15 @@ class TestReviewRegressions(unittest.TestCase):
             report.write_bytes(payload)
             self.assertEqual(run(argv)[0], 0)
     def test_mid_publish_failure_rolls_back_and_allows_retry(self):
-        real = mesh_io._publish
-        def flaky(path, data):
-            if path.name == "palette.pal":
+        real = cli.os.replace
+        def flaky(tmp, name, **dirs):
+            if name == "palette.pal":
                 raise failure("injected")
-            return real(path, data)
+            return real(tmp, name, **dirs)
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
             argv = ["mesh", "bake", "builtin:retro_totem", "--preset", "dkc", "--out", str(out), "--json"]
-            with mock.patch.object(mesh_io, "_publish", side_effect=flaky):
+            with mock.patch.object(cli.os, "replace", side_effect=flaky):
                 failure = KeyboardInterrupt
                 self.assertRaises(KeyboardInterrupt, run, argv)
                 self.assertEqual(list(out.iterdir()), [])
@@ -478,14 +480,14 @@ class TestReviewRegressions(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertTrue(json.loads(stdout)["ok"]); self.assertTrue(json.loads((out / "mesh_report.json").read_text())["ok"])
             victim = Path(tmp) / "victim.bin"; victim.write_bytes(b"keep")
-            real = mesh_io._publish; out2 = Path(tmp) / "out2"
-            def swap_and_fail(path, data):
-                if Path(path).name == "palette.pal":
+            real = cli.os.replace; out2 = Path(tmp) / "out2"
+            def swap_and_fail(tmp, name, **dirs):
+                if name == "palette.pal":
                     (out2 / "model.glb").unlink()
                     (out2 / "model.glb").hardlink_to(victim)
                     raise OSError("injected")
-                return real(path, data)
-            with mock.patch.object(mesh_io, "_publish", side_effect=swap_and_fail):
+                return real(tmp, name, **dirs)
+            with mock.patch.object(cli.os, "replace", side_effect=swap_and_fail):
                 rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "dkc", "--out", str(out2), "--json"])
             self.assertEqual(rc, 1); self.assertEqual(victim.read_bytes(), b"keep")
             self.assertTrue((out2 / "model.glb").samefile(victim))
