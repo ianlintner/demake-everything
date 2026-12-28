@@ -284,6 +284,24 @@ class TestRotatedFit(unittest.TestCase):
         self.assertLess(uv[0], .6)
         uv = _snapped_uv(face, (1., 0., 0.), screen, uvs)
         self.assertEqual(uv, (0., 0.))
+        self.assertEqual(_snapped_uv(face, (0., 1., 0.), screen, uvs), (1., 0.))
+        self.assertEqual(_snapped_uv(face, (0., 0., 1.), screen, uvs), (0., 1.))
+        # Non-symmetric UV triangle and asymmetric snapped vertices catch b/c swaps.
+        tri = [(4, 4), (14, 5), (6, 15)]
+        uv_tri = [(0., 0.), (1., 0.), (0., 1.)]
+        px, py = 7, 8
+        det = (tri[1][0] - tri[0][0]) * (tri[2][1] - tri[0][1]) - \
+              (tri[1][1] - tri[0][1]) * (tri[2][0] - tri[0][0])
+        wc = ((py - 4) * 10 - (px - 4) * 1) / det
+        wb = ((px - 4) * 11 - (py - 4) * 2) / det
+        got = _snapped_uv(face, (1 - wb - wc, wb, wc), tri, uv_tri)
+        self.assertAlmostEqual(got[0], wb, places=6)
+        self.assertAlmostEqual(got[1], wc, places=6)
+        # Degenerate triangles preserve supplied barycentric weights.
+        flat = [(0, 0), (1, 0), (2, 0)]
+        self.assertEqual(_snapped_uv(face, (.2, .3, .5), flat,
+                                     [(0., 0.), (1., 0.), (0., 1.)]),
+                         (.3, .5))
 
 
 class TestLabelBands(unittest.TestCase):
@@ -334,6 +352,27 @@ class TestLabelBands(unittest.TestCase):
         self.assertFalse(any(c == (239, 68, 68) for row in rows for c in row))
         # 8 x 8px lines fill rows 0..62; the final row is a clean bottom margin.
         self.assertTrue(all(c == (16, 20, 32) for c in rows[63]))
+
+    def test_n64_uses_3point_filter_and_ps1_uses_nearest(self):
+        from dmk.mesh.preview import _sample, _sample_3point
+        from dmk.mesh.io import TextureImage
+        tex = TextureImage(2, 2, [[(0, 0, 0), (90, 90, 90)],
+                                  [(180, 180, 180), (240, 240, 240)]])
+        self.assertEqual(_sample(tex, .1, .1), (0, 0, 0))
+        self.assertEqual(_sample_3point(tex, .1, .1), (90, 90, 90))
+        self.assertEqual(bake_mesh(build_retro_totem()).preset.filter_mode, "nearest")
+        self.assertEqual(bake_mesh(build_retro_totem(),
+                                   MeshBakeOptions(preset="n64")).preset.filter_mode,
+                         "n64_3point")
+
+    def test_summary_status_guard_rejects_unfittable_field(self):
+        from dmk.mesh.preview import _summary_panel
+        result = bake_mesh(build_retro_totem())
+        original = result.report["preset"]
+        result.report["preset"] = "X" * 200
+        with self.assertRaises(ValueError):
+            _summary_panel(64, result)
+        result.report["preset"] = original
 
     def test_missing_question_mark_glyph_renders_visibly(self):
         from dmk.mesh.preview import _glyph, _glyph_bounds, _label

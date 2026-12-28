@@ -1,8 +1,7 @@
-"""Mesh Forge ticket 3: pure-stdlib six-panel baked-mesh contact sheet.
+"""Pure-stdlib six-panel contact sheet for baked retro meshes.
 
-Panels share one deterministic 3/4 software rasteriser, so the wireframe,
-normals, AO and textured previews show the same geometry from the same view.
-Only Python's stdlib and the public dmk rendering helpers are used.
+All 3D panels share one deterministic software rasteriser and 3/4 view.
+Only stdlib and public dmk rendering helpers are used.
 """
 from __future__ import annotations
 
@@ -29,16 +28,13 @@ def _clamp(value: float) -> int:
     return max(0, min(255, int(value)))
 
 
-# FONT_5X7 has no '?' glyph; supply one so fallback text stays readable and
-# never triggers a KeyError in _label's pattern lookup.
+# FONT_5X7 lacks '?'; a visible fallback keeps report text readable and crash-free.
 QUERY_GLYPH = ("#####", "    #", "   # ", "  #  ", "  #  ", "     ", "  #  ")
 
 
 def _glyph(ch: str) -> tuple[str, ...]:
-    """Single lookup point for glyph patterns, with a visible '?' fallback."""
-    if ch == "?":
-        return QUERY_GLYPH
-    return FONT_5X7.get(ch, FONT_5X7[" "])
+    """Glyph pattern lookup with a visible '?' fallback."""
+    return QUERY_GLYPH if ch == "?" else FONT_5X7.get(ch, FONT_5X7[" "])
 
 
 def _glyph_bounds(ch: str) -> tuple[int, int]:
@@ -57,11 +53,7 @@ def _text_width(text: str) -> int:
         if right < left:
             total += 1
             continue
-        total += right - left + 1
-        if i:
-            # Gap between consecutive glyph ink columns: 1px minimum advance.
-            prev_right = bounds[i - 1][1]
-            total += max(1, left - prev_right)
+        total += right - left + 1 + (max(1, left - bounds[i - 1][1]) if i else 0)
     return total
 
 
@@ -144,9 +136,7 @@ def _raster(size: int, mesh: MeshData, screen: list[tuple[float, float]],
     zbuf: list[list[float]] = [[math.inf] * size for _ in range(size)]
     for face in mesh.indices:
         a, b, c = face
-        ax, ay = screen[a]
-        bx, by = screen[b]
-        cx, cy = screen[c]
+        ax, ay, bx, by, cx, cy = (*screen[a], *screen[b], *screen[c])
         area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
         if abs(area) < 1e-9:
             continue
@@ -177,8 +167,7 @@ def _line(rows: list[list[RGB]], p: tuple[float, float], q: tuple[float, float],
     dx, dy = abs(x1 - x), abs(y1 - y)
     sx = 1 if x < x1 else -1
     sy = 1 if y < y1 else -1
-    err = dx - dy
-    height, width = len(rows), len(rows[0])
+    err, height, width = dx - dy, len(rows), len(rows[0])
     while True:
         if 0 <= x < width and 0 <= y < height:
             rows[y][x] = colour
@@ -221,8 +210,7 @@ def _ao_panel(size: int, mesh: MeshData, screen, depth) -> list[list[RGB]]:
 
     def shade(face, weights):
         total = sum(weights) or 1.
-        return tuple(round(sum(w / total * colors[i][axis]
-                               for w, i in zip(weights, face)))
+        return tuple(round(sum(w / total * colors[i][axis] for w, i in zip(weights, face)))
                      for axis in range(3))
     return _raster(size, mesh, screen, depth, shade)
 
@@ -233,24 +221,31 @@ def _sample(texture: TextureImage, u: float, v: float) -> RGB:
     return texture.pixels[y][x]
 
 
+def _sample_3point(texture: TextureImage, u: float, v: float) -> RGB:
+    """N64 3-point average (center + two neighbours) on integer texels."""
+    w, h = texture.width, texture.height
+    x, y = int(u * w) % w, int(v * h) % h
+    s = (texture.pixels[y][x], texture.pixels[y][(x + 1) % w], texture.pixels[(y + 1) % h][x])
+    return tuple(sum(t[axis] for t in s) // 3 for axis in range(3))
+
+
 def _snapped_uv(face, weights, screen, uvs) -> tuple[float, float]:
-    """Interpolate UVs using integer-snapped screen vertices (affine presets)."""
+    """Interpolate UVs using integer-snapped screen vertices (PS1 affine path)."""
     a, b, c = face
-    ax, ay = round(screen[a][0]), round(screen[a][1])
-    bx, by = round(screen[b][0]), round(screen[b][1])
-    cx, cy = round(screen[c][0]), round(screen[c][1])
-    px = sum(w * screen[i][0] for w, i in zip(weights, face))
-    py = sum(w * screen[i][1] for w, i in zip(weights, face))
-    # Quantize the sampled pixel to the same integer lattice as the snapped vertices.
-    px, py = round(px), round(py)
+    ax, ay = (round(v) for v in screen[a])
+    bx, by = (round(v) for v in screen[b])
+    cx, cy = (round(v) for v in screen[c])
+    px, py = (round(sum(w * screen[i][axis] for w, i in zip(weights, face)))
+              for axis in range(2))
     det = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
     if abs(det) < 1e-9:
         return (sum(w * uvs[i][0] for w, i in zip(weights, face)),
                 sum(w * uvs[i][1] for w, i in zip(weights, face)))
+    # fv is the weight of vertex C; fw is the weight of vertex B.
     fv = ((py - ay) * (bx - ax) - (px - ax) * (by - ay)) / det
     fw = ((px - ax) * (cy - ay) - (py - ay) * (cx - ax)) / det
-    return (uvs[a][0] * (1 - fv - fw) + uvs[b][0] * fv + uvs[c][0] * fw,
-            uvs[a][1] * (1 - fv - fw) + uvs[b][1] * fv + uvs[c][1] * fw)
+    return (uvs[a][0] * (1 - fv - fw) + uvs[b][0] * fw + uvs[c][0] * fv,
+            uvs[a][1] * (1 - fv - fw) + uvs[b][1] * fw + uvs[c][1] * fv)
 
 
 def _retro_panel(size: int, result: BakeResult, screen, depth) -> list[list[RGB]]:
@@ -282,10 +277,12 @@ def _retro_panel(size: int, result: BakeResult, screen, depth) -> list[list[RGB]
             u = sum(w * mesh.uvs[i][0] for w, i in zip(weights, face))
             v = sum(w * mesh.uvs[i][1] for w, i in zip(weights, face))
             if result.preset.affine_uv:
-                # PS1/N64 affine mapping: snap the triangle's screen vertices to
+                # PS1 affine mapping: snap the triangle's screen vertices to
                 # integers and resample UVs on that integer lattice (not UV flooring).
                 u, v = _snapped_uv(face, weights, screen, mesh.uvs)
-            base = _sample(texture, u, v)
+            sampler = (_sample_3point if result.preset.filter_mode == "n64_3point"
+                       else _sample)
+            base = sampler(texture, u, v)
         return tuple(_clamp(c * channel) for c, channel in zip(base, lit))
     return _raster(size, mesh, screen, depth, shade)
 
@@ -332,6 +329,9 @@ def _summary_panel(size: int, result: BakeResult) -> list[list[RGB]]:
     lines: list[str] = []
     for field in fields:
         lines.extend(_wrap(field.upper(), text_w, 8 - len(lines)))
+    # STATUS is appended last; truncation would silently hide pass/fail.
+    if not lines or not lines[-1].startswith("STATUS"):
+        raise ValueError("summary panel cannot fit STATUS in 8 lines")
     for i, text in enumerate(lines[:8]):
         colour = (GREEN if rep.get("ok") else RED) if text.startswith("STATUS") else FG
         _label(rows, text, text_x, i * step, text_w, colour)
