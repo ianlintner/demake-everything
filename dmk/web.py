@@ -5,7 +5,7 @@ import json
 import shutil
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import yaml
 
@@ -30,6 +30,40 @@ SHOWCASES_DIR = REPO_ROOT / "showcases"
 # Which hub player runs a target's ROM in the browser; any other target gets
 # "none" (download + QA clip stage, no emulator).
 TARGET_PLAYERS = {"gameboy": "binjgb", "gbc": "binjgb", "snes": "lakesnes"}
+HANDHELD_TARGETS = frozenset({"gameboy", "gbc", "gamegear"})
+TUBE_TV_TARGETS = frozenset({"snes", "nes", "sms", "genesis"})
+PIXEL_PARADIGMS = frozenset({"tilemap", "bitmap", "window_gui"})
+
+
+def compute_display_policy(platform: Mapping[str, Any],
+                           target_id: str | None = None) -> dict[str, Any]:
+    """Deterministic sizing/capabilities hint for the web hub's display stage."""
+    resolved_target_id = str(target_id if target_id is not None else platform.get("id", ""))
+    display = platform.get("display") or {}
+    ui_paradigm = str(display.get("ui_paradigm", ""))
+    native_width = int(display.get("width") or 0)
+    native_height = int(display.get("height") or 0)
+    shell = "handheld" if resolved_target_id in HANDHELD_TARGETS else (
+        "tube_tv" if resolved_target_id in TUBE_TV_TARGETS else "standard"
+    )
+    allow_zoom = bool(
+        ui_paradigm in PIXEL_PARADIGMS
+        and 0 < native_width <= 320
+        and 0 < native_height <= 240
+    )
+    default_scale = 2 if (allow_zoom and native_width <= 256) else 1
+    max_integer_scale = (
+        (4 if native_width <= 160 else 3 if native_width <= 256 else 2)
+        if allow_zoom else 1
+    )
+    return {
+        "shell": shell,
+        "allow_zoom": allow_zoom,
+        "native_width": native_width,
+        "native_height": native_height,
+        "default_scale": default_scale,
+        "max_integer_scale": max_integer_scale,
+    }
 
 
 def _collect_showcase_entry(showcase_dir: Path, out_dir: Path,
@@ -106,6 +140,7 @@ def _collect_showcase_entry(showcase_dir: Path, out_dir: Path,
             }
         )
 
+    display = platform.get("display") or {}
     return {
         "slug": slug,
         "profile_id": platform.get("profile"),
@@ -129,7 +164,8 @@ def _collect_showcase_entry(showcase_dir: Path, out_dir: Path,
         "rom_bytes": rom_src.stat().st_size,
         "max_rom_kb": max_rom_kb,
         "hardware": platform["hardware"],
-        "display": platform["display"],
+        "display": display,
+        "display_policy": compute_display_policy(platform, target_id=str(plan["target_id"])),
         "controls": plan["controls"],
         "screens": plan["screens"],
         "summary": res.summary,

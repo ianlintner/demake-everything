@@ -282,15 +282,37 @@ a:hover {
 
 .workspace {
   display: grid;
-  grid-template-columns: minmax(320px, 430px) minmax(0, 1fr);
+  grid-template-columns: minmax(320px, 444px) minmax(0, 1fr);
   gap: 24px;
   align-items: start;
 }
 
 @media (max-width: 920px) {
-  .workspace {
-    grid-template-columns: 1fr;
-  }
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .console-column, .inspector-column, .card { min-width: 0; max-width: 100%; }
+}
+
+@media (max-width: 640px) {
+  .app-shell { padding: 8px; gap: 12px; width: 100%; max-width: 100%; }
+  .showcase-header { flex-wrap: wrap; gap: 10px; }
+  .showcase-header h1 { min-width: 0; overflow-wrap: anywhere; }
+  .snes-top { flex-wrap: wrap; gap: 8px; }
+  .topbar-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; }
+  .topbar-actions .btn { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: break-word; word-break: normal; min-height: 44px; display: flex; align-items: center; justify-content: center; }
+  #nav-tty, #nav-punch { white-space: normal; overflow-wrap: break-word; word-break: normal; }
+  [data-wiki-search] { min-width: 0; max-width: 100%; }
+  #hub-wiki-search input { width: 100%; max-width: 100%; }
+  #hub-wiki-search ul { position: static; min-width: 0; max-width: 100%; }
+  .emu-toolbar { flex-wrap: wrap; gap: 6px; }
+  .emu-toolbar .tool-btn { min-height: 44px; }
+  .card { padding: 12px; }
+  .bezel-body { padding: 8px; }
+  .inspector-tabs { flex-wrap: wrap; }
+  .inspector-tabs .tab { flex: 1 1 auto; min-width: 0; }
+}
+
+@media (max-width: 359px) {
+  .topbar-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* Authentic Game Boy DMG-01 Console Shell */
@@ -375,7 +397,7 @@ a:hover {
 
 .bezel-body {
   display: grid;
-  grid-template-columns: 36px 1fr;
+  grid-template-columns: 36px minmax(0, 1fr);
   align-items: center;
   gap: 10px;
 }
@@ -408,21 +430,28 @@ a:hover {
 
 .lcd-frame {
   position: relative;
-  background: #0f380f;
   border: 3px solid #2d323b;
+  background: #0f380f;
   border-radius: 4px;
-  aspect-ratio: 160 / 144;
-  width: 100%;
   overflow: hidden;
   box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
 }
+
+/* A bezel can shrink before the next resize callback. Clamp both axes in
+   that layout, using the same intrinsic ratios as the two frame buffers. */
+.lcd-frame, .snes-screen { container-type: inline-size; }
+#gb-canvas { max-height: calc(100cqw * 144 / 160); }
+#snes-canvas { max-height: calc(100cqw * 224 / 256); }
 
 #gb-canvas {
   display: block;
-  width: 100%;
-  height: 100%;
-  image-rendering: pixelated;
+  max-width: 100%;
   image-rendering: crisp-edges;
+  image-rendering: pixelated;
 }
 
 .emu-overlay {
@@ -591,6 +620,7 @@ a:hover {
 }
 
 .speaker-grille {
+  pointer-events: none;
   display: flex;
   justify-content: flex-end;
   gap: 6px;
@@ -624,6 +654,8 @@ a:hover {
   font-family: var(--mono);
   cursor: pointer;
 }
+
+.tool-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .tool-btn:hover {
   border-color: var(--amber);
@@ -672,9 +704,22 @@ kbd {
 
 .showcase-header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
   gap: 12px;
+}
+
+.showcase-header > :first-child {
+  flex: 1 1 14rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.showcase-header .rom-badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .eyebrow {
@@ -977,10 +1022,21 @@ kbd {
 .clip-media video, .clip-media img { display: block; max-width: 100%; width: 480px; height: auto; image-rendering: pixelated; background: #000; border-radius: 6px; }
 .clip-note { margin: 0; font-size: 0.85rem; opacity: 0.8; text-align: center; }
 
-.snes-stage { width: 100%; max-width: 570px; margin: 0 auto; }
+.snes-stage { width: 100%; max-width: 596px; margin: 0 auto; }
+/* Theater uses a single wide stage. Narrow screens already stack, so recover bezel space there. */
+.workspace.theater-mode .snes-stage { max-width: 860px; }
+@media (max-width: 920px) {
+  .workspace.theater-mode .dmg-shell,
+  .workspace.theater-mode .snes-shell { padding-inline: 8px; }
+}
 /* Wider console column while a SNES cartridge is loaded, so the 256x224 picture can run at 2x. */
 @media (min-width: 921px) {
-  .workspace.snes-active { grid-template-columns: minmax(320px, 570px) minmax(0, 1fr); }
+  .workspace.snes-active { grid-template-columns: minmax(320px, 596px) minmax(0, 1fr); }
+  .workspace.theater-mode,
+  .workspace.snes-active.theater-mode { grid-template-columns: minmax(0, 1fr); }
+  .workspace.theater-mode .console-column,
+  .workspace.snes-active.theater-mode .console-column { max-width: 860px; width: 100%; margin: 0 auto; }
+  .workspace.theater-mode .dmg-shell { max-width: 780px; width: 100%; margin: 0 auto; }
 }
 .snes-shell {
   background: linear-gradient(180deg, #d9d6e3 0%, #bdb9c9 100%);
@@ -1002,7 +1058,7 @@ kbd {
   border: 6px solid #3a3650; box-shadow: inset 0 0 0 2px #111;
 }
 .snes-screen canvas {
-  display: block; width: 256px; height: 224px;
+  display: block; width: 256px; height: 224px; max-width: 100%;
   image-rendering: crisp-edges; image-rendering: pixelated;
   outline: none;
 }

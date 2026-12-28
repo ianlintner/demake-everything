@@ -7,13 +7,14 @@ import vm from 'node:vm';
 
 const SRC = readFileSync(fileURLToPath(new URL('../../web/snes.js', import.meta.url)), 'utf8');
 
-function makeEnv(createLakeSnes) {
+function makeEnv(createLakeSnes, opts = {}) {
   const listeners = { window: {}, document: {} };
   const reg = (bag) => (type, fn) => { (bag[type] ??= new Set()).add(fn); };
   const unreg = (bag) => (type, fn) => { bag[type]?.delete(fn); };
   const window = {
     addEventListener: reg(listeners.window), removeEventListener: unreg(listeners.window),
-    localStorage: { getItem: () => null, setItem() {} }, devicePixelRatio: 1,
+    localStorage: { getItem: () => null, setItem() {} }, devicePixelRatio: opts.dpr ?? 1,
+    innerWidth: opts.innerWidth ?? 1280,
   };
   const document = { hidden: false, addEventListener: reg(listeners.document), removeEventListener: unreg(listeners.document) };
   const buttons = [];
@@ -24,12 +25,14 @@ function makeEnv(createLakeSnes) {
     _ls_frame() {}, _ls_button: (p, bit, v) => buttons.push([bit, v]),
   };
   const ctx = { createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} };
-  const canvas = { getContext: () => ctx, style: {}, parentElement: null };
+  const parent = opts.parentWidth === undefined ? null : { clientWidth: opts.parentWidth };
+  const canvas = { getContext: () => ctx, style: {}, parentElement: parent };
   const sandbox = { window, document, navigator: {}, console, atob, btoa,
     requestAnimationFrame: () => 1, cancelAnimationFrame() {}, createLakeSnes: createLakeSnes(mod) };
   vm.runInNewContext(SRC, sandbox);
   const fire = (type, ev) => { for (const fn of [...(listeners.window[type] ?? [])]) fn(ev); };
-  return { Snes: window.DmkSnes, canvas, buttons, fire };
+  const fireDoc = (type, ev) => { for (const fn of [...(listeners.document[type] ?? [])]) fn(ev); };
+  return { Snes: window.DmkSnes, window, canvas, buttons, mod, fire, fireDoc, listeners };
 }
 
 const keyEv = (code, extra = {}) => ({ code, preventDefault() {}, target: { tagName: 'CANVAS' }, ...extra });
@@ -62,4 +65,120 @@ test('a modified key press does not press the button', async () => {
   player.applyInput();
   assert.equal(buttons.some(([bit, v]) => bit === 7 && v === 1), false);
   player.destroy();
+});
+
+test('an abandoned start never touches the shared SNES core, canvas or listeners', async () => {
+  let release, current = true, creates = 0;
+  const { Snes, canvas, mod, listeners } = makeEnv((core) => {
+    const delayed = new Promise(resolve => { release = () => resolve(core); });
+    return () => delayed;
+  });
+  mod._ls_create = () => ++creates;
+  const pending = Snes.start({ canvas, slug: 'old', isCurrent: () => current }, new ArrayBuffer(8));
+  current = false;
+  release();
+  const abandoned = await pending;
+  assert.equal(creates, 0);
+  assert.equal(abandoned, null);
+  assert.deepEqual(canvas.style, {});
+  assert.deepEqual(listeners, { window: {}, document: {} });
+  const player = await Snes.start({ canvas, slug: 'new', isCurrent: () => true }, new ArrayBuffer(8));
+  assert.equal(creates, 1);
+  player.destroy();
+});
+
+test('integerScale honours dpr, maxScale and requestedScale', () => {
+  const { Snes } = makeEnv((mod) => () => Promise.resolve(mod));
+  for (const dpr of [1, 1.25, 1.5, 2]) {
+    const fit = Snes.integerScale(300, dpr);
+    assert.equal(fit.scale, Math.max(1, Math.floor((300 * dpr) / Snes.WIDTH)));
+    assert.equal(fit.cssWidth, (Snes.WIDTH * fit.scale) / dpr);
+    assert.equal(fit.cssHeight, (Snes.HEIGHT * fit.scale) / dpr);
+    assert.ok(fit.cssWidth <= 300);
+    const native = Snes.integerScale(768, dpr, 1);
+    assert.equal(native.scale, Math.floor(dpr));
+    assert.ok(native.cssWidth <= Snes.WIDTH);
+  }
+  assert.equal(Snes.integerScale(300, 1, 1).scale, 1);
+  assert.equal(Snes.integerScale(300, 1, 1).cssWidth, Snes.WIDTH);
+  assert.equal(Snes.integerScale(300, 1, 1).cssHeight, Snes.HEIGHT);
+  assert.equal(Snes.integerScale(532, 1, 3).scale, 2);
+  assert.equal(Snes.integerScale(532, 1, 3, 3).scale, 2);
+  assert.equal(Snes.integerScale(532, 1, 3, 99).scale, 2);
+  assert.equal(Snes.integerScale(768, 1, 3, 3).scale, 3);
+  assert.equal(Snes.integerScale(200, 1, 3, 2).scale, 1);
+  // The request and cap are CSS factors, but scale counts whole device pixels.
+  const hiDpi = Snes.integerScale(1024, 2, 3, 3);
+  assert.equal(hiDpi.scale, 6);
+  assert.equal(hiDpi.cssWidth, Snes.WIDTH * 3);
+  assert.equal(hiDpi.cssHeight, Snes.HEIGHT * 3);
+  assert.equal(Snes.integerScale(1024, 2, 3, 99).scale, 6);
+  assert.equal(Snes.integerScale(768, 2, 2, 3).scale, 4);
+});
+
+test('fit uses responsive sizing only with a host and a fitting trigger', async () => {
+  const noHost = makeEnv((mod) => () => Promise.resolve(mod));
+  await noHost.Snes.start({ canvas: noHost.canvas, slug: 'x' }, new ArrayBuffer(8));
+  assert.equal(noHost.canvas.style.width, SnesWidth(noHost) + 'px');
+
+  for (const [dpr, avail] of [[1, 220], [2, 220]]) {
+    const env = makeEnv((mod) => () => Promise.resolve(mod), { dpr, parentWidth: avail, innerWidth: 1280 });
+    await env.Snes.start({ canvas: env.canvas, slug: 'x', maxScale: 4 }, new ArrayBuffer(8));
+    assert.equal(env.canvas.style.width, '100%');
+    assert.equal(env.canvas.style.aspectRatio, '256 / 224');
+  }
+  for (const [dpr, avail, expected] of [[1, 532, 2], [2, 532, 4]]) {
+    const env = makeEnv((mod) => () => Promise.resolve(mod), { dpr, parentWidth: avail, innerWidth: 1280 });
+    await env.Snes.start({ canvas: env.canvas, slug: 'x', maxScale: 4 }, new ArrayBuffer(8));
+    assert.equal(env.canvas.style.width, (env.Snes.WIDTH * expected) / dpr + 'px');
+    assert.equal(env.canvas.style.height, (env.Snes.HEIGHT * expected) / dpr + 'px');
+  }
+
+  const narrow = makeEnv((mod) => () => Promise.resolve(mod), { parentWidth: 532, innerWidth: 390, dpr: 2 });
+  await narrow.Snes.start({ canvas: narrow.canvas, slug: 'x' }, new ArrayBuffer(8));
+  assert.equal(narrow.canvas.style.width, '100%');
+  assert.equal(narrow.canvas.style.aspectRatio, '256 / 224');
+
+  const zeroHost = makeEnv((mod) => () => Promise.resolve(mod), { parentWidth: 0 });
+  await zeroHost.Snes.start({ canvas: zeroHost.canvas, slug: 'x' }, new ArrayBuffer(8));
+  assert.equal(zeroHost.canvas.style.width, '256px');
+  assert.equal(zeroHost.canvas.style.height, '224px');
+  assert.equal(zeroHost.canvas.style.aspectRatio, '');
+});
+
+function SnesWidth(env) {
+  return env.Snes.WIDTH;
+}
+
+test('setScaleMode applies native and integer caps, fit responds to orientationchange', async () => {
+  const env = makeEnv((mod) => () => Promise.resolve(mod), { parentWidth: 532, innerWidth: 1280, dpr: 1 });
+  const player = await env.Snes.start({ canvas: env.canvas, slug: 'x' }, new ArrayBuffer(8));
+  assert.equal(env.canvas.style.width, '512px');
+  player.setScaleMode(1, 4);
+  assert.equal(env.canvas.style.width, '256px');
+  player.setScaleMode('fit', 4);
+  assert.equal(env.canvas.style.width, '100%');
+  player.setScaleMode(3, 1);
+  assert.equal(env.canvas.style.width, '256px');
+  // Native cap disables responsive auto even when the viewport is narrow.
+  env.window.innerWidth = 390;
+  env.fire('orientationchange');
+  assert.equal(env.canvas.style.width, '256px');
+  player.setScaleMode('auto', 3);
+  env.fire('orientationchange');
+  assert.equal(env.canvas.style.width, '100%');
+  env.window.innerWidth = 1280;
+  player.setScaleMode(3, 3);
+  env.fire('resize');
+  assert.equal(env.canvas.style.width, '512px');
+  player.destroy();
+  // Native-only can shrink to avoid overflow, but cannot expand past 1x.
+  for (const parentWidth of [120, 220, 300, 390]) {
+    const view = makeEnv((mod) => () => Promise.resolve(mod), { parentWidth, innerWidth: 390, dpr: 2 });
+    const native = await view.Snes.start({ canvas: view.canvas, slug: 'x', maxScale: 1 }, new ArrayBuffer(8));
+    assert.equal(view.canvas.style.width, parentWidth < 256 ? '100%' : '256px');
+    assert.equal(view.canvas.style.height, parentWidth < 256 ? 'auto' : '224px');
+    assert.equal(view.canvas.style.aspectRatio, parentWidth < 256 ? '256 / 224' : '');
+    native.destroy();
+  }
 });

@@ -4,6 +4,7 @@ No third-party player, host or CDN may remain anywhere in the repo or the built 
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -14,7 +15,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from dmk.validator import REPO_ROOT
-from dmk.web import build_web_showcase
+from dmk.web import build_web_showcase, compute_display_policy
 
 # Assembled so this file does not itself contain the forbidden word.
 FORBIDDEN = "emulator" + "js"
@@ -152,6 +153,63 @@ class TestChromiumDiscovery(unittest.TestCase):
             self.assertIsNone(_find_chromium({"PATH": "", "PLAYWRIGHT_BROWSERS_PATH": str(empty)}))
 
 
+class TestDisplayPolicy(unittest.TestCase):
+    def test_handheld_and_tube_tv_policies(self) -> None:
+        gameboy = {"id": "gameboy", "display": {
+            "width": 160, "height": 144, "ui_paradigm": "tilemap"}}
+        snes = {"id": "snes", "display": {
+            "width": 256, "height": 224, "ui_paradigm": "tilemap"}}
+        self.assertEqual(compute_display_policy(gameboy), {
+            "shell": "handheld", "allow_zoom": True, "native_width": 160,
+            "native_height": 144, "default_scale": 2, "max_integer_scale": 4,
+        })
+        self.assertEqual(compute_display_policy(snes), {
+            "shell": "tube_tv", "allow_zoom": True, "native_width": 256,
+            "native_height": 224, "default_scale": 2, "max_integer_scale": 3,
+        })
+        # platform.get("id", "") fallback and explicit target overrides.
+        no_id = {"display": {"width": 256, "height": 224, "ui_paradigm": "tilemap"}}
+        self.assertEqual(compute_display_policy(no_id)["shell"], "standard")
+        self.assertEqual(compute_display_policy(snes, target_id="nes")["shell"], "tube_tv")
+        self.assertEqual(compute_display_policy(snes, target_id="nes")["native_height"], 224)
+        self.assertEqual(compute_display_policy(snes, target_id="gameboy")["shell"], "handheld")
+        self.assertEqual(compute_display_policy(snes, target_id="gameboy")["max_integer_scale"], 3)
+
+    def test_wide_standard_and_line_printer_policies(self) -> None:
+        wide = {"id": "dos", "display": {
+            "width": 320, "height": 240, "ui_paradigm": "bitmap"}}
+        self.assertEqual(compute_display_policy(wide), {
+            "shell": "standard", "allow_zoom": True, "native_width": 320,
+            "native_height": 240, "default_scale": 1, "max_integer_scale": 2,
+        })
+        too_wide = {"id": "dos", "display": {
+            "width": 640, "height": 240, "ui_paradigm": "bitmap"}}
+        self.assertEqual(compute_display_policy(too_wide)["allow_zoom"], False)
+        self.assertEqual(compute_display_policy(too_wide)["max_integer_scale"], 1)
+        line_printer = {"id": "tty", "display": {
+            "width": 80, "height": 25, "ui_paradigm": "line_printer"}}
+        self.assertEqual(compute_display_policy(line_printer)["allow_zoom"], False)
+        text_grid = {"id": "tty", "display": {
+            "width": 80, "height": 25, "ui_paradigm": "text_grid"}}
+        self.assertEqual(compute_display_policy(text_grid)["allow_zoom"], False)
+        self.assertEqual(compute_display_policy({}, target_id="dos")["shell"], "standard")
+        self.assertEqual(compute_display_policy({}, target_id="dos")["allow_zoom"], False)
+
+    def test_manifest_emits_display_policy(self) -> None:
+        keys = {"shell", "allow_zoom", "native_width", "native_height",
+                "default_scale", "max_integer_scale"}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "site"
+            build_web_showcase(out)
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            self.assertTrue(manifest["showcases"])
+            for sc in manifest["showcases"]:
+                policy = sc["display_policy"]
+                self.assertEqual(set(policy), keys, sc["slug"])
+                self.assertLessEqual(1, policy["default_scale"], sc["slug"])
+                self.assertLessEqual(policy["default_scale"], policy["max_integer_scale"], sc["slug"])
+
+
 class TestNoThirdPartyPlayer(unittest.TestCase):
     def test_repo_never_mentions_the_old_player(self) -> None:
         hits = [
@@ -239,6 +297,31 @@ class TestHeadlessVerify(unittest.TestCase):
             res = subprocess.run(
                 ["node", str(REPO_ROOT / "tests" / "browser" / "hub_regressions.mjs"), "--site", str(site),
                  "--chromium", CHROMIUM],
+                capture_output=True, text=True, timeout=300,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_allow_zoom_disabled_in_browser(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            targets = Path(tmp) / "targets"
+            showcases = Path(tmp) / "showcases"
+            targets.mkdir()
+            showcases.mkdir()
+            for target, showcase in (("snes", "blockcraft-snes"), ("gameboy", "blockcraft-gb")):
+                shutil.copytree(REPO_ROOT / "targets" / target, targets / target)
+                shutil.copytree(REPO_ROOT / "showcases" / showcase, showcases / showcase)
+                platform = targets / target / "platform.yaml"
+                text = platform.read_text(encoding="utf-8")
+                text = re.sub(r"(?m)^  width: \d+$", "  width: 640", text, count=1)
+                text = re.sub(r"(?m)^  height: \d+$", "  height: 240", text, count=1)
+                platform.write_text(text, encoding="utf-8")
+            site = Path(tmp) / "site"
+            manifest = build_web_showcase(site, targets_dir=targets, showcases_dir=showcases)
+            for sc in manifest["showcases"]:
+                self.assertFalse(sc["display_policy"]["allow_zoom"], sc["slug"])
+            res = subprocess.run(
+                ["node", str(REPO_ROOT / "tests" / "browser" / "hub_regressions.mjs"),
+                 "--site", str(site), "--allow-zoom-false-only", "--chromium", CHROMIUM],
                 capture_output=True, text=True, timeout=300,
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
