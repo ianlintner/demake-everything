@@ -296,7 +296,7 @@ a:hover {
   .app-shell { padding: 8px; gap: 12px; width: 100%; max-width: 100%; }
   .showcase-header { flex-wrap: wrap; gap: 10px; }
   .showcase-header h1 { min-width: 0; overflow-wrap: anywhere; }
-  .snes-top, .tube-tv-top { flex-wrap: wrap; gap: 8px; }
+  .tube-tv-top { flex-wrap: wrap; gap: 8px; }
   .topbar-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; }
   .topbar-actions .btn { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: break-word; word-break: normal; min-height: 44px; display: flex; align-items: center; justify-content: center; }
   #nav-tty, #nav-punch { white-space: normal; overflow-wrap: break-word; word-break: normal; }
