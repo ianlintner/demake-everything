@@ -521,6 +521,84 @@ def cmd_art(args: argparse.Namespace) -> int:
         return 1
 
 
+def cmd_mesh(args: argparse.Namespace) -> int:
+    from dmk.mesh import (MeshBakeOptions, bake_mesh, check_mesh,
+                          load_mesh, render_mesh_contact_sheet)
+
+    if args.mesh_command == "check":
+        try:
+            report = check_mesh(load_mesh(args.model) if str(args.model).startswith("builtin:")
+                                else Path(args.model), preset=args.preset,
+                                max_tris=args.max_tris, max_tex_bytes=args.max_tex_bytes,
+                                max_colors=args.max_colors)
+        except Exception as exc:
+            if args.json:
+                print(json.dumps({"ok": False, "error": str(exc), "preset": args.preset}))
+            else:
+                print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(report))
+        else:
+            print(f"mesh check: {args.preset} {'PASS' if report['ok'] else 'FAIL'} "
+                  f"({report['tris']} tris, {report['tex_bytes']} B tex)")
+            for err in report["errors"]:
+                print(f"  ERROR: {err}", file=sys.stderr)
+        return 0 if report["ok"] else 1
+
+    out_dir = Path(args.out)
+    try:
+        mesh = load_mesh(args.input)
+        options = MeshBakeOptions(
+            preset=args.preset, max_tris=args.max_tris, tex_size=args.tex_size,
+            max_colors=args.max_colors, max_tex_bytes=args.max_tex_bytes,
+            dither=args.dither, vertex_snap_bits=args.vertex_snap_bits,
+            use_blender=args.blender, blender_bin=args.blender_bin,
+            symbol_prefix=args.prefix,
+            targets_dir=Path(args.targets_dir) if args.targets_dir else None)
+        result = bake_mesh(mesh, options)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        written: list[str] = []
+        (out_dir / "model.glb").write_bytes(result.glb_bytes)
+        written += ["model.glb"]
+        if args.preview:
+            render_mesh_contact_sheet(result, out_dir / "preview.png", args.panel_size)
+            written.append("preview.png")
+        packed = result.dkc_packed
+        if packed is not None:
+            (out_dir / "tiles.chr").write_bytes(packed.chr_bytes)
+            (out_dir / "tilemap.bin").write_bytes(packed.tilemap_bytes)
+            (out_dir / "palette.pal").write_bytes(packed.palette_bytes)
+            (out_dir / "art_assets.h").write_text(packed.c_header, encoding="utf-8")
+            (out_dir / "spritesheet.png").write_bytes(result.dkc_sheet_png or b"")
+            written += ["tiles.chr", "tilemap.bin", "palette.pal", "art_assets.h",
+                        "spritesheet.png"]
+        written.append("mesh_report.json")
+        report = {**result.report,
+                  "preview_png": "preview.png" if args.preview else None,
+                  "files": sorted(written)}
+        (out_dir / "mesh_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        if args.json:
+            print(json.dumps(report))
+        else:
+            print(f"mesh: {args.preset} -> {out_dir} ({report['tris']} tris, "
+                  f"{report['tex_bytes']} B tex, {report['used_colors']} colors)")
+        return 0
+    except Exception as exc:
+        payload: dict[str, object] = {"ok": False, "error": str(exc), "preset": args.preset}
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "mesh_report.json").write_text(json.dumps(payload, indent=2),
+                                                      encoding="utf-8")
+        except OSError as io_exc:
+            payload["report_write_error"] = str(io_exc)
+        if args.json:
+            print(json.dumps(payload))
+        else:
+            print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="dmk", description="Demake Everything CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -578,6 +656,36 @@ def main(argv: list[str] | None = None) -> int:
     p_art.add_argument("--preview", action="store_true", help="Write preview.png")
     p_art.add_argument("--json", action="store_true", help="Emit JSON report")
     p_art.set_defaults(func=cmd_art)
+
+    p_mesh = sub.add_parser(
+        "mesh", help="Bake and validate retro PS1/N64/DKC low-poly 3D assets")
+    mesh_sub = p_mesh.add_subparsers(dest="mesh_command", required=True)
+    p_bake = mesh_sub.add_parser("bake", help="Bake a mesh into budget-checked retro assets")
+    p_bake.add_argument("input", help="builtin:<name>, OBJ or GLB path")
+    p_bake.add_argument("--preset", choices=("ps1", "n64", "dkc"), required=True)
+    p_bake.add_argument("-o", "--out", required=True, help="Output directory")
+    p_bake.add_argument("--tris", "--max-tris", dest="max_tris", type=int)
+    p_bake.add_argument("--tex-size", type=int)
+    p_bake.add_argument("--colors", "--max-colors", dest="max_colors", type=int)
+    p_bake.add_argument("--max-tex-bytes", "--tmem-limit", dest="max_tex_bytes", type=int)
+    p_bake.add_argument("--dither", choices=("bayer4x4", "none"), default="bayer4x4")
+    p_bake.add_argument("--vertex-snap-bits", type=int)
+    p_bake.add_argument("--blender", action="store_true")
+    p_bake.add_argument("--blender-bin")
+    p_bake.add_argument("--prefix", default="MESH")
+    p_bake.add_argument("--targets-dir")
+    p_bake.add_argument("--panel-size", type=int, default=160)
+    p_bake.add_argument("--preview", action="store_true")
+    p_bake.add_argument("--json", action="store_true")
+    p_bake.set_defaults(func=cmd_mesh)
+    p_mcheck = mesh_sub.add_parser("check", help="Validate a mesh against retro budgets")
+    p_mcheck.add_argument("model", help="builtin:<name>, OBJ or GLB path")
+    p_mcheck.add_argument("--preset", choices=("ps1", "n64", "dkc"), required=True)
+    p_mcheck.add_argument("--max-tris", type=int)
+    p_mcheck.add_argument("--max-tex-bytes", "--tmem-limit", dest="max_tex_bytes", type=int)
+    p_mcheck.add_argument("--max-colors", type=int)
+    p_mcheck.add_argument("--json", action="store_true")
+    p_mcheck.set_defaults(func=cmd_mesh)
 
     p_new = sub.add_parser("new-target", help="Write a new target pack from the template")
     p_new.add_argument("id", help="Target id (lowercase letters, digits, hyphens)")

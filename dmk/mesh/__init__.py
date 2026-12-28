@@ -68,6 +68,7 @@ from .presets import (
     snap_rgb555,
     snap_rgb555_channel,
 )
+from .preview import render_mesh_contact_sheet
 
 __all__ = [
     "BUILTIN_MESHES", "BakeResult", "DKC_PRESET", "MeshBakeOptions",
@@ -77,5 +78,6 @@ __all__ = [
     "build_retro_totem", "check_mesh", "compute_texture_bytes", "compute_vertex_normals",
     "decode_png_bytes", "get_preset", "load_mesh", "load_obj", "quantize_positions",
     "quantize_texture", "read_glb", "render_dkc_spritesheet",
+    "render_mesh_contact_sheet",
     "snap_rgb555", "snap_rgb555_channel", "write_glb",
 ]
