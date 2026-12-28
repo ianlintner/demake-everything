@@ -6,6 +6,7 @@ Only stdlib and public dmk rendering helpers are used.
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 from dmk.art.preview import BG, FG, FONT_5X7, LABEL_H, PAD
@@ -318,6 +319,8 @@ def _summary_panel(size: int, result: BakeResult) -> list[list[RGB]]:
     if not small:
         fields.append(f"CHR {dkc.get('chr_bytes', 0)}B")
     fields.append(f"STATUS: {'PASS' if rep.get('ok') else 'FAIL'}")
+    if sum(len(_wrap(f.upper(), text_w, 99)) for f in fields) > 8:
+        fields = [re.sub(r"\d+", lambda m: short(int(m.group())), f) for f in fields]
     lines: list[str] = []
     for field in fields:
         lines.extend(_wrap(field.upper(), text_w, 8 - len(lines)))

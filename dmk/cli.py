@@ -551,8 +551,8 @@ def cmd_mesh(args: argparse.Namespace) -> int:
         return 0 if report["ok"] else 1
 
     out_dir = Path(args.out)
-    from dmk.mesh.io import _publish
-    published: list[str] = []
+    from dmk.mesh.io import _publish, _unpublish
+    published: list[tuple[str, tuple[int, int]]] = []
     try:
         mesh = load_mesh(args.input)
         options = MeshBakeOptions(
@@ -591,16 +591,16 @@ def cmd_mesh(args: argparse.Namespace) -> int:
                 retryable = stale == ["mesh_report.json"]
                 if retryable:
                     try:
-                        retryable = json.loads(
-                            (out_dir / "mesh_report.json").read_text()).get("ok") is False
-                    except (OSError, ValueError):
+                        prior = json.loads((out_dir / "mesh_report.json").read_text())
+                        retryable = isinstance(prior, dict) and prior.get("ok") is False
+                    except (OSError, ValueError, AttributeError, TypeError):
                         retryable = False
                 if not retryable:
                     raise ValueError(f"output directory already contains mesh artifacts: {stale}")
         out_dir.mkdir(parents=True, exist_ok=True)
         for name, data in artifacts.items():
-            _publish(out_dir / name, data)
-            published.append(name)
+            identity = _publish(out_dir / name, data)
+            published.append((name, identity))
         if args.json:
             print(json.dumps(report))
         else:
@@ -608,9 +608,9 @@ def cmd_mesh(args: argparse.Namespace) -> int:
                   f"{report['tex_bytes']} B tex, {report['used_colors']} colors)")
         return 0
     except Exception as exc:
-        for name in published:
+        for name, identity in published:
             try:
-                (out_dir / name).unlink()
+                _unpublish(out_dir / name, identity)
             except OSError:
                 pass
         payload: dict[str, object] = {"ok": False, "error": str(exc), "preset": args.preset}

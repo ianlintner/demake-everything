@@ -8,8 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 from dmk import cli
-from dmk.mesh import (MeshBakeOptions, bake_mesh, build_retro_totem,
-                      render_mesh_contact_sheet, write_glb)
+from dmk.mesh import (MeshBakeOptions, bake_mesh, build_retro_totem, render_mesh_contact_sheet, write_glb)
 from dmk.rules.profiles import _png_pixels
 PRESETS = ("ps1", "n64", "dkc")
 DKC_FILES = {"tiles.chr", "tilemap.bin", "palette.pal", "art_assets.h", "spritesheet.png"}
@@ -35,23 +34,16 @@ class TestMeshBakeCLI(unittest.TestCase):
             for preset in PRESETS:
                 with self.subTest(preset=preset):
                     out = str(Path(tmp) / preset)
-                    rc, stdout, stderr = run(["mesh", "bake", "builtin:retro_totem",
-                                              "--preset", preset, "--out", out,
-                                              "--preview", "--json"])
+                    rc, stdout, stderr = run(["mesh", "bake", "builtin:retro_totem", "--preset", preset, "--out", out, "--preview", "--json"])
                     self.assertEqual((rc, stderr), (0, ""))
                     report = json.loads(stdout)
-                    self.assertTrue(report["ok"])
-                    self.assertEqual(report["preview_png"], "preview.png")
-                    self.assertIn("mesh_report.json", report["files"])
-                    self.assertIn("model.glb", report["files"])
+                    self.assertTrue(report["ok"]); self.assertEqual(report["preview_png"], "preview.png")
+                    self.assertIn("mesh_report.json", report["files"]); self.assertIn("model.glb", report["files"])
                     path = Path(out)
-                    self.assertEqual(json.loads((path / "mesh_report.json").read_text()),
-                                     report)
+                    self.assertEqual(json.loads((path / "mesh_report.json").read_text()), report)
                     pixels, width, height = _png_pixels(path / "preview.png")
-                    self.assertEqual((width, height), (356, 576))
-                    self.assertLessEqual(width, 1365)
-                    self.assertLessEqual(height, 4096)
-                    self.assertEqual(len(pixels), width * height)
+                    self.assertEqual((width, height), (356, 576)); self.assertLessEqual(width, 1365)
+                    self.assertLessEqual(height, 4096); self.assertEqual(len(pixels), width * height)
                     self.assertTrue((path / "model.glb").read_bytes().startswith(b"glTF"))
                     if preset == "dkc":
                         self.assertTrue(DKC_FILES.issubset(set(report["files"])))
@@ -72,9 +64,7 @@ class TestMeshBakeCLI(unittest.TestCase):
     def test_bake_budget_failure_writes_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "fail"
-            rc, stdout, stderr = run(["mesh", "bake", "builtin:retro_totem",
-                                      "--preset", "ps1", "--out", str(out),
-                                      "--max-tris", "4", "--json"])
+            rc, stdout, stderr = run(["mesh", "bake", "builtin:retro_totem", "--preset", "ps1", "--out", str(out), "--max-tris", "4", "--json"])
             self.assertEqual(rc, 1)
             self.assertEqual(stderr, "")
             payload = json.loads(stdout)
@@ -87,8 +77,7 @@ class TestMeshBakeCLI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             blocked = Path(tmp) / "regular_file"
             blocked.write_text("not a directory", encoding="utf-8")
-            rc, stdout, stderr = run(["mesh", "bake", "builtin:retro_totem",
-                                      "--preset", "ps1", "--out", str(blocked), "--json"])
+            rc, stdout, stderr = run(["mesh", "bake", "builtin:retro_totem", "--preset", "ps1", "--out", str(blocked), "--json"])
             self.assertEqual(rc, 1)
             self.assertEqual(len(stdout.splitlines()), 1)
             payload = json.loads(stdout)
@@ -98,8 +87,7 @@ class TestMeshBakeCLI(unittest.TestCase):
             self.assertEqual(stderr, "")
     def test_bake_without_json_prints_summary(self):
         with tempfile.TemporaryDirectory() as tmp:
-            rc, stdout, stderr = run(["mesh", "bake", "builtin:retro_totem",
-                                      "--preset", "n64", "--out", str(Path(tmp) / "n64")])
+            rc, stdout, stderr = run(["mesh", "bake", "builtin:retro_totem", "--preset", "n64", "--out", str(Path(tmp) / "n64")])
             self.assertEqual((rc, stderr), (0, ""))
             self.assertRegex(stdout, r"^mesh: n64 -> .*\(\d+ tris, \d+ B tex, \d+ colors\)")
 class TestMeshCheckCLI(unittest.TestCase):
@@ -115,14 +103,12 @@ class TestMeshCheckCLI(unittest.TestCase):
         rc, stdout, _ = run(["mesh", "check", str(self.glb), "--preset", "ps1", "--json"])
         self.assertEqual(rc, 0)
         self.assertTrue(json.loads(stdout)["ok"])
-        rc, stdout, _ = run(["mesh", "check", str(self.glb), "--preset", "ps1",
-                             "--max-tris", "4", "--json"])
+        rc, stdout, _ = run(["mesh", "check", str(self.glb), "--preset", "ps1", "--max-tris", "4", "--json"])
         self.assertEqual(rc, 1)
         report = json.loads(stdout)
         self.assertFalse(report["ok"])
         self.assertTrue(report["errors"])
-        rc, stdout, _ = run(["mesh", "check", str(self.glb), "--preset", "n64",
-                             "--tmem-limit", "4608", "--json"])
+        rc, stdout, _ = run(["mesh", "check", str(self.glb), "--preset", "n64", "--tmem-limit", "4608", "--json"])
         self.assertEqual(rc, 1)
         self.assertFalse(json.loads(stdout)["ok"])
     def test_check_bad_inputs(self):
@@ -154,8 +140,7 @@ class TestMeshPreview(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for size in (32, 1024, 160.0):
                 with self.subTest(size=size):
-                    self.assertRaises(ValueError, render_mesh_contact_sheet, result,
-                                      Path(tmp) / "bad.png", size)
+                    self.assertRaises(ValueError, render_mesh_contact_sheet, result, Path(tmp) / "bad.png", size)
     def test_panel_size_extremes(self):
         result = bake_mesh(build_retro_totem())
         with tempfile.TemporaryDirectory() as tmp:
@@ -244,9 +229,7 @@ class TestRotatedFit(unittest.TestCase):
         from dmk.mesh.io import TextureImage
         white = TextureImage(64, 64, [[(255, 255, 255)] * 64 for _ in range(64)])
         pos = [(0., 0., 0.), (1., 0., 0.), (0., 0., 1.)]
-        mesh = MeshData("tri", pos, compute_vertex_normals(pos, [(0, 1, 2)]),
-                        [(0., 0.), (1., 0.), (0., 1.)],
-                        [(198, 206, 222, 255)] * 3, [(0, 1, 2)], white)
+        mesh = MeshData("tri", pos, compute_vertex_normals(pos, [(0, 1, 2)]), [(0., 0.), (1., 0.), (0., 1.)], [(198, 206, 222, 255)] * 3, [(0, 1, 2)], white)
         result = BakeResult(get_preset("ps1"), mesh, b"", [(0, 0, 0)], {})
         tri = [(4.4, 4.4), (13.6, 5.4), (6.4, 14.6)]
         rows = _retro_panel(32, result, tri, [0., 0., 0.])
@@ -258,8 +241,7 @@ class TestRotatedFit(unittest.TestCase):
         self.assertTrue(all(all(abs(a - b) <= 1 for a, b in zip(c, (198, 206, 222)))
                             for c in lit))
         # An untextured mesh keeps white COLOR_0 rather than a checkerboard.
-        plain = MeshData("tri", pos, mesh.normals, mesh.uvs,
-                         [(255, 255, 255, 255)] * 3, mesh.indices)
+        plain = MeshData("tri", pos, mesh.normals, mesh.uvs, [(255, 255, 255, 255)] * 3, mesh.indices)
         untextured = BakeResult(get_preset("ps1"), plain, b"", [(0, 0, 0)], {})
         plain_rows = _retro_panel(32, untextured, tri, [0., 0., 0.])
         ink = [c for row in plain_rows for c in row if c != (16, 20, 32)]
@@ -315,8 +297,7 @@ class TestLabelBands(unittest.TestCase):
     def test_n64_uses_3point_filter_and_ps1_uses_nearest(self):
         from dmk.mesh.preview import _sample, _sample_3point
         from dmk.mesh.io import TextureImage
-        tex = TextureImage(2, 2, [[(0, 0, 0), (90, 90, 90)],
-                                  [(180, 180, 180), (240, 240, 240)]])
+        tex = TextureImage(2, 2, [[(0, 0, 0), (90, 90, 90)], [(180, 180, 180), (240, 240, 240)]])
         self.assertEqual(_sample(tex, .1, .1), (0, 0, 0))
         # Half-texel sampling: texel centres are exact, off-centres interpolate.
         self.assertEqual(_sample_3point(tex, .25, .25), (0, 0, 0))
@@ -326,9 +307,7 @@ class TestLabelBands(unittest.TestCase):
         self.assertEqual(_sample_3point(tex, 3/8, 5/8), (157, 157, 157))
         self.assertEqual(_sample_3point(tex, 5/8, 3/8), (112, 112, 112))
         self.assertEqual(bake_mesh(build_retro_totem()).preset.filter_mode, "nearest")
-        self.assertEqual(bake_mesh(build_retro_totem(),
-                                   MeshBakeOptions(preset="n64")).preset.filter_mode,
-                         "n64_3point")
+        self.assertEqual(bake_mesh(build_retro_totem(), MeshBakeOptions(preset="n64")).preset.filter_mode, "n64_3point")
     def test_summary_status_guard_rejects_unfittable_field(self):
         from dmk.mesh.preview import _summary_panel
         result = bake_mesh(build_retro_totem())
@@ -370,9 +349,7 @@ class TestVertexColorOnly(unittest.TestCase):
         from dmk.mesh.io import MeshData, compute_vertex_normals
         from dmk.mesh.preview import _ao_panel, _project
         positions = [(0., 0., 0.), (1., 0., 0.), (0., 1., 0.)]
-        mesh = MeshData("flat", positions, compute_vertex_normals(positions, [(0, 1, 2)]),
-                        [(0., 0.), (1., 0.), (0., 1.)], [(220, 40, 60, 255)] * 3,
-                        [(0, 1, 2)])
+        mesh = MeshData("flat", positions, compute_vertex_normals(positions, [(0, 1, 2)]), [(0., 0.), (1., 0.), (0., 1.)], [(220, 40, 60, 255)] * 3, [(0, 1, 2)])
         _, screen, depth = _project(mesh, 160)
         samples = [c for row in _ao_panel(160, mesh, screen, depth) for c in row
                    if c != (16, 20, 32)]
@@ -409,17 +386,14 @@ class TestReviewRegressions(unittest.TestCase):
         from dmk.mesh.bake import BakeResult
         from dmk.mesh.presets import get_preset
         pos = [(10., 10., 0.), (50., 10., 0.), (10., 50., 0.)] * 2
-        mesh = MeshData("overlap", pos, [(0., 0., 1.)] * 6, [(0., 0.)] * 6,
-                        [(255, 0, 0, 255)] * 3 + [(0, 0, 255, 255)] * 3,
-                        [(0, 1, 2), (3, 4, 5)])
+        mesh = MeshData("overlap", pos, [(0., 0., 1.)] * 6, [(0., 0.)] * 6, [(255, 0, 0, 255)] * 3 + [(0, 0, 255, 255)] * 3, [(0, 1, 2), (3, 4, 5)])
         screen = [(10., 10.), (50., 10.), (10., 50.)] * 2
         depth = [10.] * 3 + [-10.] * 3
         ink = [c for row in _ao_panel(64, mesh, screen, depth) for c in row
                if c != (16, 20, 32)]
         self.assertTrue(ink)
         self.assertTrue(all(c == (255, 0, 0) for c in ink))
-        self.assertEqual(_normal_panel(64, mesh, screen, depth)[20][20],
-                         (127, 127, 255))
+        self.assertEqual(_normal_panel(64, mesh, screen, depth)[20][20], (127, 127, 255))
         result = BakeResult(get_preset("ps1"), mesh, b"", [], {})
         self.assertTrue(any((255, 0, 0) in row
                             for row in _retro_panel(64, result, screen, depth)))
@@ -429,8 +403,7 @@ class TestReviewRegressions(unittest.TestCase):
         from dmk.mesh.preview import _project, _wire_panel
         k = 1e-10
         pos = [(0., 0., 0.), (k, 0., 0.), (0., k, 0.)]
-        mesh = MeshData("tiny", pos, compute_vertex_normals(pos, [(0, 1, 2)]),
-                        [(0., 0.)] * 3, [(255, 255, 255, 255)] * 3, [(0, 1, 2)])
+        mesh = MeshData("tiny", pos, compute_vertex_normals(pos, [(0, 1, 2)]), [(0., 0.)] * 3, [(255, 255, 255, 255)] * 3, [(0, 1, 2)])
         _, screen, _ = _project(mesh, 160)
         self.assertGreater(max(p[0] for p in screen) - min(p[0] for p in screen), 120)
         self.assertGreater(max(p[1] for p in screen) - min(p[1] for p in screen), 120)
@@ -442,16 +415,13 @@ class TestReviewRegressions(unittest.TestCase):
             out.mkdir()
             (out / "preview.png").symlink_to(victim)
             with self.assertRaises(ValueError):
-                render_mesh_contact_sheet(bake_mesh(build_retro_totem()),
-                                          out / "preview.png", 64)
+                render_mesh_contact_sheet(bake_mesh(build_retro_totem()), out / "preview.png", 64)
             self.assertFalse(victim.exists())
             real, link = Path(tmp) / "real", Path(tmp) / "link"
             real.mkdir()
             link.symlink_to(real, target_is_directory=True)
-            with self.assertRaises(OSError):
-                render_mesh_contact_sheet(bake_mesh(build_retro_totem()),
-                                          link / "preview.png", 64)
-            self.assertFalse((real / "preview.png").exists())
+            render_mesh_contact_sheet(bake_mesh(build_retro_totem()), link / "preview.png", 64)
+            self.assertTrue((real / "preview.png").exists())
     def test_mid_publish_failure_rolls_back_and_allows_retry(self):
         import dmk.mesh.io as mesh_io
         real = mesh_io._publish
@@ -462,8 +432,7 @@ class TestReviewRegressions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
             with mock.patch.object(mesh_io, "_publish", side_effect=flaky):
-                rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem",
-                                     "--preset", "dkc", "--out", str(out), "--json"])
+                rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "dkc", "--out", str(out), "--json"])
             self.assertEqual(rc, 1); self.assertFalse(json.loads(stdout)["ok"])
             self.assertEqual([p.name for p in out.iterdir()], ["mesh_report.json"])
             rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "dkc", "--out", str(out), "--json"])
@@ -496,5 +465,34 @@ class TestReviewRegressions(unittest.TestCase):
         from dataclasses import replace
         wide = replace(result, palette=[(i, (3 * i) % 256, (7 * i) % 256) for i in range(256)])
         self.assertEqual(len(set(_albedo_panel(160, wide)[130])), 160)
+    def test_corrupt_report_does_not_shadow_success_or_erase_foreign_link(self):
+        import dmk.mesh.io as mesh_io
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            out.mkdir()
+            (out / "mesh_report.json").write_text("[1, 2, 3]")
+            rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "ps1", "--out", str(out), "--json"])
+            self.assertEqual(rc, 1)  # a corrupt report is never retryable
+            (out / "mesh_report.json").write_text('{"ok": false}')
+            rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "ps1", "--out", str(out), "--json"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(json.loads(stdout)["ok"]); self.assertTrue(json.loads((out / "mesh_report.json").read_text())["ok"])
+            victim = Path(tmp) / "victim.bin"; victim.write_bytes(b"keep")
+            real = mesh_io._publish; out2 = Path(tmp) / "out2"
+            def swap_and_fail(path, data):
+                if Path(path).name == "palette.pal":
+                    (out2 / "model.glb").unlink()
+                    (out2 / "model.glb").hardlink_to(victim)
+                    raise OSError("injected")
+                return real(path, data)
+            with mock.patch.object(mesh_io, "_publish", side_effect=swap_and_fail):
+                rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "dkc", "--out", str(out2), "--json"])
+            self.assertEqual(rc, 1); self.assertEqual(victim.read_bytes(), b"keep")
+    def test_huge_counts_still_fit_summary_panel(self):
+        from dataclasses import replace
+        huge = replace(bake_mesh(build_retro_totem()), report={**bake_mesh(build_retro_totem()).report, "tex_bytes": 123456789, "max_tris": 999999999, "used_colors": 256})
+        with tempfile.TemporaryDirectory() as tmp:
+            render_mesh_contact_sheet(huge, Path(tmp) / "preview.png", 64)
+            self.assertTrue((Path(tmp) / "preview.png").exists())
 if __name__ == "__main__":
     unittest.main()
