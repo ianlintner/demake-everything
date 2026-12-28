@@ -61,8 +61,7 @@ class TestMeshBakeCLI(unittest.TestCase):
     def test_dkc_artifact_bytes_match_baker(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "dkc"
-            rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "dkc",
-                                 "--out", str(out), "--json"])
+            rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "dkc", "--out", str(out), "--json"])
             self.assertEqual(rc, 0)
             self.assertTrue(json.loads(stdout)["ok"])
             packed = bake_mesh(build_retro_totem(), MeshBakeOptions(preset="dkc")).dkc_packed
@@ -110,21 +109,18 @@ class TestMeshCheckCLI(unittest.TestCase):
         baked = bake_mesh(build_retro_totem())
         self.glb = self.root / "model.glb"
         write_glb(baked.mesh, self.glb)
-
     def tearDown(self):
         self.tmp.cleanup()
     def test_check_pass_and_failures(self):
         rc, stdout, _ = run(["mesh", "check", str(self.glb), "--preset", "ps1", "--json"])
         self.assertEqual(rc, 0)
         self.assertTrue(json.loads(stdout)["ok"])
-
         rc, stdout, _ = run(["mesh", "check", str(self.glb), "--preset", "ps1",
                              "--max-tris", "4", "--json"])
         self.assertEqual(rc, 1)
         report = json.loads(stdout)
         self.assertFalse(report["ok"])
         self.assertTrue(report["errors"])
-
         rc, stdout, _ = run(["mesh", "check", str(self.glb), "--preset", "n64",
                              "--tmem-limit", "4608", "--json"])
         self.assertEqual(rc, 1)
@@ -152,8 +148,6 @@ class TestMeshCheckCLI(unittest.TestCase):
         rc, stdout, _ = run(["mesh", "check", str(self.glb), "--preset", "ps1"])
         self.assertEqual(rc, 0)
         self.assertIn("mesh check: ps1 PASS", stdout)
-
-
 class TestMeshPreview(unittest.TestCase):
     def test_invalid_panel_sizes(self):
         result = bake_mesh(build_retro_totem())
@@ -190,8 +184,6 @@ class TestMeshPreview(unittest.TestCase):
                      for y in range(dh) for x in range(dw)]
             self.assertTrue(set(panel))
             self.assertTrue(set(panel).issubset(source))
-
-
 class TestCLICompatibility(unittest.TestCase):
     def test_existing_subcommands_remain_registered(self):
         for command, argv, target in (
@@ -215,20 +207,13 @@ class TestCLICompatibility(unittest.TestCase):
     def test_qa_terminal_dispatch_precedes_rom_lookup(self):
         from types import SimpleNamespace
         plan = {"target_id": "tty", "qa_script": "x", "artifacts": []}
-        platform = {"emulator": {"adapter": "terminal"}}
         args = SimpleNamespace(showcase=".", profile=None, mp4=False, targets_dir=None)
-        with mock.patch.object(cli, "validate_demake", return_value=SimpleNamespace(ok=True, errors=[])), \
-             mock.patch.object(cli, "load_showcase_ir", return_value=("ir", plan, None)), \
-             mock.patch.object(cli, "load_target_platform", return_value=("p", {"emulator": platform["emulator"]})), \
-             mock.patch.object(cli, "effective_profile_id", return_value=None), \
-             mock.patch.object(cli, "first_rom") as rom, \
-             mock.patch.object(cli, "_qa_terminal", return_value=0) as terminal:
+        P = mock.patch.object
+        with P(cli, "validate_demake", return_value=SimpleNamespace(ok=True, errors=[])), P(cli, "load_showcase_ir", return_value=("ir", plan, None)), P(cli, "load_target_platform", return_value=("p", {"emulator": {"adapter": "terminal"}})), P(cli, "effective_profile_id", return_value=None), P(cli, "first_rom") as rom, P(cli, "_qa_terminal", return_value=0) as terminal:
             self.assertEqual(cli.cmd_qa(args), 0)
         terminal.assert_called_once()
         rom.assert_not_called()
         self.assertRaises(SystemExit, cli.main, ["mesh"])
-
-
 # --- Regressions for published draft-preview findings (PR #47) ---
 class TestRotatedFit(unittest.TestCase):
     def test_every_projected_vertex_and_rendered_edge_inside_panel(self):
@@ -280,8 +265,6 @@ class TestRotatedFit(unittest.TestCase):
         ink = [c for row in plain_rows for c in row if c != (16, 20, 32)]
         self.assertTrue(ink)
         self.assertTrue(all(all(v >= 254 for v in c) for c in ink))
-
-
 class TestLabelBands(unittest.TestCase):
     def test_complete_two_line_captions_inside_16px_bands(self):
         from dmk.mesh.preview import LABELS, _glyph_bounds, _text_width, _wrap
@@ -382,8 +365,6 @@ class TestLabelBands(unittest.TestCase):
         for (x, y), (xx, yy) in zip(ink, ink[1:]):
             self.assertLessEqual(abs((xx - x) - (yy - y)), 1)
             self.assertLessEqual(abs(xx - x), 1)
-
-
 class TestVertexColorOnly(unittest.TestCase):
     def test_flat_colored_mesh_keeps_exact_color_0(self):
         from dmk.mesh.io import MeshData, compute_vertex_normals
@@ -421,8 +402,6 @@ class TestVertexColorOnly(unittest.TestCase):
                                   for row in rows[56:63]],
                                  [[c for c in row if c == (239, 68, 68)]
                                   for row in expected[56:63]])
-
-
 class TestReviewRegressions(unittest.TestCase):
     def test_front_face_wins_depth_test(self):
         from dmk.mesh.io import MeshData
@@ -444,6 +423,7 @@ class TestReviewRegressions(unittest.TestCase):
         result = BakeResult(get_preset("ps1"), mesh, b"", [], {})
         self.assertTrue(any((255, 0, 0) in row
                             for row in _retro_panel(64, result, screen, depth)))
+        self.assertEqual(_ao_panel(64, mesh, screen, depth)[0][0], (16, 20, 32))
     def test_subunit_mesh_still_fills_panel(self):
         from dmk.mesh.io import MeshData, compute_vertex_normals
         from dmk.mesh.preview import _project, _wire_panel
@@ -465,24 +445,47 @@ class TestReviewRegressions(unittest.TestCase):
                 render_mesh_contact_sheet(bake_mesh(build_retro_totem()),
                                           out / "preview.png", 64)
             self.assertFalse(victim.exists())
+            real, link = Path(tmp) / "real", Path(tmp) / "link"
+            real.mkdir()
+            link.symlink_to(real, target_is_directory=True)
+            with self.assertRaises(OSError):
+                render_mesh_contact_sheet(bake_mesh(build_retro_totem()),
+                                          link / "preview.png", 64)
+            self.assertFalse((real / "preview.png").exists())
+    def test_mid_publish_failure_rolls_back_and_allows_retry(self):
+        import dmk.mesh.io as mesh_io
+        real = mesh_io._publish
+        def flaky(path, data):
+            if Path(path).name == "palette.pal":
+                raise OSError("injected")
+            return real(path, data)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            with mock.patch.object(mesh_io, "_publish", side_effect=flaky):
+                rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem",
+                                     "--preset", "dkc", "--out", str(out), "--json"])
+            self.assertEqual(rc, 1); self.assertFalse(json.loads(stdout)["ok"])
+            self.assertEqual([p.name for p in out.iterdir()], ["mesh_report.json"])
+            rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "dkc", "--out", str(out), "--json"])
+            self.assertEqual(rc, 0)
     def test_failed_bake_publishes_no_model_and_rejects_reuse(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
-            rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "ps1",
-                                 "--out", str(out), "--panel-size", "63", "--preview", "--json"])
+            rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "ps1", "--out", str(out), "--panel-size", "63", "--preview", "--json"])
             self.assertEqual(rc, 1)
             self.assertFalse(json.loads(stdout)["ok"])
             self.assertFalse((out / "model.glb").exists())
             self.assertFalse(json.loads((out / "mesh_report.json").read_text())["ok"])
-            rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "ps1",
-                                 "--out", str(out), "--json"])
+            rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "ps1", "--out", str(out), "--json"])
             self.assertEqual(rc, 0)
             self.assertTrue(json.loads(stdout)["ok"])
             self.assertTrue((out / "model.glb").exists())
-            rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "ps1",
-                                 "--out", str(out), "--json"])
+            rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "ps1", "--out", str(out), "--json"])
             self.assertEqual(rc, 1)
             self.assertIn("already contains", json.loads(stdout)["error"])
+            rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "dkc", "--out", str(out), "--json"])
+            self.assertEqual(rc, 1)
+            self.assertFalse((out / "tiles.chr").exists())
     def test_summary_and_palette_keep_all_diagnostics(self):
         from dmk.mesh.preview import _albedo_panel, _summary_panel
         result = bake_mesh(build_retro_totem(), MeshBakeOptions(preset="dkc"))
@@ -491,9 +494,7 @@ class TestReviewRegressions(unittest.TestCase):
         self.assertEqual(len(rows), 64)
         self.assertTrue(any(c == (144, 206, 108) for row in rows for c in row))
         from dataclasses import replace
-        wide = replace(result, palette=[(i, (3 * i) % 256, (7 * i) % 256)
-                                        for i in range(256)])
+        wide = replace(result, palette=[(i, (3 * i) % 256, (7 * i) % 256) for i in range(256)])
         self.assertEqual(len(set(_albedo_panel(160, wide)[130])), 160)
-
 if __name__ == "__main__":
     unittest.main()

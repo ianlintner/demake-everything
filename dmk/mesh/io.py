@@ -355,7 +355,9 @@ def write_glb(mesh: MeshData, path: Path | str | None = None) -> bytes:
     return out
 
 def _publish(path, data):
-    fd = _walk(path.parent.resolve())
+    # Pin every path component from the root: resolve() would have followed a
+    # symlinked ancestor before we could refuse it.
+    fd = _walk(Path(path).absolute().parent)
     try:
         try:
             old = os.stat(path.name, dir_fd=fd, follow_symlinks=False)

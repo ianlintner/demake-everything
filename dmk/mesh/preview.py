@@ -6,13 +6,12 @@ Only stdlib and public dmk rendering helpers are used.
 from __future__ import annotations
 
 import math
-import os
 from pathlib import Path
 
 from dmk.art.preview import BG, FG, FONT_5X7, LABEL_H, PAD
 from dmk.art.render import encode_png_rgb
 from dmk.mesh.bake import BakeResult
-from dmk.mesh.io import MeshData, TextureImage
+from dmk.mesh.io import MeshData, TextureImage, _publish
 
 RGB = tuple[int, int, int]
 Vec3 = tuple[float, float, float]
@@ -293,9 +292,21 @@ def _summary_panel(size: int, result: BakeResult) -> list[list[RGB]]:
     rep = result.report
     dkc = rep.get("dkc_snes") or {}
     small = size < 128
-    tris = f"TRIS {rep.get('tris', 0)}/{rep.get('max_tris', 0)}"
-    if _text_width(tris.upper()) > size - (4 if size >= 128 else 0):
-        tris = f"T{rep.get('tris', 0)}/{rep.get('max_tris', 0)}"
+    step = 8 if small else 16
+    text_x, text_w = (0, size) if small else (2, size - 4)
+    def short(value):
+        if value >= 10**6:
+            return f"{value / 10**6:.0f}M"
+        if value >= 10**4:
+            return f"{value / 10**3:.0f}K"
+        return str(value)
+    n, limit = rep.get('tris', 0), rep.get('max_tris', 0)
+    tris = f"TRIS {n}/{limit}"
+    for candidate in (tris, f"T{n}/{limit}", f"{n}/{limit}",
+                      f"T{short(n)}/{short(limit)}", f"{short(n)}/{short(limit)}"):
+        if _text_width(candidate.upper()) <= text_w:
+            tris = candidate
+            break
     fields = [
         f"PRESET {rep.get('preset', '?')}", tris,
         f"TEX {rep.get('tex_width', 0)}x{rep.get('tex_height', 0)}",
@@ -307,8 +318,6 @@ def _summary_panel(size: int, result: BakeResult) -> list[list[RGB]]:
     if not small:
         fields.append(f"CHR {dkc.get('chr_bytes', 0)}B")
     fields.append(f"STATUS: {'PASS' if rep.get('ok') else 'FAIL'}")
-    step = 8 if small else 16
-    text_x, text_w = (0, size) if small else (2, size - 4)
     lines: list[str] = []
     for field in fields:
         lines.extend(_wrap(field.upper(), text_w, 8 - len(lines)))
@@ -324,31 +333,6 @@ def _summary_panel(size: int, result: BakeResult) -> list[list[RGB]]:
             rows[sep] = [(24, 30, 44) for _ in range(size)]
     return rows
 
-
-def _publish(path: Path, data: bytes) -> None:
-    """Guarded exclusive staging: never follow a destination symlink."""
-    path = Path(path)
-    fd = os.open(path.parent.resolve(), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        try:
-            old = os.stat(path.name, dir_fd=fd, follow_symlinks=False)
-            if old.st_mode & 0o170000 != 0o100000 or old.st_uid != os.geteuid():
-                raise ValueError("expected a regular owned output file")
-            mode = old.st_mode & 0o600
-        except FileNotFoundError:
-            mode = 0o600
-        tmp = ".mesh-preview-" + os.urandom(16).hex()
-        try:
-            staged = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
-            with os.fdopen(staged, "wb") as dest:
-                dest.write(data)
-                os.fchmod(dest.fileno(), mode)
-            os.replace(tmp, path.name, src_dir_fd=fd, dst_dir_fd=fd)
-        except BaseException:
-            os.unlink(tmp, dir_fd=fd)
-            raise
-    finally:
-        os.close(fd)
 
 def render_mesh_contact_sheet(result: BakeResult, out_path: Path,
                               panel_size: int = 160) -> Path:

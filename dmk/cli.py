@@ -522,6 +522,9 @@ def cmd_art(args: argparse.Namespace) -> int:
         return 1
 
 
+MESH_ARTIFACTS = ("model.glb", "preview.png", "tiles.chr", "tilemap.bin",
+                  "palette.pal", "art_assets.h", "spritesheet.png", "mesh_report.json")
+
 def cmd_mesh(args: argparse.Namespace) -> int:
     from dmk.mesh import (MeshBakeOptions, bake_mesh, check_mesh,
                           load_mesh, render_mesh_contact_sheet)
@@ -549,6 +552,7 @@ def cmd_mesh(args: argparse.Namespace) -> int:
 
     out_dir = Path(args.out)
     from dmk.mesh.io import _publish
+    published: list[str] = []
     try:
         mesh = load_mesh(args.input)
         options = MeshBakeOptions(
@@ -579,22 +583,24 @@ def cmd_mesh(args: argparse.Namespace) -> int:
                   "files": written}
         artifacts["mesh_report.json"] = json.dumps(report, indent=2).encode("utf-8")
         # Validate and render everything BEFORE publishing. Refuse to reuse a
-        # directory holding a previous artifact set: a preset change would
-        # otherwise leave stale files beside a fresh model.
+        # directory holding artifact files from a previous set. A lone failure
+        # report is retryable; a success report without its model is stale.
         if out_dir.exists():
-            stale = [name for name in written if (out_dir / name).exists()]
-            # A prior failed bake leaves only a failure report; allow a retry.
-            if stale == ["mesh_report.json"]:
-                try:
-                    if not json.loads((out_dir / "mesh_report.json").read_text()).get("ok"):
-                        stale = []
-                except (OSError, ValueError):
-                    pass
+            stale = [name for name in MESH_ARTIFACTS if (out_dir / name).exists()]
             if stale:
-                raise ValueError(f"output directory already contains mesh artifacts: {stale}")
+                retryable = stale == ["mesh_report.json"]
+                if retryable:
+                    try:
+                        retryable = json.loads(
+                            (out_dir / "mesh_report.json").read_text()).get("ok") is False
+                    except (OSError, ValueError):
+                        retryable = False
+                if not retryable:
+                    raise ValueError(f"output directory already contains mesh artifacts: {stale}")
         out_dir.mkdir(parents=True, exist_ok=True)
         for name, data in artifacts.items():
             _publish(out_dir / name, data)
+            published.append(name)
         if args.json:
             print(json.dumps(report))
         else:
@@ -602,6 +608,11 @@ def cmd_mesh(args: argparse.Namespace) -> int:
                   f"{report['tex_bytes']} B tex, {report['used_colors']} colors)")
         return 0
     except Exception as exc:
+        for name in published:
+            try:
+                (out_dir / name).unlink()
+            except OSError:
+                pass
         payload: dict[str, object] = {"ok": False, "error": str(exc), "preset": args.preset}
         try:
             out_dir.mkdir(parents=True, exist_ok=True)
