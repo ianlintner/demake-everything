@@ -29,9 +29,21 @@ def _clamp(value: float) -> int:
     return max(0, min(255, int(value)))
 
 
+# FONT_5X7 has no '?' glyph; supply one so fallback text stays readable and
+# never triggers a KeyError in _label's pattern lookup.
+QUERY_GLYPH = ("#####", "    #", "   # ", "  #  ", "  #  ", "     ", "  #  ")
+
+
+def _glyph(ch: str) -> tuple[str, ...]:
+    """Single lookup point for glyph patterns, with a visible '?' fallback."""
+    if ch == "?":
+        return QUERY_GLYPH
+    return FONT_5X7.get(ch, FONT_5X7[" "])
+
+
 def _glyph_bounds(ch: str) -> tuple[int, int]:
     """Inclusive left/right ink columns of a 5x7 glyph (both margins trimmed)."""
-    rows = FONT_5X7.get(ch, FONT_5X7[" "])
+    rows = _glyph(ch)
     filled = [x for x in range(5) if any(row[x] == "#" for row in rows)]
     return (filled[0], filled[-1]) if filled else (0, -1)
 
@@ -83,7 +95,7 @@ def _label(rows: list[list[RGB]], label: str, x0: int, y0: int, width: int,
             if right < left:
                 pos += 1
                 continue
-            pattern = FONT_5X7[ch]
+            pattern = _glyph(ch)
             if i:
                 prev_right = _glyph_bounds(text[i - 1])[1]
                 pos += max(1, left - prev_right)
@@ -323,9 +335,9 @@ def _summary_panel(size: int, result: BakeResult) -> list[list[RGB]]:
     for i, text in enumerate(lines[:8]):
         colour = (GREEN if rep.get("ok") else RED) if text.startswith("STATUS") else FG
         _label(rows, text, text_x, i * step, text_w, colour)
-        # Separators live only in blank rows below a full 7px glyph band.
+        # Row 7 is the gap between 7px lines; painting there never covers glyphs.
         sep = i * step + 7
-        if sep + 7 < size and i + 1 < len(lines) and not lines[i + 1]:
+        if sep + 7 < size and i + 1 < len(lines):
             rows[sep] = [(24, 30, 44) for _ in range(size)]
     if not rep.get("ok"):
         for y in range(size - 3, size):

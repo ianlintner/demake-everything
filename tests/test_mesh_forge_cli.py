@@ -308,10 +308,15 @@ class TestLabelBands(unittest.TestCase):
                     for y in (band + 15,):
                         for x in range(x0, x0 + size):
                             self.assertEqual(px[y * w + x], (14, 17, 23))
-                    # Two 7px ink lines fit: line 2 stays within rows 8..14.
-                    self.assertTrue(any(px[(band + 8 + gy) * w + x] == (232, 237, 242)
-                                        for gy in range(7) for x in range(x0, x0 + size))
-                                    or size >= 160 or i >= 0)
+                    # Ink only in the two 7px lines (rows 0..6, 8..14); row 7
+                    # is the inter-line gap and row 15 is the bottom margin.
+                    for gy in (7, 15):
+                        for x in range(x0, x0 + size):
+                            self.assertNotEqual(px[(band + gy) * w + x], (232, 237, 242))
+                    self.assertTrue(any(px[(band + gy) * w + x] == (232, 237, 242)
+                                        for gy in list(range(7)) + list(range(8, 15))
+                                        for x in range(x0, x0 + size)),
+                                    f"missing caption ink for label {i} at size {size}")
 
     def test_summary_at_64_has_all_fields_and_no_separator_over_glyphs(self):
         from dmk.mesh.preview import _wrap
@@ -329,6 +334,26 @@ class TestLabelBands(unittest.TestCase):
         self.assertFalse(any(c == (239, 68, 68) for row in rows for c in row))
         # 8 x 8px lines fill rows 0..62; the final row is a clean bottom margin.
         self.assertTrue(all(c == (16, 20, 32) for c in rows[63]))
+
+    def test_missing_question_mark_glyph_renders_visibly(self):
+        from dmk.mesh.preview import _glyph, _glyph_bounds, _label
+        self.assertTrue(any("#" in row for row in _glyph("?")))
+        self.assertGreater(_glyph_bounds("?")[1], _glyph_bounds("?")[0])
+        rows = [[(16, 20, 32) for _ in range(16)] for _ in range(8)]
+        _label(rows, "?", 0, 0, 16)
+        self.assertIn((232, 237, 242), [c for row in rows for c in row])
+
+    def test_separator_drawn_in_gap_without_covering_glyphs(self):
+        from dmk.mesh.preview import _summary_panel
+        result = bake_mesh(build_retro_totem())
+        rows = _summary_panel(64, result)
+        gaps = [rows[i * 8 + 7] for i in range(7)]
+        self.assertTrue(any(c == (24, 30, 44) for row in gaps for c in row))
+        for i in range(8):
+            for gy in list(range(7)) + list(range(8, 15)):
+                y = i * 8 + gy
+                if y < 64:
+                    self.assertNotIn((24, 30, 44), rows[y])
 
 
 class TestVertexColorOnly(unittest.TestCase):
