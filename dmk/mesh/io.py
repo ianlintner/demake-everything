@@ -355,12 +355,7 @@ def write_glb(mesh: MeshData, path: Path | str | None = None) -> bytes:
     return out
 
 def _publish(path, data):
-    # Canonicalise ancestor symlinks for compatibility (e.g. symlinked TMPDIR)
-    # and pin every real component of the resulting parent with _walk. The
-    # leaf itself is never resolved: symlinked/non-owned destinations refuse.
-    path = Path(path)
-    parent = path.parent.resolve()
-    fd = _walk(parent)
+    fd = _walk(path.parent.resolve())
     try:
         try:
             old = os.stat(path.name, dir_fd=fd, follow_symlinks=False)
@@ -378,23 +373,6 @@ def _publish(path, data):
         except BaseException:
             os.unlink(tmp, dir_fd=fd)
             raise
-        made = os.stat(path.name, dir_fd=fd, follow_symlinks=False)
-        return made.st_dev, made.st_ino
-    finally:
-        os.close(fd)
-
-def _unpublish(path, identity):
-    """Remove only the exact file this process published, via a pinned fd."""
-    path = Path(path)
-    fd = _walk(path.parent.resolve())
-    try:
-        if identity is None:
-            return
-        current = os.stat(path.name, dir_fd=fd, follow_symlinks=False)
-        if (current.st_dev, current.st_ino) == identity and current.st_uid == os.geteuid():
-            os.unlink(path.name, dir_fd=fd)
-    except FileNotFoundError:
-        pass
     finally:
         os.close(fd)
 

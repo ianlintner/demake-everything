@@ -525,105 +525,102 @@ def cmd_art(args: argparse.Namespace) -> int:
 MESH_ARTIFACTS = ("model.glb", "preview.png", "tiles.chr", "tilemap.bin",
                   "palette.pal", "art_assets.h", "spritesheet.png", "mesh_report.json")
 
-def cmd_mesh(args: argparse.Namespace) -> int:
-    from dmk.mesh import (MeshBakeOptions, bake_mesh, check_mesh,
-                          load_mesh, render_mesh_contact_sheet)
-
-    if args.mesh_command == "check":
+def _mesh_destination(out: Path) -> None:
+    """Only a lone failure report may be superseded, on success or failure."""
+    out.mkdir(parents=True, exist_ok=True)
+    prior = [name for name in MESH_ARTIFACTS if os.path.lexists(out / name)]
+    report = out / "mesh_report.json"
+    if prior == [report.name] and not report.is_symlink() and report.is_file():
         try:
-            report = check_mesh(load_mesh(args.model) if str(args.model).startswith("builtin:")
-                                else Path(args.model), preset=args.preset,
-                                max_tris=args.max_tris, max_tex_bytes=args.max_tex_bytes,
-                                max_colors=args.max_colors)
-        except Exception as exc:
-            if args.json:
-                print(json.dumps({"ok": False, "error": str(exc), "preset": args.preset}))
-            else:
-                print(f"ERROR: {exc}", file=sys.stderr)
-            return 1
-        if args.json:
-            print(json.dumps(report))
-        else:
-            print(f"mesh check: {args.preset} {'PASS' if report['ok'] else 'FAIL'} "
-                  f"({report['tris']} tris, {report['tex_bytes']} B tex)")
-            for err in report["errors"]:
-                print(f"  ERROR: {err}", file=sys.stderr)
-        return 0 if report["ok"] else 1
+            saved = json.loads(report.read_bytes())
+            if isinstance(saved, dict) and saved.get("ok") is False:
+                return
+        except (OSError, ValueError, RecursionError):
+            pass
+    if prior:
+        raise ValueError(f"output directory already contains mesh artifacts: {prior}")
 
-    out_dir = Path(args.out)
-    from dmk.mesh.io import _publish, _unpublish
-    published: list[tuple[str, tuple[int, int]]] = []
+
+def _write_mesh_files(out: Path, files: dict[str, bytes]) -> None:
+    from dmk.mesh import io
+    _mesh_destination(out)
+    # Pin the rollback directory and remember each file, not just its name.
+    fd = io._walk(out.resolve())
+    published: dict[str, os.stat_result] = {}
     try:
-        mesh = load_mesh(args.input)
-        options = MeshBakeOptions(
-            preset=args.preset, max_tris=args.max_tris, tex_size=args.tex_size,
-            max_colors=args.max_colors, max_tex_bytes=args.max_tex_bytes,
-            dither=args.dither, vertex_snap_bits=args.vertex_snap_bits,
-            use_blender=args.blender, blender_bin=args.blender_bin,
-            symbol_prefix=args.prefix,
-            targets_dir=Path(args.targets_dir) if args.targets_dir else None)
-        result = bake_mesh(mesh, options)
-        artifacts: dict[str, bytes] = {"model.glb": result.glb_bytes}
-        with tempfile.TemporaryDirectory() as staging:
-            if args.preview:
-                preview = Path(staging) / "preview.png"
-                render_mesh_contact_sheet(result, preview, args.panel_size)
-                artifacts["preview.png"] = preview.read_bytes()
-        packed = result.dkc_packed
-        if packed is not None:
-            artifacts.update({
-                "tiles.chr": packed.chr_bytes,
-                "tilemap.bin": packed.tilemap_bytes,
-                "palette.pal": packed.palette_bytes,
-                "art_assets.h": packed.c_header.encode("utf-8"),
-                "spritesheet.png": result.dkc_sheet_png or b""})
-        written = sorted([*artifacts, "mesh_report.json"])
-        report = {**result.report,
-                  "preview_png": "preview.png" if args.preview else None,
-                  "files": written}
-        artifacts["mesh_report.json"] = json.dumps(report, indent=2).encode("utf-8")
-        # Validate and render everything BEFORE publishing. Refuse to reuse a
-        # directory holding artifact files from a previous set. A lone failure
-        # report is retryable; a success report without its model is stale.
-        if out_dir.exists():
-            stale = [name for name in MESH_ARTIFACTS if (out_dir / name).exists()]
-            if stale:
-                retryable = stale == ["mesh_report.json"]
-                if retryable:
-                    try:
-                        prior = json.loads((out_dir / "mesh_report.json").read_text())
-                        retryable = isinstance(prior, dict) and prior.get("ok") is False
-                    except (OSError, ValueError, AttributeError, TypeError):
-                        retryable = False
-                if not retryable:
-                    raise ValueError(f"output directory already contains mesh artifacts: {stale}")
-        out_dir.mkdir(parents=True, exist_ok=True)
-        for name, data in artifacts.items():
-            identity = _publish(out_dir / name, data)
-            published.append((name, identity))
-        if args.json:
-            print(json.dumps(report))
-        else:
-            print(f"mesh: {args.preset} -> {out_dir} ({report['tris']} tris, "
-                  f"{report['tex_bytes']} B tex, {report['used_colors']} colors)")
-        return 0
-    except Exception as exc:
-        for name, identity in published:
+        for name, data in files.items():
+            io._publish(out / name, data)
+            published[name] = os.stat(name, dir_fd=fd, follow_symlinks=False)
+    except Exception:
+        for name, saved in published.items():
             try:
-                _unpublish(out_dir / name, identity)
+                current = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if current.st_uid == os.geteuid() and os.path.samestat(saved, current):
+                    os.unlink(name, dir_fd=fd)
             except OSError:
                 pass
-        payload: dict[str, object] = {"ok": False, "error": str(exc), "preset": args.preset}
-        try:
-            out_dir.mkdir(parents=True, exist_ok=True)
-            _publish(out_dir / "mesh_report.json", json.dumps(payload, indent=2).encode("utf-8"))
-        except (OSError, ValueError) as io_exc:
-            payload["report_write_error"] = str(io_exc)
+        raise
+    finally:
+        os.close(fd)
+
+
+def cmd_mesh(args: argparse.Namespace) -> int:
+    from dmk.mesh import MeshBakeOptions, bake_mesh, check_mesh, load_mesh, render_mesh_contact_sheet
+
+    checking = args.mesh_command == "check"
+    report: dict[str, Any]
+    limits = dict(preset=args.preset, max_tris=args.max_tris,
+                  max_colors=args.max_colors, max_tex_bytes=args.max_tex_bytes)
+    try:
+        if checking:
+            model = load_mesh(args.model) if str(args.model).startswith("builtin:") else Path(args.model)
+            report = check_mesh(model, **limits)
+        else:
+            out = Path(args.out)
+            options = MeshBakeOptions(**limits, tex_size=args.tex_size, dither=args.dither,
+                                      vertex_snap_bits=args.vertex_snap_bits, use_blender=args.blender,
+                                      blender_bin=args.blender_bin, symbol_prefix=args.prefix,
+                                      targets_dir=Path(args.targets_dir) if args.targets_dir else None)
+            result = bake_mesh(load_mesh(args.input), options)
+            files = {"model.glb": result.glb_bytes}
+            if args.preview:
+                with tempfile.TemporaryDirectory() as staging:
+                    preview = Path(staging) / "preview.png"
+                    render_mesh_contact_sheet(result, preview, args.panel_size)
+                    files[preview.name] = preview.read_bytes()
+            packed = result.dkc_packed
+            if packed is not None:
+                files.update({"tiles.chr": packed.chr_bytes, "tilemap.bin": packed.tilemap_bytes,
+                              "palette.pal": packed.palette_bytes, "art_assets.h": packed.c_header.encode(),
+                              "spritesheet.png": result.dkc_sheet_png or b""})
+            report = {**result.report, "preview_png": "preview.png" if args.preview else None,
+                      "files": sorted([*files, "mesh_report.json"])}
+            files["mesh_report.json"] = json.dumps(report, indent=2).encode()
+            _write_mesh_files(out, files)
+    except Exception as exc:
+        payload = {"ok": False, "error": str(exc), "preset": args.preset}
+        if not checking:
+            try:
+                _write_mesh_files(out, {"mesh_report.json": json.dumps(payload, indent=2).encode()})
+            except (OSError, ValueError) as error:
+                payload["report_write_error"] = str(error)
         if args.json:
             print(json.dumps(payload))
         else:
             print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+    if args.json:
+        print(json.dumps(report))
+    elif checking:
+        print(f"mesh check: {args.preset} {'PASS' if report['ok'] else 'FAIL'} "
+              f"({report['tris']} tris, {report['tex_bytes']} B tex)")
+        for error in report["errors"]:
+            print(f"  ERROR: {error}", file=sys.stderr)
+    else:
+        print(f"mesh: {args.preset} -> {out} ({report['tris']} tris, "
+              f"{report['tex_bytes']} B tex, {report['used_colors']} colors)")
+    return 0 if report["ok"] else 1
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="dmk", description="Demake Everything CLI")

@@ -280,11 +280,12 @@ def _albedo_panel(size: int, result: BakeResult) -> list[list[RGB]]:
             else:
                 rows[y][x] = _sample(texture, x / size, y / tex_h)
     palette = result.palette or [(0, 0, 0)]
-    # Downsample the whole palette so no entries are silently dropped.
-    for x in range(size):
-        colour = palette[min(len(palette) - 1, x * len(palette) // size)]
-        for y in range(tex_h, size):
-            rows[y][x] = colour
+    # A CLUT can contain 256 colors even when the panel is just 64px wide.
+    bands = (len(palette) + size - 1) // size
+    for y in range(tex_h, size):
+        start = (y - tex_h) * bands // (size - tex_h) * size
+        strip = palette[start:start + size]
+        rows[y] = [strip[x * len(strip) // size] for x in range(size)]
     return rows
 
 
