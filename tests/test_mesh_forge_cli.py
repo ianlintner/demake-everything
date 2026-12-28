@@ -266,42 +266,35 @@ class TestRotatedFit(unittest.TestCase):
                     self.assertGreaterEqual(min(ys), 2)
                     self.assertLessEqual(max(ys), size - 3)
 
-    def test_bresenham_and_affine_vertex_snap(self):
-        from dmk.mesh.preview import _line, _snapped_uv
-        rows = [[(16, 20, 32) for _ in range(16)] for _ in range(16)]
-        _line(rows, (1.4, 1.4), (14.7, 14.7), (56, 210, 230))
-        ink = [(x, y) for y, row in enumerate(rows) for x, c in enumerate(row)
-               if c == (56, 210, 230)]
-        self.assertEqual(len(ink), 15)
-        for (x, y), (xx, yy) in zip(ink, ink[1:]):
-            self.assertLessEqual(abs((xx - x) - (yy - y)), 1)
-            self.assertLessEqual(abs(xx - x), 1)
-        face, screen = (0, 1, 2), [(0.4, 0.4), (10.6, 0.4), (0.4, 10.6)]
-        uvs = [(0., 0.), (1., 0.), (0., 1.)]
-        uv = _snapped_uv(face, (0., .5, .5), screen, uvs)
-        self.assertAlmostEqual(uv[0], uv[1])
-        self.assertGreater(uv[0], .4)
-        self.assertLess(uv[0], .6)
-        uv = _snapped_uv(face, (1., 0., 0.), screen, uvs)
-        self.assertEqual(uv, (0., 0.))
-        self.assertEqual(_snapped_uv(face, (0., 1., 0.), screen, uvs), (1., 0.))
-        self.assertEqual(_snapped_uv(face, (0., 0., 1.), screen, uvs), (0., 1.))
-        # Non-symmetric UV triangle and asymmetric snapped vertices catch b/c swaps.
-        tri = [(4, 4), (14, 5), (6, 15)]
-        uv_tri = [(0., 0.), (1., 0.), (0., 1.)]
-        px, py = 7, 8
-        det = (tri[1][0] - tri[0][0]) * (tri[2][1] - tri[0][1]) - \
-              (tri[1][1] - tri[0][1]) * (tri[2][0] - tri[0][0])
-        wc = ((py - 4) * 10 - (px - 4) * 1) / det
-        wb = ((px - 4) * 11 - (py - 4) * 2) / det
-        got = _snapped_uv(face, (1 - wb - wc, wb, wc), tri, uv_tri)
-        self.assertAlmostEqual(got[0], wb, places=6)
-        self.assertAlmostEqual(got[1], wc, places=6)
-        # Degenerate triangles preserve supplied barycentric weights.
-        flat = [(0, 0), (1, 0), (2, 0)]
-        self.assertEqual(_snapped_uv(face, (.2, .3, .5), flat,
-                                     [(0., 0.), (1., 0.), (0., 1.)]),
-                         (.3, .5))
+    def test_ps1_snaps_screen_geometry_before_rasterising(self):
+        from dmk.mesh.bake import BakeResult
+        from dmk.mesh.preview import _retro_panel
+        from dmk.mesh.presets import get_preset
+        from dmk.mesh.io import MeshData, compute_vertex_normals
+        from dmk.mesh.io import TextureImage
+        white = TextureImage(64, 64, [[(255, 255, 255)] * 64 for _ in range(64)])
+        pos = [(0., 0., 0.), (1., 0., 0.), (0., 0., 1.)]
+        mesh = MeshData("tri", pos, compute_vertex_normals(pos, [(0, 1, 2)]),
+                        [(0., 0.), (1., 0.), (0., 1.)],
+                        [(198, 206, 222, 255)] * 3, [(0, 1, 2)], white)
+        result = BakeResult(get_preset("ps1"), mesh, b"", [(0, 0, 0)], {})
+        tri = [(4.4, 4.4), (13.6, 5.4), (6.4, 14.6)]
+        rows = _retro_panel(32, result, tri, [0., 0., 0.])
+        # (5,8) is strictly outside the unsnapped triangle and inside the snapped one.
+        self.assertNotEqual(rows[8][5], (16, 20, 32))
+        # White texture modulates COLOR_0 exactly once (no second darkening).
+        lit = [c for row in rows for c in row if c != (16, 20, 32)]
+        self.assertTrue(lit)
+        self.assertTrue(all(all(abs(a - b) <= 1 for a, b in zip(c, (198, 206, 222)))
+                            for c in lit))
+        # An untextured mesh keeps white COLOR_0 rather than a checkerboard.
+        plain = MeshData("tri", pos, mesh.normals, mesh.uvs,
+                         [(255, 255, 255, 255)] * 3, mesh.indices)
+        untextured = BakeResult(get_preset("ps1"), plain, b"", [(0, 0, 0)], {})
+        plain_rows = _retro_panel(32, untextured, tri, [0., 0., 0.])
+        ink = [c for row in plain_rows for c in row if c != (16, 20, 32)]
+        self.assertTrue(ink)
+        self.assertTrue(all(all(v >= 254 for v in c) for c in ink))
 
 
 class TestLabelBands(unittest.TestCase):
@@ -359,7 +352,13 @@ class TestLabelBands(unittest.TestCase):
         tex = TextureImage(2, 2, [[(0, 0, 0), (90, 90, 90)],
                                   [(180, 180, 180), (240, 240, 240)]])
         self.assertEqual(_sample(tex, .1, .1), (0, 0, 0))
-        self.assertEqual(_sample_3point(tex, .1, .1), (90, 90, 90))
+        # Half-texel sampling: texel centres are exact, off-centres interpolate.
+        self.assertEqual(_sample_3point(tex, .25, .25), (0, 0, 0))
+        self.assertEqual(_sample_3point(tex, .5, .5), (135, 135, 135))
+        self.assertEqual(_sample_3point(tex, .1, .1), (81, 81, 81))
+        # Asymmetric points on both sides of the texel diagonal.
+        self.assertEqual(_sample_3point(tex, 3/8, 5/8), (157, 157, 157))
+        self.assertEqual(_sample_3point(tex, 5/8, 3/8), (112, 112, 112))
         self.assertEqual(bake_mesh(build_retro_totem()).preset.filter_mode, "nearest")
         self.assertEqual(bake_mesh(build_retro_totem(),
                                    MeshBakeOptions(preset="n64")).preset.filter_mode,
@@ -394,6 +393,17 @@ class TestLabelBands(unittest.TestCase):
                 if y < 64:
                     self.assertNotIn((24, 30, 44), rows[y])
 
+    def test_wireframe_uses_integer_bresenham(self):
+        from dmk.mesh.preview import _line
+        rows = [[(16, 20, 32) for _ in range(16)] for _ in range(16)]
+        _line(rows, (1.4, 1.4), (14.7, 14.7), (56, 210, 230))
+        ink = [(x, y) for y, row in enumerate(rows) for x, c in enumerate(row)
+               if c == (56, 210, 230)]
+        self.assertEqual(len(ink), 15)
+        for (x, y), (xx, yy) in zip(ink, ink[1:]):
+            self.assertLessEqual(abs((xx - x) - (yy - y)), 1)
+            self.assertLessEqual(abs(xx - x), 1)
+
 
 class TestVertexColorOnly(unittest.TestCase):
     def test_flat_colored_mesh_keeps_exact_color_0(self):
@@ -408,6 +418,32 @@ class TestVertexColorOnly(unittest.TestCase):
                    if c != (16, 20, 32)]
         self.assertTrue(samples)
         self.assertTrue(all(c == (220, 40, 60) for c in samples))
+
+
+    def test_failure_status_keeps_red_glyphs_at_small_sizes(self):
+        from dataclasses import replace
+        from dmk.mesh.preview import _summary_panel
+        original = bake_mesh(build_retro_totem())
+        failed = replace(original, report={**original.report, "ok": False})
+        for size in (64, 65, 66):
+            with self.subTest(size=size):
+                rows = _summary_panel(size, failed)
+                ys = [y for y, row in enumerate(rows)
+                      if (239, 68, 68) in row]
+                # FAIL glyphs occupy exactly one intact 7px text line; the
+                # bottom margin and the row below it must stay clean.
+                self.assertEqual(len(ys), 7)
+                self.assertEqual((min(ys), max(ys)), (56, 62))
+                self.assertTrue(sum(c == (239, 68, 68) for row in rows for c in row) >= 20)
+                self.assertEqual(rows[size - 1], [(16, 20, 32)] * size)
+                # Red ink matches the real font glyphs, not a decorative bar.
+                from dmk.mesh.preview import _label
+                expected = [[(16, 20, 32)] * size for _ in range(size)]
+                _label(expected, "STATUS: FAIL", 1, 56, size - 2, (239, 68, 68))
+                self.assertEqual([[c for c in row if c == (239, 68, 68)]
+                                  for row in rows[56:63]],
+                                 [[c for c in row if c == (239, 68, 68)]
+                                  for row in expected[56:63]])
 
 
 if __name__ == "__main__":

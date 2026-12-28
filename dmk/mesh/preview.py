@@ -222,30 +222,19 @@ def _sample(texture: TextureImage, u: float, v: float) -> RGB:
 
 
 def _sample_3point(texture: TextureImage, u: float, v: float) -> RGB:
-    """N64 3-point average (center + two neighbours) on integer texels."""
+    """N64 3-point filter: triangle-interpolated texels on a half-texel grid."""
     w, h = texture.width, texture.height
-    x, y = int(u * w) % w, int(v * h) % h
-    s = (texture.pixels[y][x], texture.pixels[y][(x + 1) % w], texture.pixels[(y + 1) % h][x])
-    return tuple(sum(t[axis] for t in s) // 3 for axis in range(3))
-
-
-def _snapped_uv(face, weights, screen, uvs) -> tuple[float, float]:
-    """Interpolate UVs using integer-snapped screen vertices (PS1 affine path)."""
-    a, b, c = face
-    ax, ay = (round(v) for v in screen[a])
-    bx, by = (round(v) for v in screen[b])
-    cx, cy = (round(v) for v in screen[c])
-    px, py = (round(sum(w * screen[i][axis] for w, i in zip(weights, face)))
-              for axis in range(2))
-    det = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
-    if abs(det) < 1e-9:
-        return (sum(w * uvs[i][0] for w, i in zip(weights, face)),
-                sum(w * uvs[i][1] for w, i in zip(weights, face)))
-    # fv is the weight of vertex C; fw is the weight of vertex B.
-    fv = ((py - ay) * (bx - ax) - (px - ax) * (by - ay)) / det
-    fw = ((px - ax) * (cy - ay) - (py - ay) * (cx - ax)) / det
-    return (uvs[a][0] * (1 - fv - fw) + uvs[b][0] * fw + uvs[c][0] * fv,
-            uvs[a][1] * (1 - fv - fw) + uvs[b][1] * fw + uvs[c][1] * fv)
+    sx, sy = u * w - .5, v * h - .5
+    tx, ty = math.floor(sx), math.floor(sy)
+    fx, fy = sx - tx, sy - ty
+    px = (texture.pixels[ty % h][tx % w], texture.pixels[ty % h][(tx + 1) % w],
+          texture.pixels[(ty + 1) % h][tx % w], texture.pixels[(ty + 1) % h][(tx + 1) % w])
+    if fx + fy <= 1.:
+        weights = (1. - fx - fy, fx, fy, 0.)
+    else:
+        weights = (0., 1. - fy, 1. - fx, fx + fy - 1.)
+    return tuple(_clamp(sum(a * c[axis] for a, c in zip(weights, px)))
+                 for axis in range(3))
 
 
 def _retro_panel(size: int, result: BakeResult, screen, depth) -> list[list[RGB]]:
@@ -265,21 +254,21 @@ def _retro_panel(size: int, result: BakeResult, screen, depth) -> list[list[RGB]
         return rows
     mesh = result.mesh
     texture = mesh.texture
+    colors = mesh.colors or [(255, 255, 255, 255)] * mesh.vertex_count
+    if result.preset.affine_uv:
+        # PS1: snap screen vertices to integers BEFORE rasterising, so coverage
+        # and affine UV interpolation use the same integer lattice.
+        screen = [(round(x), round(y)) for x, y in screen]
 
     def shade(face, weights):
-        lit = tuple(sum(w * (mesh.colors or [(255, 255, 255, 255)] * mesh.vertex_count)[i][axis]
-                        for w, i in zip(weights, face)) / 255. for axis in range(3))
+        lit = tuple(sum(w * colors[i][axis] for w, i in zip(weights, face)) / 255.
+                    for axis in range(3))
+        u = sum(w * mesh.uvs[i][0] for w, i in zip(weights, face))
+        v = sum(w * mesh.uvs[i][1] for w, i in zip(weights, face))
         if texture is None:
-            u = sum(w * mesh.uvs[i][0] for w, i in zip(weights, face))
-            v = sum(w * mesh.uvs[i][1] for w, i in zip(weights, face))
-            base = (58, 62, 74) if (int(u * 8) + int(v * 8)) % 2 else (96, 102, 118)
+            # Untextured panels modulate COLOR_0 by white: no checkerboard.
+            base = (255, 255, 255)
         else:
-            u = sum(w * mesh.uvs[i][0] for w, i in zip(weights, face))
-            v = sum(w * mesh.uvs[i][1] for w, i in zip(weights, face))
-            if result.preset.affine_uv:
-                # PS1 affine mapping: snap the triangle's screen vertices to
-                # integers and resample UVs on that integer lattice (not UV flooring).
-                u, v = _snapped_uv(face, weights, screen, mesh.uvs)
             sampler = (_sample_3point if result.preset.filter_mode == "n64_3point"
                        else _sample)
             base = sampler(texture, u, v)
@@ -339,10 +328,6 @@ def _summary_panel(size: int, result: BakeResult) -> list[list[RGB]]:
         sep = i * step + 7
         if sep + 7 < size and i + 1 < len(lines):
             rows[sep] = [(24, 30, 44) for _ in range(size)]
-    if not rep.get("ok"):
-        for y in range(size - 3, size):
-            for x in range(size):
-                rows[y][x] = RED
     return rows
 
 
