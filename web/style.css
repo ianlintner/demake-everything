@@ -296,7 +296,7 @@ a:hover {
   .app-shell { padding: 8px; gap: 12px; width: 100%; max-width: 100%; }
   .showcase-header { flex-wrap: wrap; gap: 10px; }
   .showcase-header h1 { min-width: 0; overflow-wrap: anywhere; }
-  .snes-top { flex-wrap: wrap; gap: 8px; }
+  .snes-top, .tube-tv-top { flex-wrap: wrap; gap: 8px; }
   .topbar-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; }
   .topbar-actions .btn { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: break-word; word-break: normal; min-height: 44px; display: flex; align-items: center; justify-content: center; }
   #nav-tty, #nav-punch { white-space: normal; overflow-wrap: break-word; word-break: normal; }
@@ -443,7 +443,7 @@ a:hover {
 
 /* A bezel can shrink before the next resize callback. Clamp both axes in
    that layout, using the same intrinsic ratios as the two frame buffers. */
-.lcd-frame, .snes-screen { container-type: inline-size; }
+.lcd-frame, .tube-tv-screen { container-type: inline-size; }
 #gb-canvas { max-height: calc(100cqw * 144 / 160); }
 #snes-canvas { max-height: calc(100cqw * 224 / 256); }
 
@@ -457,6 +457,7 @@ a:hover {
 .emu-overlay {
   position: absolute;
   inset: 0;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1026,8 +1027,9 @@ kbd {
 /* Theater uses a single wide stage. Narrow screens already stack, so recover bezel space there. */
 .workspace.theater-mode .snes-stage { max-width: 860px; }
 @media (max-width: 920px) {
-  .workspace.theater-mode .dmg-shell,
-  .workspace.theater-mode .snes-shell { padding-inline: 8px; }
+  .workspace.theater-mode .dmg-shell { padding-inline: 8px; }
+  .workspace.theater-mode .tube-tv-cabinet { padding-inline: 4px; }
+  .workspace.theater-mode .tube-tv-bezel { padding-inline: 2px; }
 }
 /* Wider console column while a SNES cartridge is loaded, so the 256x224 picture can run at 2x. */
 @media (min-width: 921px) {
@@ -1038,30 +1040,27 @@ kbd {
   .workspace.snes-active.theater-mode .console-column { max-width: 860px; width: 100%; margin: 0 auto; }
   .workspace.theater-mode .dmg-shell { max-width: 780px; width: 100%; margin: 0 auto; }
 }
-.snes-shell {
-  background: linear-gradient(180deg, #d9d6e3 0%, #bdb9c9 100%);
-  border-radius: 22px 22px 34px 34px;
-  padding: 16px 16px 14px;
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45), inset 0 2px 0 rgba(255, 255, 255, 0.6);
-  color: #2b2840;
-}
-.snes-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-.snes-logo { font-weight: 800; letter-spacing: 0.12em; font-size: 0.95rem; color: #4a3f8f; }
-.snes-logo span { color: #c0392b; margin: 0 2px; }
-.snes-cart-label {
-  font-size: 0.72rem; letter-spacing: 0.14em; font-weight: 700;
-  background: #2b2840; color: #e8e4ff; padding: 4px 10px; border-radius: 6px;
-}
-.snes-screen {
-  position: relative; width: 100%; display: flex; justify-content: center;
-  background: #000; border-radius: 10px; overflow: hidden;
-  border: 6px solid #3a3650; box-shadow: inset 0 0 0 2px #111;
-}
-.snes-screen canvas {
-  display: block; width: 256px; height: 224px; max-width: 100%;
-  image-rendering: crisp-edges; image-rendering: pixelated;
-  outline: none;
-}
+.tube-tv-cabinet { width: 100%; background: linear-gradient(175deg, #2b303c 0%, #1d212a 65%, #161920 100%); border: 2px solid #3c4353; border-radius: 20px; padding: 14px; color: #e2e8f0; box-shadow: 0 20px 44px rgba(0, 0, 0, 0.6), inset 0 2px 1px rgba(255, 255, 255, 0.08); }
+.tube-tv-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.tube-tv-brand { font-family: var(--mono); font-weight: 800; font-size: 12px; letter-spacing: 0.14em; color: #cbd5e1; }
+.tube-tv-brand span { color: var(--amber); margin: 0 3px; }
+.tube-tv-cart-label { font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: 0.1em; background: #0f131a; color: #e2e8f0; border: 1px solid #333b4d; padding: 4px 10px; border-radius: 6px; }
+.tube-tv-bezel { background: #14171f; border: 2px solid #2b313f; border-radius: 16px; padding: 10px; box-shadow: inset 0 3px 10px rgba(0, 0, 0, 0.65); }
+.tube-tv-screen { position: relative; width: 100%; display: flex; align-items: center; justify-content: center; background: #000; border-radius: 14px; overflow: hidden; border: 4px solid #12151c; box-shadow: inset 0 0 0 2px #05070a; }
+.tube-tv-screen canvas { display: block; max-width: 100%; image-rendering: crisp-edges; image-rendering: pixelated; outline: none; }
+.crt-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 2; background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0) 0px, rgba(0, 0, 0, 0) 2px, rgba(0, 0, 0, 0.16) 2px, rgba(0, 0, 0, 0.16) 4px), radial-gradient(ellipse at center, rgba(255, 255, 255, 0.03) 55%, rgba(0, 0, 0, 0.28) 100%); }
+@media (prefers-reduced-motion: reduce) { .crt-overlay { background: radial-gradient(ellipse at center, rgba(255, 255, 255, 0.03) 55%, rgba(0, 0, 0, 0.28) 100%); } }
+#snes-stage[data-crt="off"] .crt-overlay { display: none; }
+.tube-tv-controls { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; padding: 0 4px; }
+.tube-tv-badges { display: flex; align-items: center; gap: 8px; }
+.tube-tv-led { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 6px rgba(239, 68, 68, 0.75); }
+.tube-tv-channel { font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: #34d399; background: #0a0f14; border: 1px solid #243040; padding: 2px 8px; border-radius: 4px; }
+.tube-tv-vents { display: flex; gap: 4px; }
+.tube-tv-vents span { width: 14px; height: 4px; border-radius: 99px; background: #0f1218; box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.7); }
+.tube-tv-cabinet .snes-keys { color: #9ea5b8; }
+.tube-tv-cabinet .snes-keys kbd { background: #141821; color: #e2e8f0; border: 1px solid #2f3545; box-shadow: 0 2px 0 #0a0d12; }
+.tube-tv-cabinet .snes-note { color: #8c93a8; }
+.tube-tv-cabinet .snes-note a { color: #a5b4fc; }
 .snes-keys {
   display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 12px;
   font-size: 0.72rem; color: #3a3650;

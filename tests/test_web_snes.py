@@ -273,6 +273,22 @@ class TestSnesCanvasWiring(unittest.TestCase):
     def test_hub_tears_down_players_on_switch(self) -> None:
         self.assertIn("snesPlayer.destroy()", self.hub_js)
 
+    def test_tube_tv_cabinet_and_crt_toggle(self) -> None:
+        css = (REPO_ROOT / "web" / "style.css").read_text(encoding="utf-8")
+        for needle in ("tube-tv-cabinet", 'data-shell="tube_tv"', 'data-crt="subtle"',
+                       "crt-overlay", 'id="btn-crt"'):
+            self.assertIn(needle, self.html)
+        self.assertIn(".tube-tv-cabinet", css)
+        self.assertIn(".crt-overlay", css)
+        self.assertIn('id="nav-tty"', self.html)
+        self.assertIn('./tty/', self.html)
+        self.assertIn('id="nav-punch"', self.html)
+        self.assertIn('./punch/', self.html)
+        self.assertIn("dmg-shell", self.html)
+        self.assertIn('id="clip-stage"', self.html)
+        self.assertIn('getElementById("btn-crt")', self.hub_js)
+        self.assertIn('snesStage.dataset.crt', self.hub_js)
+
 
 @unittest.skipUnless(
     os.environ.get("DMK_BROWSER_TESTS") == "1" and CHROMIUM and shutil.which("node"),

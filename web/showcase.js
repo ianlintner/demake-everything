@@ -68,6 +68,9 @@
   const workspace = document.querySelector(".workspace");
   const btnZoom = document.getElementById("btn-zoom");
   const btnTheater = document.getElementById("btn-theater");
+  const btnCrt = document.getElementById("btn-crt");
+
+  let crtEnabled = true;
 
   let zoomPref = "auto";
   let gbFitDpr = 1;
@@ -874,6 +877,14 @@
     applyZoomOrTheater();
   });
 
+  btnCrt.addEventListener("click", () => {
+    if (!snesMode || playerMode === "none") return;
+    crtEnabled = !crtEnabled;
+    snesStage.dataset.crt = crtEnabled ? "subtle" : "off";
+    btnCrt.textContent = crtEnabled ? "CRT: Subtle" : "CRT: Off";
+    btnCrt.setAttribute("aria-pressed", String(crtEnabled));
+  });
+
   btnTheater.addEventListener("click", () => {
     if (playerMode === "none") return;
     const policy = getDisplayPolicy(currentShowcase);
@@ -985,7 +996,7 @@
         allowZoom: Boolean(getDisplayPolicy(currentShowcase).allow_zoom),
         zoom: getDisplayPolicy(currentShowcase).allow_zoom ? zoomPref : 1,
         theater: theaterMode,
-        crt: "off",
+        crt: snesMode && crtEnabled ? "subtle" : "off",
         touchPad: touchPadMode,
       };
     },
