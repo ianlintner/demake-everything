@@ -23,7 +23,6 @@ RED = (239, 68, 68)
 LABELS = ("1. WIREFRAME + TRIS", "2. NORMALS", "3. ALBEDO + CLUT",
           "4. VERTEX AO / COLOR", "5. RETRO PREVIEW", "6. BUDGET SUMMARY")
 
-
 def _clamp(value: float) -> int:
     return max(0, min(255, int(value)))
 
@@ -31,18 +30,15 @@ def _clamp(value: float) -> int:
 # FONT_5X7 lacks '?'; a visible fallback keeps report text readable and crash-free.
 QUERY_GLYPH = ("#####", "    #", "   # ", "  #  ", "  #  ", "     ", "  #  ")
 
-
 def _glyph(ch: str) -> tuple[str, ...]:
     """Glyph pattern lookup with a visible '?' fallback."""
     return QUERY_GLYPH if ch == "?" else FONT_5X7.get(ch, FONT_5X7[" "])
-
 
 def _glyph_bounds(ch: str) -> tuple[int, int]:
     """Inclusive left/right ink columns of a 5x7 glyph (both margins trimmed)."""
     rows = _glyph(ch)
     filled = [x for x in range(5) if any(row[x] == "#" for row in rows)]
     return (filled[0], filled[-1]) if filled else (0, -1)
-
 
 def _text_width(text: str) -> int:
     if not text:
@@ -55,7 +51,6 @@ def _text_width(text: str) -> int:
             continue
         total += right - left + 1 + (max(1, left - bounds[i - 1][1]) if i else 0)
     return total
-
 
 def _wrap(text: str, width: int, max_lines: int) -> list[str]:
     """Word-wrap on real whitespace; no glyph compression (space is ink-free)."""
@@ -72,7 +67,6 @@ def _wrap(text: str, width: int, max_lines: int) -> list[str]:
     if len(lines) > max_lines:
         lines = lines[:max_lines]
     return lines
-
 
 def _label(rows: list[list[RGB]], label: str, x0: int, y0: int, width: int,
            colour: RGB = FG, max_lines: int = 2) -> None:
@@ -100,7 +94,6 @@ def _label(rows: list[list[RGB]], label: str, x0: int, y0: int, width: int,
                         rows[base_y + gy][px] = colour
             pos += right - left + 1
 
-
 def _project(mesh: MeshData, size: int) -> tuple[list[tuple[float, float, float]],
                                                  list[tuple[float, float]], list[float]]:
     """Fit the ROTATED projected XY bounds in one aspect-preserving scale."""
@@ -117,8 +110,11 @@ def _project(mesh: MeshData, size: int) -> tuple[list[tuple[float, float, float]
         points.append((rx, y * sp + rz * cp, ry))
     xs = [p[0] for p in points]
     ys = [p[2] for p in points]
-    span_x = max(max(xs) - min(xs), 1e-6)
-    span_y = max(max(ys) - min(ys), 1e-6)
+    # Relative floor keeps sub-unit meshes scale-invariant.
+    extent = max(abs(v) for p in mesh.positions for v in p) or 1.
+    epsilon = extent * 1e-12
+    span_x = max(max(xs) - min(xs), epsilon)
+    span_y = max(max(ys) - min(ys), epsilon)
     inset = 4
     usable = max(1, size - 2 * inset)
     scale = usable / max(span_x, span_y)
@@ -129,11 +125,10 @@ def _project(mesh: MeshData, size: int) -> tuple[list[tuple[float, float, float]
     depth = [p[1] for p in points]
     return points, screen, depth
 
-
 def _raster(size: int, mesh: MeshData, screen: list[tuple[float, float]],
             depth: list[float], shade) -> list[list[RGB]]:
     rows: list[list[RGB]] = [[EMPTY for _ in range(size)] for _ in range(size)]
-    zbuf: list[list[float]] = [[math.inf] * size for _ in range(size)]
+    zbuf: list[list[float]] = [[-math.inf] * size for _ in range(size)]
     for face in mesh.indices:
         a, b, c = face
         ax, ay, bx, by, cx, cy = (*screen[a], *screen[b], *screen[c])
@@ -152,12 +147,12 @@ def _raster(size: int, mesh: MeshData, screen: list[tuple[float, float]],
                 if w0 < 0 or w1 < 0 or w2 < 0:
                     continue
                 z = w0 * depth[a] + w1 * depth[b] + w2 * depth[c]
-                if z >= zbuf[py][px]:
+                # Camera at +Z: larger camera-space z is nearer (as in bake.py).
+                if z <= zbuf[py][px]:
                     continue
                 zbuf[py][px] = z
                 rows[py][px] = shade(face, (w0, w1, w2))
     return rows
-
 
 def _line(rows: list[list[RGB]], p: tuple[float, float], q: tuple[float, float],
           colour: RGB) -> None:
@@ -181,7 +176,6 @@ def _line(rows: list[list[RGB]], p: tuple[float, float], q: tuple[float, float],
             err += dx
             y += sy
 
-
 def _wire_panel(size: int, mesh: MeshData, screen, depth) -> list[list[RGB]]:
     def shade(face, weights):
         z = sum(w * depth[i] for w, i in zip(weights, face))
@@ -193,7 +187,6 @@ def _wire_panel(size: int, mesh: MeshData, screen, depth) -> list[list[RGB]]:
         for p, q in ((a, b), (b, c), (c, a)):
             _line(rows, screen[p], screen[q], CYAN)
     return rows
-
 
 def _normal_panel(size: int, mesh: MeshData, screen, depth) -> list[list[RGB]]:
     def shade(face, weights):
@@ -287,13 +280,11 @@ def _albedo_panel(size: int, result: BakeResult) -> list[list[RGB]]:
             else:
                 rows[y][x] = _sample(texture, x / size, y / tex_h)
     palette = result.palette or [(0, 0, 0)]
-    swatches = max(1, min(len(palette), size))
-    for i in range(swatches):
-        x0 = i * size // swatches
-        x1 = (i + 1) * size // swatches
+    # Downsample the whole palette so no entries are silently dropped.
+    for x in range(size):
+        colour = palette[min(len(palette) - 1, x * len(palette) // size)]
         for y in range(tex_h, size):
-            for x in range(x0, x1):
-                rows[y][x] = palette[i]
+            rows[y][x] = colour
     return rows
 
 
@@ -301,20 +292,23 @@ def _summary_panel(size: int, result: BakeResult) -> list[list[RGB]]:
     rows: list[list[RGB]] = [[EMPTY for _ in range(size)] for _ in range(size)]
     rep = result.report
     dkc = rep.get("dkc_snes") or {}
+    small = size < 128
+    tris = f"TRIS {rep.get('tris', 0)}/{rep.get('max_tris', 0)}"
+    if _text_width(tris.upper()) > size - (4 if size >= 128 else 0):
+        tris = f"T{rep.get('tris', 0)}/{rep.get('max_tris', 0)}"
     fields = [
-        f"PRESET {rep.get('preset', '?')}",
-        (f"TRIS {rep.get('tris', 0)}" if size < 128 else
-         f"TRIS {rep.get('tris', 0)}/{rep.get('max_tris', 0)}"),
+        f"PRESET {rep.get('preset', '?')}", tris,
         f"TEX {rep.get('tex_width', 0)}x{rep.get('tex_height', 0)}",
         f"TMEM {rep.get('tex_bytes', 0)}B",
-        f"COLORS {rep.get('used_colors', 0)}",
+        (f"C{rep.get('used_colors', 0)} CHR{dkc.get('chr_bytes', 0)}"
+         if small else f"COLORS {rep.get('used_colors', 0)}"),
         f"DITHER {rep.get('dither', '?')}",
     ]
-    if size >= 128:
+    if not small:
         fields.append(f"CHR {dkc.get('chr_bytes', 0)}B")
     fields.append(f"STATUS: {'PASS' if rep.get('ok') else 'FAIL'}")
-    step = 8 if size < 128 else 16
-    text_x, text_w = (1, size - 2) if size < 128 else (2, size - 4)
+    step = 8 if small else 16
+    text_x, text_w = (0, size) if small else (2, size - 4)
     lines: list[str] = []
     for field in fields:
         lines.extend(_wrap(field.upper(), text_w, 8 - len(lines)))
@@ -330,6 +324,31 @@ def _summary_panel(size: int, result: BakeResult) -> list[list[RGB]]:
             rows[sep] = [(24, 30, 44) for _ in range(size)]
     return rows
 
+
+def _publish(path: Path, data: bytes) -> None:
+    """Guarded exclusive staging: never follow a destination symlink."""
+    path = Path(path)
+    fd = os.open(path.parent.resolve(), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            old = os.stat(path.name, dir_fd=fd, follow_symlinks=False)
+            if old.st_mode & 0o170000 != 0o100000 or old.st_uid != os.geteuid():
+                raise ValueError("expected a regular owned output file")
+            mode = old.st_mode & 0o600
+        except FileNotFoundError:
+            mode = 0o600
+        tmp = ".mesh-preview-" + os.urandom(16).hex()
+        try:
+            staged = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
+            with os.fdopen(staged, "wb") as dest:
+                dest.write(data)
+                os.fchmod(dest.fileno(), mode)
+            os.replace(tmp, path.name, src_dir_fd=fd, dst_dir_fd=fd)
+        except BaseException:
+            os.unlink(tmp, dir_fd=fd)
+            raise
+    finally:
+        os.close(fd)
 
 def render_mesh_contact_sheet(result: BakeResult, out_path: Path,
                               panel_size: int = 160) -> Path:
@@ -356,9 +375,6 @@ def render_mesh_contact_sheet(result: BakeResult, out_path: Path,
         for y, row in enumerate(panel):
             rows[y0 + y][x0:x0 + panel_size] = row
         _label(rows, LABELS[i], x0, y0 + panel_size, panel_size)
-    out_path = Path(out_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out_path.with_name(f".{out_path.name}.tmp.{os.getpid()}")
-    tmp.write_bytes(encode_png_rgb(rows))
-    os.replace(tmp, out_path)
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    _publish(out_path, encode_png_rgb(rows))
     return out_path

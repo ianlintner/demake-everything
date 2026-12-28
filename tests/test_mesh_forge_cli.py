@@ -1,6 +1,5 @@
 """Mesh Forge ticket 3: CLI bake/check, contact sheet and command coexistence."""
 import contextlib
-import inspect
 import io
 import json
 import struct
@@ -8,16 +7,12 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
-
 from dmk import cli
 from dmk.mesh import (MeshBakeOptions, bake_mesh, build_retro_totem,
                       render_mesh_contact_sheet, write_glb)
 from dmk.rules.profiles import _png_pixels
-
 PRESETS = ("ps1", "n64", "dkc")
 DKC_FILES = {"tiles.chr", "tilemap.bin", "palette.pal", "art_assets.h", "spritesheet.png"}
-
-
 def pack(doc, data):
     """Minimal GLB writer used only to build an invalid multi-primitive fixture."""
     body = json.dumps(doc).encode()
@@ -26,20 +21,14 @@ def pack(doc, data):
     chunks = (struct.pack("<I4s", len(body), b"JSON") + body
               + struct.pack("<I4s", len(payload), b"BIN\0") + payload)
     return struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks
-
-
 def glb_json(raw):
     return json.loads(raw[20:20 + struct.unpack_from("<I", raw, 12)[0]])
-
-
 def run(argv):
     """Capture CLI stdout/stderr and return (rc, out, err)."""
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         rc = cli.main(argv)
     return rc, out.getvalue(), err.getvalue()
-
-
 class TestMeshBakeCLI(unittest.TestCase):
     def test_bake_preview_json_for_all_presets(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -69,7 +58,6 @@ class TestMeshBakeCLI(unittest.TestCase):
                         for name in DKC_FILES:
                             self.assertTrue((path / name).stat().st_size > 0, name)
                         self.assertLessEqual(report["dkc_snes"]["used_color_count"], 16)
-
     def test_dkc_artifact_bytes_match_baker(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "dkc"
@@ -82,7 +70,6 @@ class TestMeshBakeCLI(unittest.TestCase):
             self.assertEqual((out / "tilemap.bin").read_bytes(), packed.tilemap_bytes)
             self.assertEqual((out / "palette.pal").read_bytes(), packed.palette_bytes)
             self.assertEqual((out / "art_assets.h").read_text(), packed.c_header)
-
     def test_bake_budget_failure_writes_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "fail"
@@ -97,7 +84,6 @@ class TestMeshBakeCLI(unittest.TestCase):
             on_disk = json.loads((out / "mesh_report.json").read_text())
             self.assertFalse(on_disk["ok"])
             self.assertEqual(on_disk["error"], payload["error"])
-
     def test_unusable_out_still_emits_one_json_object(self):
         with tempfile.TemporaryDirectory() as tmp:
             blocked = Path(tmp) / "regular_file"
@@ -111,15 +97,12 @@ class TestMeshBakeCLI(unittest.TestCase):
             self.assertTrue(payload["error"])
             self.assertTrue(payload["report_write_error"])
             self.assertEqual(stderr, "")
-
     def test_bake_without_json_prints_summary(self):
         with tempfile.TemporaryDirectory() as tmp:
             rc, stdout, stderr = run(["mesh", "bake", "builtin:retro_totem",
                                       "--preset", "n64", "--out", str(Path(tmp) / "n64")])
             self.assertEqual((rc, stderr), (0, ""))
             self.assertRegex(stdout, r"^mesh: n64 -> .*\(\d+ tris, \d+ B tex, \d+ colors\)")
-
-
 class TestMeshCheckCLI(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -130,7 +113,6 @@ class TestMeshCheckCLI(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
-
     def test_check_pass_and_failures(self):
         rc, stdout, _ = run(["mesh", "check", str(self.glb), "--preset", "ps1", "--json"])
         self.assertEqual(rc, 0)
@@ -147,7 +129,6 @@ class TestMeshCheckCLI(unittest.TestCase):
                              "--tmem-limit", "4608", "--json"])
         self.assertEqual(rc, 1)
         self.assertFalse(json.loads(stdout)["ok"])
-
     def test_check_bad_inputs(self):
         corrupt = self.root / "corrupt.glb"
         corrupt.write_bytes(b"not a glb" * 16)
@@ -167,7 +148,6 @@ class TestMeshCheckCLI(unittest.TestCase):
                 payload = json.loads(stdout)
                 self.assertFalse(payload["ok"])
                 self.assertTrue(payload["error"])
-
     def test_check_human_output(self):
         rc, stdout, _ = run(["mesh", "check", str(self.glb), "--preset", "ps1"])
         self.assertEqual(rc, 0)
@@ -182,7 +162,6 @@ class TestMeshPreview(unittest.TestCase):
                 with self.subTest(size=size):
                     self.assertRaises(ValueError, render_mesh_contact_sheet, result,
                                       Path(tmp) / "bad.png", size)
-
     def test_panel_size_extremes(self):
         result = bake_mesh(build_retro_totem())
         with tempfile.TemporaryDirectory() as tmp:
@@ -195,7 +174,6 @@ class TestMeshPreview(unittest.TestCase):
                     self.assertEqual(height, 3 * (size + 16) + 48)
                     self.assertLessEqual(width, 1365)
                     self.assertLessEqual(height, 4096)
-
     def test_dkc_preview_uses_packed_pixels(self):
         result = bake_mesh(build_retro_totem(), MeshBakeOptions(preset="dkc"))
         with tempfile.TemporaryDirectory() as tmp:
@@ -234,12 +212,20 @@ class TestCLICompatibility(unittest.TestCase):
                 with mock.patch.object(cli, target, return_value=0) as handler:
                     self.assertEqual(cli.main(argv), 0)
                     handler.assert_called_once()
-
     def test_qa_terminal_dispatch_precedes_rom_lookup(self):
-        source = inspect.getsource(cli.cmd_qa)
-        terminal = source.index('["adapter"] == "terminal"')
-        rom = source.index("first_rom(")
-        self.assertLess(terminal, rom)
+        from types import SimpleNamespace
+        plan = {"target_id": "tty", "qa_script": "x", "artifacts": []}
+        platform = {"emulator": {"adapter": "terminal"}}
+        args = SimpleNamespace(showcase=".", profile=None, mp4=False, targets_dir=None)
+        with mock.patch.object(cli, "validate_demake", return_value=SimpleNamespace(ok=True, errors=[])), \
+             mock.patch.object(cli, "load_showcase_ir", return_value=("ir", plan, None)), \
+             mock.patch.object(cli, "load_target_platform", return_value=("p", {"emulator": platform["emulator"]})), \
+             mock.patch.object(cli, "effective_profile_id", return_value=None), \
+             mock.patch.object(cli, "first_rom") as rom, \
+             mock.patch.object(cli, "_qa_terminal", return_value=0) as terminal:
+            self.assertEqual(cli.cmd_qa(args), 0)
+        terminal.assert_called_once()
+        rom.assert_not_called()
         self.assertRaises(SystemExit, cli.main, ["mesh"])
 
 
@@ -265,7 +251,6 @@ class TestRotatedFit(unittest.TestCase):
                     self.assertLessEqual(max(xs), size - 3)
                     self.assertGreaterEqual(min(ys), 2)
                     self.assertLessEqual(max(ys), size - 3)
-
     def test_ps1_snaps_screen_geometry_before_rasterising(self):
         from dmk.mesh.bake import BakeResult
         from dmk.mesh.preview import _retro_panel
@@ -328,7 +313,6 @@ class TestLabelBands(unittest.TestCase):
                                         for gy in list(range(7)) + list(range(8, 15))
                                         for x in range(x0, x0 + size)),
                                     f"missing caption ink for label {i} at size {size}")
-
     def test_summary_at_64_has_all_fields_and_no_separator_over_glyphs(self):
         from dmk.mesh.preview import _wrap
         self.assertEqual(_wrap("DITHER BAYER4X4", 60, 2), ["DITHER", "BAYER4X4"])
@@ -345,7 +329,6 @@ class TestLabelBands(unittest.TestCase):
         self.assertFalse(any(c == (239, 68, 68) for row in rows for c in row))
         # 8 x 8px lines fill rows 0..62; the final row is a clean bottom margin.
         self.assertTrue(all(c == (16, 20, 32) for c in rows[63]))
-
     def test_n64_uses_3point_filter_and_ps1_uses_nearest(self):
         from dmk.mesh.preview import _sample, _sample_3point
         from dmk.mesh.io import TextureImage
@@ -363,7 +346,6 @@ class TestLabelBands(unittest.TestCase):
         self.assertEqual(bake_mesh(build_retro_totem(),
                                    MeshBakeOptions(preset="n64")).preset.filter_mode,
                          "n64_3point")
-
     def test_summary_status_guard_rejects_unfittable_field(self):
         from dmk.mesh.preview import _summary_panel
         result = bake_mesh(build_retro_totem())
@@ -372,7 +354,6 @@ class TestLabelBands(unittest.TestCase):
         with self.assertRaises(ValueError):
             _summary_panel(64, result)
         result.report["preset"] = original
-
     def test_missing_question_mark_glyph_renders_visibly(self):
         from dmk.mesh.preview import _glyph, _glyph_bounds, _label
         self.assertTrue(any("#" in row for row in _glyph("?")))
@@ -380,7 +361,6 @@ class TestLabelBands(unittest.TestCase):
         rows = [[(16, 20, 32) for _ in range(16)] for _ in range(8)]
         _label(rows, "?", 0, 0, 16)
         self.assertIn((232, 237, 242), [c for row in rows for c in row])
-
     def test_separator_drawn_in_gap_without_covering_glyphs(self):
         from dmk.mesh.preview import _summary_panel
         result = bake_mesh(build_retro_totem())
@@ -392,7 +372,6 @@ class TestLabelBands(unittest.TestCase):
                 y = i * 8 + gy
                 if y < 64:
                     self.assertNotIn((24, 30, 44), rows[y])
-
     def test_wireframe_uses_integer_bresenham(self):
         from dmk.mesh.preview import _line
         rows = [[(16, 20, 32) for _ in range(16)] for _ in range(16)]
@@ -418,8 +397,6 @@ class TestVertexColorOnly(unittest.TestCase):
                    if c != (16, 20, 32)]
         self.assertTrue(samples)
         self.assertTrue(all(c == (220, 40, 60) for c in samples))
-
-
     def test_failure_status_keeps_red_glyphs_at_small_sizes(self):
         from dataclasses import replace
         from dmk.mesh.preview import _summary_panel
@@ -445,6 +422,78 @@ class TestVertexColorOnly(unittest.TestCase):
                                  [[c for c in row if c == (239, 68, 68)]
                                   for row in expected[56:63]])
 
+
+class TestReviewRegressions(unittest.TestCase):
+    def test_front_face_wins_depth_test(self):
+        from dmk.mesh.io import MeshData
+        from dmk.mesh.preview import _ao_panel, _normal_panel, _retro_panel
+        from dmk.mesh.bake import BakeResult
+        from dmk.mesh.presets import get_preset
+        pos = [(10., 10., 0.), (50., 10., 0.), (10., 50., 0.)] * 2
+        mesh = MeshData("overlap", pos, [(0., 0., 1.)] * 6, [(0., 0.)] * 6,
+                        [(255, 0, 0, 255)] * 3 + [(0, 0, 255, 255)] * 3,
+                        [(0, 1, 2), (3, 4, 5)])
+        screen = [(10., 10.), (50., 10.), (10., 50.)] * 2
+        depth = [10.] * 3 + [-10.] * 3
+        ink = [c for row in _ao_panel(64, mesh, screen, depth) for c in row
+               if c != (16, 20, 32)]
+        self.assertTrue(ink)
+        self.assertTrue(all(c == (255, 0, 0) for c in ink))
+        self.assertEqual(_normal_panel(64, mesh, screen, depth)[20][20],
+                         (127, 127, 255))
+        result = BakeResult(get_preset("ps1"), mesh, b"", [], {})
+        self.assertTrue(any((255, 0, 0) in row
+                            for row in _retro_panel(64, result, screen, depth)))
+    def test_subunit_mesh_still_fills_panel(self):
+        from dmk.mesh.io import MeshData, compute_vertex_normals
+        from dmk.mesh.preview import _project, _wire_panel
+        k = 1e-10
+        pos = [(0., 0., 0.), (k, 0., 0.), (0., k, 0.)]
+        mesh = MeshData("tiny", pos, compute_vertex_normals(pos, [(0, 1, 2)]),
+                        [(0., 0.)] * 3, [(255, 255, 255, 255)] * 3, [(0, 1, 2)])
+        _, screen, _ = _project(mesh, 160)
+        self.assertGreater(max(p[0] for p in screen) - min(p[0] for p in screen), 120)
+        self.assertGreater(max(p[1] for p in screen) - min(p[1] for p in screen), 120)
+        self.assertTrue(any((56, 210, 230) in row
+                            for row in _wire_panel(160, mesh, screen, [0.] * 3)))
+    def test_symlink_destination_is_not_followed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, victim = Path(tmp) / "out", Path(tmp) / "victim"
+            out.mkdir()
+            (out / "preview.png").symlink_to(victim)
+            with self.assertRaises(ValueError):
+                render_mesh_contact_sheet(bake_mesh(build_retro_totem()),
+                                          out / "preview.png", 64)
+            self.assertFalse(victim.exists())
+    def test_failed_bake_publishes_no_model_and_rejects_reuse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "ps1",
+                                 "--out", str(out), "--panel-size", "63", "--preview", "--json"])
+            self.assertEqual(rc, 1)
+            self.assertFalse(json.loads(stdout)["ok"])
+            self.assertFalse((out / "model.glb").exists())
+            self.assertFalse(json.loads((out / "mesh_report.json").read_text())["ok"])
+            rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "ps1",
+                                 "--out", str(out), "--json"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(json.loads(stdout)["ok"])
+            self.assertTrue((out / "model.glb").exists())
+            rc, stdout, _ = run(["mesh", "bake", "builtin:retro_totem", "--preset", "ps1",
+                                 "--out", str(out), "--json"])
+            self.assertEqual(rc, 1)
+            self.assertIn("already contains", json.loads(stdout)["error"])
+    def test_summary_and_palette_keep_all_diagnostics(self):
+        from dmk.mesh.preview import _albedo_panel, _summary_panel
+        result = bake_mesh(build_retro_totem(), MeshBakeOptions(preset="dkc"))
+        result.report["max_tris"] = 999999999
+        rows = _summary_panel(64, result)
+        self.assertEqual(len(rows), 64)
+        self.assertTrue(any(c == (144, 206, 108) for row in rows for c in row))
+        from dataclasses import replace
+        wide = replace(result, palette=[(i, (3 * i) % 256, (7 * i) % 256)
+                                        for i in range(256)])
+        self.assertEqual(len(set(_albedo_panel(160, wide)[130])), 160)
 
 if __name__ == "__main__":
     unittest.main()

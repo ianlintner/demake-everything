@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -547,6 +548,7 @@ def cmd_mesh(args: argparse.Namespace) -> int:
         return 0 if report["ok"] else 1
 
     out_dir = Path(args.out)
+    from dmk.mesh.io import _publish
     try:
         mesh = load_mesh(args.input)
         options = MeshBakeOptions(
@@ -557,27 +559,42 @@ def cmd_mesh(args: argparse.Namespace) -> int:
             symbol_prefix=args.prefix,
             targets_dir=Path(args.targets_dir) if args.targets_dir else None)
         result = bake_mesh(mesh, options)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        written: list[str] = []
-        (out_dir / "model.glb").write_bytes(result.glb_bytes)
-        written += ["model.glb"]
-        if args.preview:
-            render_mesh_contact_sheet(result, out_dir / "preview.png", args.panel_size)
-            written.append("preview.png")
+        artifacts: dict[str, bytes] = {"model.glb": result.glb_bytes}
+        with tempfile.TemporaryDirectory() as staging:
+            if args.preview:
+                preview = Path(staging) / "preview.png"
+                render_mesh_contact_sheet(result, preview, args.panel_size)
+                artifacts["preview.png"] = preview.read_bytes()
         packed = result.dkc_packed
         if packed is not None:
-            (out_dir / "tiles.chr").write_bytes(packed.chr_bytes)
-            (out_dir / "tilemap.bin").write_bytes(packed.tilemap_bytes)
-            (out_dir / "palette.pal").write_bytes(packed.palette_bytes)
-            (out_dir / "art_assets.h").write_text(packed.c_header, encoding="utf-8")
-            (out_dir / "spritesheet.png").write_bytes(result.dkc_sheet_png or b"")
-            written += ["tiles.chr", "tilemap.bin", "palette.pal", "art_assets.h",
-                        "spritesheet.png"]
-        written.append("mesh_report.json")
+            artifacts.update({
+                "tiles.chr": packed.chr_bytes,
+                "tilemap.bin": packed.tilemap_bytes,
+                "palette.pal": packed.palette_bytes,
+                "art_assets.h": packed.c_header.encode("utf-8"),
+                "spritesheet.png": result.dkc_sheet_png or b""})
+        written = sorted([*artifacts, "mesh_report.json"])
         report = {**result.report,
                   "preview_png": "preview.png" if args.preview else None,
-                  "files": sorted(written)}
-        (out_dir / "mesh_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+                  "files": written}
+        artifacts["mesh_report.json"] = json.dumps(report, indent=2).encode("utf-8")
+        # Validate and render everything BEFORE publishing. Refuse to reuse a
+        # directory holding a previous artifact set: a preset change would
+        # otherwise leave stale files beside a fresh model.
+        if out_dir.exists():
+            stale = [name for name in written if (out_dir / name).exists()]
+            # A prior failed bake leaves only a failure report; allow a retry.
+            if stale == ["mesh_report.json"]:
+                try:
+                    if not json.loads((out_dir / "mesh_report.json").read_text()).get("ok"):
+                        stale = []
+                except (OSError, ValueError):
+                    pass
+            if stale:
+                raise ValueError(f"output directory already contains mesh artifacts: {stale}")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for name, data in artifacts.items():
+            _publish(out_dir / name, data)
         if args.json:
             print(json.dumps(report))
         else:
@@ -588,16 +605,14 @@ def cmd_mesh(args: argparse.Namespace) -> int:
         payload: dict[str, object] = {"ok": False, "error": str(exc), "preset": args.preset}
         try:
             out_dir.mkdir(parents=True, exist_ok=True)
-            (out_dir / "mesh_report.json").write_text(json.dumps(payload, indent=2),
-                                                      encoding="utf-8")
-        except OSError as io_exc:
+            _publish(out_dir / "mesh_report.json", json.dumps(payload, indent=2).encode("utf-8"))
+        except (OSError, ValueError) as io_exc:
             payload["report_write_error"] = str(io_exc)
         if args.json:
             print(json.dumps(payload))
         else:
             print(f"ERROR: {exc}", file=sys.stderr)
         return 1
-
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="dmk", description="Demake Everything CLI")
