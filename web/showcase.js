@@ -70,6 +70,9 @@
   const btnTheater = document.getElementById("btn-theater");
   const btnCrt = document.getElementById("btn-crt");
   const btnTouchPad = document.getElementById("btn-touch-pad");
+  const consoleCol = document.querySelector(".console-column");
+  const btnKeysHelp = document.getElementById("btn-keys-help");
+  let keysOpen = false;
 
   let crtEnabled = true;
 
@@ -388,7 +391,7 @@
     document.querySelectorAll(".gb-only").forEach((el) => el.classList.toggle("hidden", !isBinjgb));
     btnPalette.classList.toggle("hidden", !isBinjgb || cgbMode);
     document.querySelectorAll(".snes-only").forEach((el) => el.classList.toggle("hidden", !isSnes));
-    for (const el of [btnAudio, btnPause, btnReset, btnZoom, btnTheater]) el.classList.toggle("hidden", isNone);
+    for (const el of [btnAudio, btnPause, btnReset, btnZoom, btnTheater, btnKeysHelp]) el.classList.toggle("hidden", isNone);
     if (!policy.allow_zoom || (typeof zoomPref === "number" && zoomPref > policy.max_integer_scale)) zoomPref = "auto";
     syncZoomButton(policy);
     syncTheater();
@@ -907,6 +910,13 @@
     snesStage.dataset.crt = crtEnabled ? "subtle" : "off";
     btnCrt.textContent = crtEnabled ? "CRT: Subtle" : "CRT: Off";
     btnCrt.setAttribute("aria-pressed", String(crtEnabled));
+  });
+
+  if (btnKeysHelp) btnKeysHelp.addEventListener("click", () => {
+    if (playerMode === "none") return;
+    keysOpen = !keysOpen;
+    consoleCol.dataset.keysOpen = String(keysOpen);
+    btnKeysHelp.setAttribute("aria-expanded", String(keysOpen));
   });
 
   if (btnTouchPad) btnTouchPad.addEventListener("click", () => {
