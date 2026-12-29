@@ -5,6 +5,8 @@ Y-up coordinates, CCW front faces and top-left glTF UVs.
 """
 from __future__ import annotations
 
+import functools
+import json
 import math
 import re
 import shutil
@@ -608,3 +610,44 @@ def check_mesh(source: Path | MeshData, *, preset: str,
         "max_colors": eff_max_colors, "has_vertex_colors": has_colors,
         "extras": dict(mesh.extras),
     }
+
+
+_DEMO_SPECS: tuple[tuple[str, str, str, str], ...] = (
+    ("retro_totem_ps1", "Retro Totem (PS1)", "retro_totem", "ps1"),
+    ("retro_totem_n64", "Retro Totem (N64)", "retro_totem", "n64"),
+    ("lowpoly_crate_ps1", "Lowpoly Crate (PS1)", "lowpoly_crate", "ps1"),
+    ("retro_totem_dkc", "Retro Totem (DKC)", "retro_totem", "dkc"),
+)
+
+
+@functools.lru_cache(maxsize=1)
+def build_mesh_demo_bundle() -> dict[str, bytes]:
+    """Bake the four web/mesh demo entries once per process, deterministically."""
+    from .io import BUILTIN_MESHES
+
+    files: dict[str, bytes] = {}
+    demos: list[dict[str, Any]] = []
+    for demo_id, label, mesh_key, preset in _DEMO_SPECS:
+        result = bake_mesh(BUILTIN_MESHES[mesh_key](), MeshBakeOptions(preset=preset))  # type: ignore[arg-type]
+        glb_name = f"{demo_id}.glb"
+        report_name = f"{demo_id}_report.json"
+        sheet_name = f"{demo_id}_sheet.png" if preset == "dkc" else None
+        files[glb_name] = result.glb_bytes
+        files[report_name] = (json.dumps(result.report, indent=2) + "\n").encode("utf-8")
+        if sheet_name is not None:
+            assert result.dkc_sheet_png is not None
+            files[sheet_name] = result.dkc_sheet_png
+        demos.append({"id": demo_id, "label": label, "meshKey": mesh_key,
+                      "preset": preset, "glb": glb_name, "report": report_name,
+                      "spriteSheet": sheet_name})
+    files["index.json"] = (json.dumps({"demos": demos}, indent=2) + "\n").encode("utf-8")
+    return files
+
+
+def write_mesh_demo_bundle(out_dir: Path) -> list[str]:
+    """Write the cached demo bundle into `out_dir`; return sorted filenames."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    names = sorted(build_mesh_demo_bundle())
+    for name in names:
+        (out_dir / name).write_bytes(build_mesh_demo_bundle()[name])
+    return names

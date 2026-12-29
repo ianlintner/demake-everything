@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D Mesh — Retro Viewer</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./mesh.css">
+</head>
+<body>
+<header>
+  <a href="../index.html">&larr; Hub</a>
+  <h1>3D Mesh</h1>
+  <label for="demo-select">Demo
+    <select id="demo-select"></select>
+  </label>
+</header>
+<main>
+  <div id="stage-wrap">
+    <canvas id="mesh-canvas" width="320" height="240" tabindex="0" aria-label="3D mesh viewer"></canvas>
+    <img id="dkc-sheet-img" alt="DKC sprite sheet" style="display:none">
+    <p id="dkc-empty-note" style="display:none">No sprite sheet in this upload. Choose a DKC demo or upload a PNG.</p>
+    <div class="crt-overlay" aria-hidden="true"></div>
+  </div>
+  <div class="controls">
+    <button id="mode-ps1" type="button">PS1</button>
+    <button id="mode-n64" type="button">N64</button>
+    <button id="mode-dkc" type="button">DKC</button>
+    <button id="toggle-crt" type="button" aria-pressed="false">Tube TV</button>
+    <button id="toggle-jitter" type="button">Jitter</button>
+    <button id="toggle-affine" type="button">Affine UV</button>
+    <button id="btn-reset-cam" type="button">Reset camera</button>
+  </div>
+  <label class="upload">Upload GLB / JSON / PNG
+    <input id="mesh-upload" type="file" accept=".glb,.json,.png" multiple>
+  </label>
+  <section id="budget-panel" aria-live="polite"></section>
+  <p class="hint">Drag to orbit, scroll or pinch to zoom, arrow keys when the canvas is focused.</p>
+</main>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
