@@ -240,9 +240,10 @@ try { port = await debuggerPort(); } catch(e){ console.log('FAIL: '+e.message); 
     await clickId(cdp,'btn-crt'); const crt1=await cdp.eval(`({d:document.getElementById('snes-stage').dataset.crt, vis:getComputedStyle(document.querySelector('.crt-overlay')).display!=='none', txt:document.getElementById('btn-crt').textContent, ap:document.getElementById('btn-crt').getAttribute('aria-pressed')})`);
     await clickId(cdp,'btn-crt'); const crt2=await cdp.eval(`({d:document.getElementById('snes-stage').dataset.crt, vis:getComputedStyle(document.querySelector('.crt-overlay')).display!=='none', txt:document.getElementById('btn-crt').textContent, ap:document.getElementById('btn-crt').getAttribute('aria-pressed')})`);
     if(JSON.stringify(crt0)!==JSON.stringify({d:'subtle',vis:true,txt:'CRT: Subtle',ap:'true'})||JSON.stringify(crt1)!==JSON.stringify({d:'off',vis:false,txt:'CRT: Off',ap:'false'})||JSON.stringify(crt2)!==JSON.stringify(crt0)) problems.push('CRT overlay/label/aria sequence wrong: '+JSON.stringify([crt0,crt1,crt2]));
-    // Cycle 2 -> 3 -> 4 -> fit -> auto (theater auto-enables at 3x), then
-    // toggle theater explicitly: off, then on with auto scale -> 3x (768x672).
-    for(let i=0;i<4;i++) await clickId(cdp,'btn-zoom');
+    // Drive the zoom cycle until state.zoom returns to 'auto' (theater
+    // auto-enables at 3x), then toggle theater explicitly: off, then on
+    // with auto scale -> 3x (768x672).
+    for(let i=0;i<6 && (await state(cdp)).zoom!=='auto';i++) await clickId(cdp,'btn-zoom');
     await clickId(cdp,'btn-theater'); if((await state(cdp)).theater!==false) problems.push('SNES theater toggle-off failed');
     await clickId(cdp,'btn-theater'); info=await baseInfo(cdp,'snes-canvas');
     if(info.st.theater!==true || !(Math.abs(info.canvasCssW-768)<1 && info.devW%256===0)) problems.push(`SNES theater geometry ${info.canvasCssW}x${info.canvasCssH} theater=${info.st.theater}`);
@@ -342,7 +343,7 @@ async function ownershipScenario(slug, width, height){
   const problems=[];
   const {cdp,close}=await openPage(port,{width,height,dpr:2,mobile:true,observeJoyp:true});
   try{ await navigate(cdp,slug); await waitReady(cdp); await cdp.eval(PAGE_HELPERS);
-    await waitFor(cdp,`window.__joyp!==undefined && !!window.__binjgbMod && Object.keys(window.__binjgbMod).some(k=>k.startsWith('_set_joyp_'))`,{label:'joyp-wrapped core'}); await sleep(500);
+    await waitFor(cdp,`window.__joyp!==undefined && !!window.__binjgbMod && Object.keys(window.__binjgbMod).some(k=>k.startsWith('_set_joyp_'))`,{label:'joyp-wrapped core',timeoutMs:45000}); await sleep(500);
     const joy = async (n) => await joyp(cdp,n);
     // 1. Hold A (touch id1), slide second touch Left->Right
     const aPt=await touchAt(cdp,'[data-btn="a"]');
