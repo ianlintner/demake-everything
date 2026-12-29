@@ -32,7 +32,7 @@ function orbitViewMat4(yaw, pitch, dist, target) {
   // Look-at with up +Y.
   let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
   const zl = Math.hypot(zx, zy, zz) || 1; zx /= zl; zy /= zl; zz /= zl;
-  let xx = -zz, xy = 0, xz = zx; // cross(up, z) with up=(0,1,0): (1*zz-0, 0-0, 0-zx) -> (-zz,0,zx)
+  let xx = zz, xy = 0, xz = -zx; // cross(up, z) with up=(0,1,0) -> (zz,0,-zx)
   const xl = Math.hypot(xx, xy, xz) || 1; xx /= xl; xy /= xl; xz /= xl;
   const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
   return new Float32Array([

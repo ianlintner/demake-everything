@@ -25,7 +25,7 @@ export function createViewer() {
     if (current) {
       renderer.draw({ yaw: state.yaw, pitch: state.pitch, zoom: state.zoom,
         jitter: state.jitter, affineUv: state.affineUv, filterMode: state.filterMode,
-        target: current.parsed.bounds.center });
+        target: current.parsed.bounds.center, radius: current.parsed.bounds.radius });
       state.frames = renderer.frames;
     }
   };
@@ -40,28 +40,35 @@ export function createViewer() {
     $("dkc-sheet-img").style.display = "none";
     $("dkc-empty-note").style.display = "none";
   };
+  const num = (v, dflt = 0) => (typeof v === "number" && Number.isFinite(v) ? v : dflt);
   const updateBudget = (report, parsed) => {
-    const r = report || {};
-    state.tris = r.tris ?? parsed?.triCount ?? 0;
-    state.verts = r.verts ?? parsed?.vertCount ?? 0;
-    state.texWidth = r.tex_width ?? 0; state.texHeight = r.tex_height ?? 0;
-    state.texBytes = r.tex_bytes ?? 0; state.maxTexBytes = r.max_tex_bytes ?? 0;
-    state.usedColors = r.used_colors ?? 0; state.maxColors = r.max_colors ?? 0;
-    state.maxTris = r.max_tris ?? 0;
-    state.filterMode = r.filter_mode ?? state.filterMode;
-    state.ok = r.ok !== false && (state.maxTris ? state.tris <= state.maxTris : true)
-      && (state.maxTexBytes ? state.texBytes <= state.maxTexBytes : true)
-      && (state.maxColors ? state.usedColors <= state.maxColors : true);
+    const src = report || parsed?.extras || null;
+    const r = (src && typeof src === "object") ? src : {};
+    state.tris = num(r.tris ?? r.triCount, parsed?.triCount ?? 0);
+    state.verts = num(r.verts ?? r.vertCount, parsed?.vertCount ?? 0);
+    state.texWidth = num(r.tex_width); state.texHeight = num(r.tex_height);
+    state.texBytes = num(r.tex_bytes); state.maxTexBytes = num(r.max_tex_bytes);
+    state.usedColors = num(r.used_colors); state.maxColors = num(r.max_colors);
+    state.maxTris = num(r.max_tris);
+    const hasLimits = Boolean(state.maxTris || state.maxTexBytes || state.maxColors);
+    state.ok = r.ok !== false && hasLimits
+      && (!state.maxTris || state.tris <= state.maxTris)
+      && (!state.maxTexBytes || state.texBytes <= state.maxTexBytes)
+      && (!state.maxColors || state.usedColors <= state.maxColors);
+    // filterMode is owned by the preset (applyPreset), never by report data.
     const p = $("budget-panel");
-    if (p) p.innerHTML = [
-      `<span>${state.tris} / ${state.maxTris} tris</span>`,
-      `<span>${state.texWidth} x ${state.texHeight} tex</span>`,
-      `<span>${state.texBytes} / ${state.maxTexBytes} tex bytes</span>`,
-      `<span>${state.usedColors} / ${state.maxColors} colors</span>`,
-      `<span>filter: ${state.filterMode}</span>`,
-      `<span>affine_uv: ${state.affineUv}</span>`,
-      `<strong class="${state.ok ? "pass" : "fail"}">${state.ok ? "PASS" : "FAIL"}</strong>`,
-    ].join(" ");
+    if (!p) return;
+    p.replaceChildren();
+    const span = (text, cls) => { const el = document.createElement("span"); el.textContent = text; if (cls) el.className = cls; return el; };
+    p.append(span(`${state.tris} / ${state.maxTris} tris`), document.createTextNode(" "),
+      span(`${state.texWidth} x ${state.texHeight} tex`), document.createTextNode(" "),
+      span(`${state.texBytes} / ${state.maxTexBytes} tex bytes`), document.createTextNode(" "),
+      span(`${state.usedColors} / ${state.maxColors} colors`), document.createTextNode(" "),
+      span(`filter: ${state.filterMode}`), document.createTextNode(" "),
+      span(`affine_uv: ${state.affineUv}`), document.createTextNode(" "));
+    const badge = document.createElement("strong");
+    badge.className = state.ok ? "pass" : "fail"; badge.textContent = state.ok ? "PASS" : "FAIL";
+    p.appendChild(badge);
   };
   const decodePng = async (bytes) => {
     const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
@@ -84,13 +91,12 @@ export function createViewer() {
     const parsed = parseGlb(await glbRes.arrayBuffer());
     const repRes = await fetch(`./demos/${demo.report}`);
     const report = repRes.ok ? await repRes.json() : null;
+    state._lastReport = report;
     state.sourceKind = "demo"; state.demoId = demo.id; state.meshKey = demo.meshKey; state.mode = demo.preset;
     state.loaded = true;
     await loadParsed(parsed);
-    updateBudget(report, parsed);
     applyPreset(demo.preset);
-    // Re-apply budget filter display after preset override is fine; keep report filter.
-    if (report?.filter_mode) state.filterMode = report.filter_mode;
+    updateBudget(report, parsed);
     if (demo.preset === "dkc" && demo.spriteSheet) {
       $("mesh-canvas").style.display = "none";
       const img = $("dkc-sheet-img"); img.style.display = ""; img.src = `./demos/${demo.spriteSheet}`;
@@ -133,11 +139,11 @@ export function createViewer() {
     for (const f of list) {
       const name = f.name.toLowerCase();
       if (name.endsWith(".glb")) parsed = parseGlb(await f.arrayBuffer());
-      else if (name.endsWith(".json")) { try { report = await f.json(); } catch { report = null; } }
+      else if (name.endsWith(".json")) { try { report = JSON.parse(await f.text()); if (!report || typeof report !== "object") report = null; } catch { report = null; } }
       else if (name.endsWith(".png")) pngBytes = new Uint8Array(await f.arrayBuffer());
     }
     if (!parsed) return;
-    state.sourceKind = "upload"; state.demoId = "upload"; state.meshKey = null; state._uploadReport = report;
+    state.sourceKind = "upload"; state.demoId = "upload"; state.meshKey = null; state._uploadReport = report; state._lastReport = report;
     let mode = report?.preset || parsed.extras?.preset || "ps1";
     if (mode === "dkc" && !pngBytes) mode = "ps1";
     state.mode = mode;
@@ -153,7 +159,7 @@ export function createViewer() {
       $("dkc-empty-note").style.display = "none";
     } else showCanvas();
     applyPreset(mode);
-    if (report?.filter_mode) state.filterMode = report.filter_mode;
+    updateBudget(report, parsed);
     draw();
   };
 
@@ -164,8 +170,9 @@ export function createViewer() {
     state.crt = !state.crt; $("stage-wrap").classList.toggle("crt-on", state.crt);
     $("toggle-crt").setAttribute("aria-pressed", String(state.crt));
   });
+  const refreshBudget = () => updateBudget(state._uploadReport || state._lastReport || null, current?.parsed || null);
   $("toggle-jitter").addEventListener("click", () => { state.jitter = !state.jitter; draw(); });
-  $("toggle-affine").addEventListener("click", () => { state.affineUv = !state.affineUv; draw(); });
+  $("toggle-affine").addEventListener("click", () => { state.affineUv = !state.affineUv; refreshBudget(); draw(); });
   $("btn-reset-cam").addEventListener("click", () => { state.yaw = 0.6; state.pitch = 0.35; state.zoom = 1; draw(); });
   $("mesh-upload").addEventListener("change", (e) => { handleFiles(e.target.files).catch(console.error); e.target.value = ""; });
   const wrap = $("stage-wrap");
@@ -174,29 +181,45 @@ export function createViewer() {
 
   const canvas = $("mesh-canvas");
   canvas.tabIndex = 0;
-  let dragging = false, lastX = 0, lastY = 0, pinchDist = 0;
-  canvas.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); });
+  // Pointer map: single pointer orbits; two pointers pinch-zoom only, never orbit.
+  const pointers = new Map();
+  let pinchDist = 0;
+  const endPointer = (e) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinchDist = 0;
+    if (pointers.size === 1) {
+      const [id] = [...pointers.keys()];
+      const p = pointers.get(id); lastX = p.clientX; lastY = p.clientY;
+    }
+  };
+  let lastX = 0, lastY = 0;
+  canvas.addEventListener("pointerdown", (e) => {
+    pointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+    if (pointers.size === 1) { lastX = e.clientX; lastY = e.clientY; }
+    canvas.setPointerCapture(e.pointerId);
+  });
   canvas.addEventListener("pointermove", (e) => {
-    if (!dragging) return;
-    state.yaw += (e.clientX - lastX) * 0.01; state.pitch = Math.max(-1.4, Math.min(1.4, state.pitch + (e.clientY - lastY) * 0.01));
+    const prev = pointers.get(e.pointerId);
+    pointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      if (pinchDist) state.zoom = Math.max(0.4, Math.min(3, state.zoom * pinchDist / Math.max(1, d)));
+      pinchDist = d; draw(); return;
+    }
+    if (!prev) return;
+    state.yaw += (e.clientX - lastX) * 0.01;
+    state.pitch = Math.max(-1.4, Math.min(1.4, state.pitch + (e.clientY - lastY) * 0.01));
     lastX = e.clientX; lastY = e.clientY; draw();
   });
-  canvas.addEventListener("pointerup", () => { dragging = false; });
-  canvas.addEventListener("pointercancel", () => { dragging = false; });
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
   canvas.addEventListener("wheel", (e) => { e.preventDefault(); state.zoom = Math.max(0.4, Math.min(3, state.zoom + Math.sign(e.deltaY) * 0.1)); draw(); }, { passive: false });
   canvas.addEventListener("keydown", (e) => {
     if (e.key === "ArrowLeft") state.yaw -= 0.1; else if (e.key === "ArrowRight") state.yaw += 0.1;
     else if (e.key === "ArrowUp") state.pitch += 0.1; else if (e.key === "ArrowDown") state.pitch -= 0.1;
     else return; e.preventDefault(); draw();
   });
-  canvas.addEventListener("touchmove", (e) => {
-    if (e.touches.length === 2) {
-      const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-      if (pinchDist) state.zoom = Math.max(0.4, Math.min(3, state.zoom * pinchDist / Math.max(1, d)));
-      pinchDist = d; draw();
-    }
-  }, { passive: true });
-  canvas.addEventListener("touchend", () => { pinchDist = 0; });
 
   const init = async () => {
     const res = await fetch("./demos/index.json");
