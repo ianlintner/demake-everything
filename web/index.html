@@ -105,15 +105,22 @@
           </div>
         </div>
 
-        <div class="snes-stage hidden" id="snes-stage">
-          <div class="snes-shell">
-            <div class="snes-top">
-              <span class="snes-logo">DMK<span>&middot;</span>16</span>
-              <span class="snes-cart-label" id="snes-cart-label">SUPER CARTRIDGE</span>
+        <div class="snes-stage hidden" id="snes-stage" data-crt="subtle">
+          <div class="tube-tv-cabinet" data-shell="tube_tv">
+            <div class="tube-tv-top">
+              <span class="tube-tv-brand">DMK<span>&middot;</span>TRINITRON 16</span>
+              <span class="tube-tv-cart-label" id="snes-cart-label">SUPER CARTRIDGE</span>
             </div>
-            <div class="snes-screen">
-              <canvas id="snes-canvas" width="256" height="224" tabindex="0" aria-label="Super Nintendo screen"></canvas>
-              <div id="snes-overlay" class="emu-overlay hidden">Loading cartridge...</div>
+            <div class="tube-tv-bezel">
+              <div class="tube-tv-screen">
+                <canvas id="snes-canvas" width="256" height="224" tabindex="0" aria-label="Super Nintendo screen"></canvas>
+                <div id="snes-overlay" class="emu-overlay hidden">Loading cartridge...</div>
+                <div class="crt-overlay" aria-hidden="true"></div>
+              </div>
+            </div>
+            <div class="tube-tv-controls">
+              <div class="tube-tv-badges"><span class="tube-tv-led" aria-hidden="true"></span><span class="tube-tv-channel">CH 03</span></div>
+              <div class="tube-tv-vents" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
             </div>
             <div class="snes-keys">
               <span><kbd>Arrows</kbd> D-pad</span>
@@ -140,6 +147,7 @@
           <button type="button" id="btn-pause" class="tool-btn">Pause</button>
           <button type="button" id="btn-reset" class="tool-btn">Reset</button>
           <button type="button" id="btn-zoom" class="tool-btn">Zoom: Auto</button>
+          <button type="button" id="btn-crt" class="tool-btn snes-only hidden" aria-pressed="true">CRT: Subtle</button>
           <button type="button" id="btn-theater" class="tool-btn" aria-pressed="false">Theater: Off</button>
           <a id="btn-download" class="tool-btn tool-link" href="#" download>Download .gb</a>
           <a id="btn-help-card" class="btn hidden" href="#">Help Card</a>
