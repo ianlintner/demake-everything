@@ -116,11 +116,11 @@ function makeWebGL(canvas, want) {
   if (want === "webgl" && backend !== "webgl") throw new Error("requested webgl but got " + backend);
   const p = makeProgram(gl);
   gl.clearColor(0.05, 0.05, 0.1, 1); gl.enable(gl.DEPTH_TEST);
-  if (p.loc.u_tex >= 0) gl.uniform1i(p.loc.u_tex, 0);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  if (p.loc.u_tex !== null) gl.uniform1i(p.loc.u_tex, 0);
+  // No FLIP_Y: GLB/baker UVs are top-left origin, matching software2d and preview.
   let mesh = null, texW = 0, texH = 0, frames = 0, wrapClamp = 0;
-  const set1f = (loc, v) => { if (loc >= 0) gl.uniform1f(loc, v); };
-  const set2f = (loc, x, y) => { if (loc >= 0) gl.uniform2f(loc, x, y); };
+  const set1f = (loc, v) => { if (loc !== null) gl.uniform1f(loc, v); };
+  const set2f = (loc, x, y) => { if (loc !== null) gl.uniform2f(loc, x, y); };
   return {
     backend,
     get frames() { return frames; },
@@ -148,11 +148,11 @@ function makeWebGL(canvas, want) {
       gl.viewport(0, 0, FRAME_W, FRAME_H);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.useProgram(p.prog);
-      gl.uniformMatrix4fv(p.loc.u_mvp, false, mulMat4(proj, view));
-      gl.uniform1f(p.loc.u_jitter, s.jitter ? 1 : 0);
-      gl.uniform1f(p.loc.u_affine, s.affineUv ? 1 : 0);
-      gl.uniform1f(p.loc.u_filter_mode, s.filterMode === "n64_3point" ? 1 : 0);
-      gl.uniform1f(p.loc.u_has_tex, texW ? 1 : 0);
+      if (p.loc.u_mvp !== null) gl.uniformMatrix4fv(p.loc.u_mvp, false, mulMat4(proj, view));
+      set1f(p.loc.u_jitter, s.jitter ? 1 : 0);
+      set1f(p.loc.u_affine, s.affineUv ? 1 : 0);
+      set1f(p.loc.u_filter_mode, s.filterMode === "n64_3point" ? 1 : 0);
+      set1f(p.loc.u_has_tex, texW ? 1 : 0);
       set2f(p.loc.u_tex_size, texW || 1, texH || 1);
       set2f(p.loc.u_tex_clamp, wrapClamp, wrapClamp);
       gl.drawElements(gl.TRIANGLES, mesh.idxCount, mesh.idxType, 0);
@@ -162,9 +162,8 @@ function makeWebGL(canvas, want) {
 }
 
 function sampleSoft(pix, w, h, u, v, mode) {
-  // Canvas pixels are top-row-first; GLB v=1 is the top row (FLIP_Y in WebGL),
-  // so invert v here to match the GPU backends.
-  const px = ((u - Math.floor(u)) * w), py = ((1 - v - Math.floor(1 - v)) * h);
+  // Top-left origin: v=0 is the first canvas row, matching unflipped GPU upload.
+  const px = ((u - Math.floor(u)) * w), py = ((v - Math.floor(v)) * h);
   if (mode !== "n64_3point") {
     const x = Math.min(w - 1, Math.max(0, Math.floor(px))), y = Math.min(h - 1, Math.max(0, Math.floor(py)));
     const o = (y * w + x) * 4; return [pix[o] / 255, pix[o + 1] / 255, pix[o + 2] / 255];

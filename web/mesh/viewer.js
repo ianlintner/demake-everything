@@ -20,6 +20,11 @@ export function createViewer() {
     filterMode: "nearest", ok: false, frames: 0, demos: [], uploadPngUrl: null,
   };
   let current = null; // {parsed, image, pixels}
+  let loadToken = 0;
+  const clearUploadPng = () => {
+    if (state.uploadPngUrl) { try { URL.revokeObjectURL(state.uploadPngUrl); } catch {} state.uploadPngUrl = null; }
+    state._uploadReport = null;
+  };
 
   const draw = () => {
     if (current) {
@@ -87,14 +92,18 @@ export function createViewer() {
     draw();
   };
   const loadDemo = async (demo) => {
+    const token = ++loadToken;
     const glbRes = await fetch(`./demos/${demo.glb}`); if (!glbRes.ok) throw new Error("glb fetch failed");
     const parsed = parseGlb(await glbRes.arrayBuffer());
     const repRes = await fetch(`./demos/${demo.report}`);
     const report = repRes.ok ? await repRes.json() : null;
+    if (token !== loadToken) return; // superseded by a newer load
+    clearUploadPng();
     state._lastReport = report;
     state.sourceKind = "demo"; state.demoId = demo.id; state.meshKey = demo.meshKey; state.mode = demo.preset;
-    state.loaded = true;
     await loadParsed(parsed);
+    if (token !== loadToken) return;
+    state.loaded = true;
     applyPreset(demo.preset);
     updateBudget(report, parsed);
     if (demo.preset === "dkc" && demo.spriteSheet) {
@@ -134,24 +143,26 @@ export function createViewer() {
     draw();
   };
   const handleFiles = async (files) => {
+    const token = ++loadToken;
     const list = [...files];
     let parsed = null, report = null, pngBytes = null;
     for (const f of list) {
       const name = f.name.toLowerCase();
       if (name.endsWith(".glb")) parsed = parseGlb(await f.arrayBuffer());
-      else if (name.endsWith(".json")) { try { report = JSON.parse(await f.text()); if (!report || typeof report !== "object") report = null; } catch { report = null; } }
+      else if (name.endsWith(".json")) { try { report = JSON.parse(await f.text()); if (!report || typeof report !== "object" || Array.isArray(report)) report = null; } catch { report = null; } }
       else if (name.endsWith(".png")) pngBytes = new Uint8Array(await f.arrayBuffer());
     }
-    if (!parsed) return;
+    if (!parsed || token !== loadToken) return;
+    clearUploadPng();
     state.sourceKind = "upload"; state.demoId = "upload"; state.meshKey = null; state._uploadReport = report; state._lastReport = report;
     let mode = report?.preset || parsed.extras?.preset || "ps1";
+    if (!["ps1", "n64", "dkc"].includes(mode)) mode = "ps1";
     if (mode === "dkc" && !pngBytes) mode = "ps1";
     state.mode = mode;
-    state.loaded = true;
     await loadParsed(parsed);
-    if (pngBytes) {
-      const d = await decodePng(pngBytes); state.uploadPngUrl = d.url;
-    }
+    if (token !== loadToken) return;
+    if (pngBytes) { const d = await decodePng(pngBytes); if (token !== loadToken) { try { URL.revokeObjectURL(d.url); } catch {} return; } state.uploadPngUrl = d.url; }
+    state.loaded = true;
     updateBudget(report, parsed);
     if (mode === "dkc" && pngBytes && state.uploadPngUrl) {
       $("mesh-canvas").style.display = "none";
@@ -170,7 +181,7 @@ export function createViewer() {
     state.crt = !state.crt; $("stage-wrap").classList.toggle("crt-on", state.crt);
     $("toggle-crt").setAttribute("aria-pressed", String(state.crt));
   });
-  const refreshBudget = () => updateBudget(state._uploadReport || state._lastReport || null, current?.parsed || null);
+  const refreshBudget = () => updateBudget(state.sourceKind === "upload" ? (state._uploadReport || null) : (state._lastReport || null), current?.parsed || null);
   $("toggle-jitter").addEventListener("click", () => { state.jitter = !state.jitter; draw(); });
   $("toggle-affine").addEventListener("click", () => { state.affineUv = !state.affineUv; refreshBudget(); draw(); });
   $("btn-reset-cam").addEventListener("click", () => { state.yaw = 0.6; state.pitch = 0.35; state.zoom = 1; draw(); });
@@ -200,6 +211,7 @@ export function createViewer() {
   });
   canvas.addEventListener("pointermove", (e) => {
     const prev = pointers.get(e.pointerId);
+    if (!prev) return; // hover without pointerdown must not orbit
     pointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
     if (pointers.size === 2) {
       const [a, b] = [...pointers.values()];

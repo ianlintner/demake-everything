@@ -62,7 +62,7 @@ function parseGlb(arrayBuffer) {
   if (dv.getUint32(4, true) !== 2) fail("unsupported glTF version");
   const total = dv.getUint32(8, true);
   if (total !== arrayBuffer.byteLength) fail("length mismatch");
-  let jsonText = null; let binOffset = null;
+  let jsonText = null; let binOffset = null; let binLen = 0;
   let off = 12;
   while (off + 8 <= arrayBuffer.byteLength) {
     const len = dv.getUint32(off, true);
@@ -71,13 +71,13 @@ function parseGlb(arrayBuffer) {
     const start = off + 8;
     if (start + len > arrayBuffer.byteLength) fail("truncated chunk");
     if (type === "JSON") jsonText = new TextDecoder().decode(new Uint8Array(arrayBuffer, start, len));
-    else if (type === "BIN\0") binOffset = start;
+    else if (type === "BIN\0") { binOffset = start; binLen = len; }
     off = start + len;
   }
   if (jsonText === null) fail("missing JSON chunk");
   const gltf = JSON.parse(jsonText);
   if (binOffset === null) fail("missing BIN chunk");
-  const bufferBytes = new Uint8Array(arrayBuffer, binOffset);
+  const bufferBytes = new Uint8Array(arrayBuffer, binOffset, binLen);
   if (!Array.isArray(gltf.meshes) || gltf.meshes.length !== 1) fail("expected exactly one mesh");
   const mesh = gltf.meshes[0];
   if (!Array.isArray(mesh.primitives) || mesh.primitives.length !== 1) fail("expected exactly one primitive");
@@ -89,7 +89,7 @@ function parseGlb(arrayBuffer) {
 
   const readAccessor = (idx, { wantType = null, wantComps = null, scalar = false } = {}) => {
     const acc = gltf.accessors?.[idx];
-    if (!acc) fail(`missing accessor ${idx}`);
+    if (!acc || !Number.isInteger(acc.count) || acc.count < 1) fail(`missing/invalid accessor ${idx}`);
     const Ctor = COMP[acc.componentType];
     if (!Ctor) fail(`unsupported componentType ${acc.componentType}`);
     const n = TYPE_COUNT[acc.type];
@@ -150,14 +150,17 @@ function parseGlb(arrayBuffer) {
     }
   }
   const idxCtor = idx.componentType === 5125 ? Uint32Array : Uint16Array;
+  if (![5121, 5123, 5125].includes(idx.componentType)) fail("unsupported index componentType");
   const indices = new idxCtor(idx.count);
   indices.set(idx.values);
   if (indices.length % 3 !== 0) fail("index count is not a multiple of 3");
+  if (indices.some((v) => v >= vertCount)) fail("index out of range");
 
   let pngBytes = null;
   try {
     if (Array.isArray(gltf.images) && gltf.images[0] && typeof gltf.images[0].bufferView === "number") {
       const view = gltf.bufferViews[gltf.images[0].bufferView];
+      if (!view || (view.byteOffset || 0) + view.byteLength > bufferBytes.length) fail("image bufferView out of bounds");
       pngBytes = bufferBytes.slice(view.byteOffset || 0, (view.byteOffset || 0) + view.byteLength);
     }
   } catch { pngBytes = null; }
