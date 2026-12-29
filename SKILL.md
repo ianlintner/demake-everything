@@ -32,6 +32,7 @@ Use this workflow whenever translating a modern app or game onto a retro hardwar
    - Start from `targets/<platform>/skeleton/` when creating a new showcase.
    - Create original clean-room pixel art, tiles, and audio; never copy copyrighted ROMs, BIOSes, or assets.
    - Generate multi-tile structures, backdrops, and props with `python3 -m dmk art <scene.py> --target <id> --out <dir> --preview` (or `builtin:martian_compound`) and inspect `preview.png` before packing ROMs.
+   - Bake or validate low-poly 3D assets with `python3 -m dmk mesh bake <input.obj|input.glb|builtin:retro_totem> --preset ps1|n64|dkc --out <dir> --preview --json` (six-panel `preview.png`, `model.glb`, `mesh_report.json`) and `python3 -m dmk mesh check <model.glb> --preset ps1|n64 --json`.
    - Compile via the Target Pack build script and verify binary size and header/budget checks pass.
 6. **Emulate & Verify (`python3 -m dmk qa <dir>`)**:
    - Boot the real compiled binary/ROM in the target headless emulator.
