@@ -118,20 +118,61 @@ test('key and touch masks are independent in both release orders', async () => {
   player.destroy();
 });
 
-test('blur, hide and Escape clear key and touch masks', async () => {
+test('blur, hide and Escape push zeroed input to the core', async () => {
   const env = makeEnv((mod) => () => Promise.resolve(mod));
-  const { Snes, canvas, fire, fireDoc, window: win } = env;
+  const { Snes, canvas, fire, fireDoc, buttons } = env;
   env.document.hidden = false;
   const player = await Snes.start({ canvas, slug: 'x' }, new ArrayBuffer(8));
-  fire('keydown', keyEv('ArrowRight')); player.setButton('right', true);
+  const last = (bit) => buttons.filter(([b]) => b === bit).at(-1);
+  const hold = () => { fire('keydown', keyEv('ArrowRight')); player.setButton('right', true); player.applyInput(); assert.deepEqual(last(7), [7, 1]); };
+  hold();
   fire('blur'); assert.equal(player.keyMask, 0); assert.equal(player.touchMask, 0);
-  fire('keydown', keyEv('ArrowRight')); player.setButton('right', true);
+  assert.deepEqual(last(7), [7, 0], 'blur must write 0 to the core, not just clear the mask');
+  hold();
   env.document.hidden = true; fireDoc('visibilitychange');
   assert.equal(player.keyMask, 0); assert.equal(player.touchMask, 0);
+  assert.deepEqual(last(7), [7, 0], 'hide must write 0 to the core');
   env.document.hidden = false;
-  fire('keydown', keyEv('ArrowRight')); player.setButton('right', true);
+  hold();
   env.document.activeElement = canvas; canvas.blur = () => {};
   fire('keydown', keyEv('Escape')); assert.equal(player.keyMask, 0); assert.equal(player.touchMask, 0);
+  assert.deepEqual(last(7), [7, 0], 'Escape must write 0 to the core');
+  player.destroy();
+});
+
+test('releaseAllButtons pushes zero to the core; releaseTouchButtons keeps keyboard input', async () => {
+  const { Snes, canvas, buttons, fire } = makeEnv((mod) => () => Promise.resolve(mod));
+  const player = await Snes.start({ canvas, slug: 'x' }, new ArrayBuffer(8));
+  const last = (bit) => buttons.filter(([b]) => b === bit).at(-1);
+  fire('keydown', keyEv('ArrowRight')); player.setButton('right', true); player.applyInput();
+  assert.deepEqual(last(7), [7, 1]);
+  player.releaseTouchButtons();
+  assert.equal(player.touchMask, 0); assert.equal(player.keyMask, 1 << 7);
+  assert.deepEqual(last(7), [7, 1], 'touch release must keep a held keyboard key down in the core');
+  player.setButton('right', true); player.applyInput();
+  player.releaseAllButtons();
+  assert.equal(player.touchMask, 0); assert.equal(player.keyMask, 0);
+  assert.deepEqual(last(7), [7, 0], 'releaseAllButtons must write 0 to the core immediately');
+  player.destroy();
+});
+
+test('autorepeat never re-acquires cleared ownership but suppresses defaults while held', async () => {
+  const { Snes, canvas, buttons, fire } = makeEnv((mod) => () => Promise.resolve(mod));
+  const player = await Snes.start({ canvas, slug: 'x' }, new ArrayBuffer(8));
+  const last = (bit) => buttons.filter(([b]) => b === bit).at(-1);
+  let prevented = 0;
+  const pd = () => { prevented += 1; };
+  fire('keydown', keyEv('ArrowDown', { preventDefault: pd }));
+  fire('keydown', keyEv('ArrowDown', { repeat: true, preventDefault: pd }));
+  assert.equal(prevented, 2, 'repeat of a held key must still suppress the browser default');
+  player.applyInput(); assert.deepEqual(last(5), [5, 1]);
+  fire('blur');
+  assert.deepEqual(last(5), [5, 0]);
+  prevented = 0;
+  fire('keydown', keyEv('ArrowDown', { repeat: true, preventDefault: pd }));
+  player.applyInput();
+  assert.deepEqual(last(5), [5, 0], 'stale autorepeat after blur must not press the button');
+  assert.equal(player.heldCodes.has('ArrowDown'), false);
   player.destroy();
 });
 

@@ -127,8 +127,8 @@
 
       this.onKeyDown = (ev) => this.handleKeys(ev, true);
       this.onKeyUp = (ev) => this.handleKeys(ev, false);
-      this.onBlur = () => { this.clearKeyboard(); this.touchMask = 0; };
-      this.onCanvasBlur = () => { this.clearKeyboard(); this.touchMask = 0; };
+      this.onBlur = () => this.clearHardwareInput();
+      this.onCanvasBlur = () => this.clearHardwareInput();
       this.onCanvasPointerDown = () => {
         if (typeof this.canvas.focus === "function") this.canvas.focus();
       };
@@ -212,6 +212,17 @@
 
     /* ---- input ---- */
     clearKeyboard() { this.heldCodes.clear(); this.keyMask = 0; }
+    /* Clear host masks and push the zeroed state to a loaded core immediately,
+       so a button cannot stay down in the core while the loop is stopped. */
+    clearHardwareInput() {
+      this.clearKeyboard();
+      this.touchMask = 0;
+      if (this.m && !this.dead && this.appliedMask !== -1) this.applyInput();
+    }
+    releaseTouchButtons() {
+      this.touchMask = 0;
+      if (this.m && !this.dead && this.appliedMask !== -1) this.applyInput();
+    }
     syncKeyboardMask() { this.keyMask = 0; for (const code of this.heldCodes) { const bit = KEY_TO_BIT[code]; if (bit !== undefined) this.keyMask |= 1 << bit; } }
 
     setButton(name, pressed) {
@@ -229,7 +240,13 @@
       const bit = KEY_TO_BIT[ev.code];
       if (bit === undefined) return;
       if (!down) { this.heldCodes.delete(ev.code); this.syncKeyboardMask(); return; }
-      if (ev.repeat || this.heldCodes.has(ev.code)) return;
+      if (ev.repeat) {
+        // Autorepeat never re-acquires ownership that a blur/hide/Escape cleared, but a
+        // key the game still owns must keep its browser default suppressed.
+        if (this.heldCodes.has(ev.code)) ev.preventDefault();
+        return;
+      }
+      if (this.heldCodes.has(ev.code)) { ev.preventDefault(); return; }
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (inExcludedControl(ev.target)) return;
       ev.preventDefault();
@@ -240,7 +257,7 @@
     handleKeys(ev, down) {
       if (ev.code === "Escape" && document.activeElement === this.canvas) {
         if (typeof this.canvas.blur === "function") this.canvas.blur();
-        this.clearKeyboard(); this.touchMask = 0;
+        this.clearHardwareInput();
         return;
       }
       this.key(ev, down);
@@ -383,7 +400,7 @@
         this.rafId = null;
         this.flushSram();
       }
-      if (!shouldRun) { this.clearKeyboard(); this.touchMask = 0; }
+      if (!shouldRun) this.clearHardwareInput();
     }
 
     start() { this.syncRunning(); }

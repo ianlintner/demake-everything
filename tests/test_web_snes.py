@@ -284,6 +284,13 @@ class TestSnesCanvasWiring(unittest.TestCase):
             self.assertIn(needle, self.hub_js)
         self.assertIn('getElementById("btn-touch-pad")', self.hub_js)
         self.assertIn("SNES_BTN_TO_BIT", self.snes_js)
+        # Review fixes: touch-only release (pause / pad hide), single-binding of
+        # d-pad elements, and autorepeat guards on both players.
+        self.assertIn("releaseTouchButtons", self.snes_js)
+        self.assertIn("releaseSnesTouchOnly", self.hub_js)
+        self.assertIn("releaseSnesTouchOnly()", self.hub_js)
+        self.assertIn("ev.repeat", self.hub_js)
+        self.assertIn("ev.repeat", self.snes_js)
 
     def test_tube_tv_cabinet_and_crt_toggle(self) -> None:
         css = (REPO_ROOT / "web" / "style.css").read_text(encoding="utf-8")

@@ -718,6 +718,16 @@
     if (snesPlayer) snesPlayer.releaseAllButtons();
   }
 
+  /* Touch-pad hide / SNES pause: drop only touch ownership, preserving any held
+     keyboard or gamepad input. Pointer entries are cleared so a still-down finger
+     cannot re-latch via pointermove after the pad hides. */
+  function releaseSnesTouchOnly() {
+    if (!snesActivePointers.size && !document.querySelectorAll("[data-snes-btn].pressed").length) return;
+    snesActivePointers.clear();
+    document.querySelectorAll("[data-snes-btn].pressed").forEach((el) => el.classList.remove("pressed"));
+    if (snesPlayer) snesPlayer.releaseTouchButtons();
+  }
+
   function bindPadPointer(el, isSnes) {
     el.addEventListener("pointerdown", (ev) => {
       ev.preventDefault();
@@ -731,9 +741,16 @@
       if (btnName) (isSnes ? syncSnesButton : syncGbButton)(btnName);
     });
   }
-  document.querySelectorAll("[data-btn]").forEach((el) => bindPadPointer(el, false));
+  // Bind each element once: standalone buttons (outside a d-pad) and the d-pad
+  // containers themselves. Binding a d-pad button AND its container would run the
+  // handler twice for a single press.
+  const bindStandalone = (selector, isSnes) => document.querySelectorAll(selector).forEach((el) => {
+    const container = el.closest ? el.closest(".dpad, .snes-dpad") : null;
+    if (!container) bindPadPointer(el, isSnes);
+  });
+  bindStandalone("[data-btn]", false);
   document.querySelectorAll(".dpad").forEach((el) => bindPadPointer(el, false));
-  document.querySelectorAll("[data-snes-btn]").forEach((el) => bindPadPointer(el, true));
+  bindStandalone("[data-snes-btn]", true);
   document.querySelectorAll(".snes-dpad").forEach((el) => bindPadPointer(el, true));
 
   window.addEventListener("pointermove", (ev) => {
@@ -793,6 +810,8 @@
     const btnName = ev.code === "Tab" ? (document.activeElement === canvas ? "select" : undefined) : KEY_TO_BTN[ev.code];
     if (!btnName) return;
     ev.preventDefault();
+    // Autorepeat must not re-register ownership that blur/hide/Escape cleared.
+    if (ev.repeat) return;
     if (audioEnabled) ensureAudioContext();
     gbKeyCodes.set(ev.code, btnName);
     syncGbButton(btnName);
@@ -842,12 +861,14 @@
   btnPause.addEventListener("click", () => {
     if (snesPlayer) {
       const nextSnes = !snesPlayer.paused;
+      if (nextSnes) releaseSnesTouchOnly(); // drop touch ownership before the loop stops
       snesPlayer.setPaused(nextSnes);
       btnPause.textContent = nextSnes ? "Resume" : "Pause";
       return;
     }
     if (!emulator) return;
     const next = !emulator.paused;
+    if (next) releaseAllInputs(); // release effective inputs, not just highlights
     emulator.setPaused(next);
     btnPause.textContent = next ? "Resume" : "Pause";
   });
@@ -893,6 +914,9 @@
     touchPadMode = touchPadMode === "auto" ? "on" : touchPadMode === "on" ? "off" : "auto";
     snesStage.dataset.touchPad = touchPadMode;
     btnTouchPad.textContent = "Touch Pad: " + touchPadMode[0].toUpperCase() + touchPadMode.slice(1);
+    // Hiding the pad (Off, or Auto on a wide non-touch viewport) releases touch
+    // input in the core immediately, without touching keyboard/gamepad ownership.
+    if (touchPadMode !== "on") releaseSnesTouchOnly();
   });
 
   btnTheater.addEventListener("click", () => {
