@@ -273,6 +273,18 @@ class TestSnesCanvasWiring(unittest.TestCase):
     def test_hub_tears_down_players_on_switch(self) -> None:
         self.assertIn("snesPlayer.destroy()", self.hub_js)
 
+    def test_snes_touch_pad_markup_and_wiring(self) -> None:
+        self.assertIn('id="snes-touch-pad"', self.html)
+        self.assertIn('id="btn-touch-pad"', self.html)
+        self.assertIn('data-touch-pad="auto"', self.html)
+        for btn in ("up", "down", "left", "right", "a", "b", "x", "y", "l", "r", "start", "select"):
+            self.assertIn(f'data-snes-btn="{btn}"', self.html)
+        for needle in ("setButton", "releaseAllButtons"):
+            self.assertIn(needle, self.snes_js)
+            self.assertIn(needle, self.hub_js)
+        self.assertIn('getElementById("btn-touch-pad")', self.hub_js)
+        self.assertIn("SNES_BTN_TO_BIT", self.snes_js)
+
     def test_tube_tv_cabinet_and_crt_toggle(self) -> None:
         css = (REPO_ROOT / "web" / "style.css").read_text(encoding="utf-8")
         for needle in ("tube-tv-cabinet", 'data-shell="tube_tv"', 'data-crt="subtle"',

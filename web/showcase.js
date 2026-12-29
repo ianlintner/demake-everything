@@ -69,6 +69,7 @@
   const btnZoom = document.getElementById("btn-zoom");
   const btnTheater = document.getElementById("btn-theater");
   const btnCrt = document.getElementById("btn-crt");
+  const btnTouchPad = document.getElementById("btn-touch-pad");
 
   let crtEnabled = true;
 
@@ -296,14 +297,9 @@
   }
 
   function stopEmulator() {
-    if (emulator) {
-      emulator.destroy();
-      emulator = null;
-    }
-    if (snesPlayer) {
-      snesPlayer.destroy();
-      snesPlayer = null;
-    }
+    releaseAllInputs();
+    if (emulator) { emulator.destroy(); emulator = null; }
+    if (snesPlayer) { snesPlayer.destroy(); snesPlayer = null; }
   }
 
   // Which browser player a showcase uses: the manifest's `player`, else derived from `target_id`
@@ -397,6 +393,7 @@
     syncZoomButton(policy);
     syncTheater();
     refitPlayer();
+    releaseAllInputs();
     if (!isBinjgb) document.querySelectorAll("[data-btn].pressed").forEach((el) => el.classList.remove("pressed"));
   }
 
@@ -690,116 +687,122 @@
     }
   }
 
-  function setVirtualButton(btnName, pressed) {
+  const GB_BUTTONS = ["up", "down", "left", "right", "a", "b", "start", "select"];
+  const gbKeyCodes = new Map();
+  const gbQaHeld = new Set();
+  const gbActivePointers = new Map();
+  const snesActivePointers = new Map();
+
+  function syncGbButton(btnName) {
+    const pressed = [...gbKeyCodes.values()].includes(btnName) || gbQaHeld.has(btnName)
+      || [...gbActivePointers.values()].some((p) => p.btn === btnName);
     if (emulator) emulator.setButton(btnName, pressed);
-    document.querySelectorAll(`[data-btn="${btnName}"]`).forEach((el) => {
-      el.classList.toggle("pressed", pressed);
-    });
+    document.querySelectorAll(`[data-btn="${btnName}"]`).forEach((el) => el.classList.toggle("pressed", pressed));
   }
 
-  // Pointer + touch binding on DMG shell buttons
-  document.querySelectorAll("[data-btn]").forEach((el) => {
-    const btnName = el.dataset.btn;
+  function syncSnesButton(btnName) {
+    const pressed = [...snesActivePointers.values()].some((p) => p.btn === btnName);
+    if (snesPlayer) snesPlayer.setButton(btnName, pressed);
+    document.querySelectorAll(`[data-snes-btn="${btnName}"]`).forEach((el) => el.classList.toggle("pressed", pressed));
+  }
+
+  function setVirtualButton(btnName, pressed) {
+    if (pressed) gbQaHeld.add(btnName); else gbQaHeld.delete(btnName);
+    syncGbButton(btnName);
+  }
+
+  function releaseAllInputs() {
+    gbKeyCodes.clear(); gbQaHeld.clear(); gbActivePointers.clear(); snesActivePointers.clear();
+    document.querySelectorAll("[data-btn].pressed, [data-snes-btn].pressed").forEach((el) => el.classList.remove("pressed"));
+    for (const btn of GB_BUTTONS) if (emulator) emulator.setButton(btn, false);
+    if (snesPlayer) snesPlayer.releaseAllButtons();
+  }
+
+  function bindPadPointer(el, isSnes) {
     el.addEventListener("pointerdown", (ev) => {
       ev.preventDefault();
       if (audioEnabled) ensureAudioContext();
-      el.setPointerCapture(ev.pointerId);
-      setVirtualButton(btnName, true);
+      const hitBtn = ev.target && ev.target.closest ? ev.target.closest(isSnes ? "[data-snes-btn]" : "[data-btn]") : null;
+      const btnName = hitBtn ? (isSnes ? hitBtn.dataset.snesBtn : hitBtn.dataset.btn) : null;
+      const dpadEl = el.classList.contains("dpad") || el.classList.contains("snes-dpad") ? el
+        : (el.closest ? el.closest(".dpad, .snes-dpad") : null);
+      const entry = { btn: btnName, dpadEl };
+      (isSnes ? snesActivePointers : gbActivePointers).set(ev.pointerId, entry);
+      if (btnName) (isSnes ? syncSnesButton : syncGbButton)(btnName);
     });
-    const release = (ev) => {
-      ev.preventDefault();
-      setVirtualButton(btnName, false);
-    };
-    el.addEventListener("pointerup", release);
-    el.addEventListener("pointercancel", release);
+  }
+  document.querySelectorAll("[data-btn]").forEach((el) => bindPadPointer(el, false));
+  document.querySelectorAll(".dpad").forEach((el) => bindPadPointer(el, false));
+  document.querySelectorAll("[data-snes-btn]").forEach((el) => bindPadPointer(el, true));
+  document.querySelectorAll(".snes-dpad").forEach((el) => bindPadPointer(el, true));
+
+  window.addEventListener("pointermove", (ev) => {
+    for (const [store, isSnes] of [[gbActivePointers, false], [snesActivePointers, true]]) {
+      const entry = store.get(ev.pointerId);
+      if (!entry || !entry.dpadEl) continue;
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+      const targetBtn = hit && hit.closest ? hit.closest(isSnes ? "[data-snes-btn]" : "[data-btn]") : null;
+      const prev = entry.btn;
+      const next = (targetBtn && entry.dpadEl.contains(targetBtn))
+        ? (isSnes ? targetBtn.dataset.snesBtn : targetBtn.dataset.btn) : null;
+      if (next !== prev) {
+        entry.btn = next;
+        if (prev) (isSnes ? syncSnesButton : syncGbButton)(prev);
+        if (next) (isSnes ? syncSnesButton : syncGbButton)(next);
+      }
+    }
   });
+  const releasePointer = (ev) => {
+    for (const [store, isSnes] of [[gbActivePointers, false], [snesActivePointers, true]]) {
+      const entry = store.get(ev.pointerId);
+      if (!entry) continue;
+      store.delete(ev.pointerId);
+      if (entry.btn) (isSnes ? syncSnesButton : syncGbButton)(entry.btn);
+    }
+  };
+  window.addEventListener("pointerup", releasePointer);
+  window.addEventListener("pointercancel", releasePointer);
 
   const EXCLUDED_CONTROL = 'input, textarea, select, button, a[href], [contenteditable], [role="button"], [role="tab"], [tabindex]:not(#gb-canvas):not(#snes-canvas)';
-  const heldButtons = new Set();
-
   function inExcludedControl(ev) {
     const target = ev.target;
     if (!target) return false;
-    // The game canvases are inputs, never excluded controls (`closest` tests the
-    // element itself first, so a `tabindex`ed canvas is exempted explicitly).
     if (target === canvas || target === snesCanvas) return false;
-    return Boolean(typeof target.closest === "function"
-      && target.closest(EXCLUDED_CONTROL));
+    return Boolean(typeof target.closest === "function" && target.closest(EXCLUDED_CONTROL));
   }
-
-  function clearGbButtons() {
-    for (const name of [...heldButtons]) setVirtualButton(name, false);
-    heldButtons.clear();
-    document.querySelectorAll("[data-btn].pressed").forEach((el) => el.classList.remove("pressed"));
-  }
-
-  function clearHeldInputs() {
-    clearGbButtons();
-    if (snesPlayer) snesPlayer.keyMask = 0;
-  }
-
+  function clearHeldInputs() { releaseAllInputs(); }
   function isGameSurface(ev) {
     return ev.target === canvas || ev.target === snesCanvas
       || ev.target === document.body || ev.target === document.documentElement
       || ev.target === document;
   }
-
-  // Clicking a game canvas gives it keyboard focus; Escape releases it.
   for (const surface of [canvas, snesCanvas]) {
     surface.addEventListener("pointerdown", () => surface.focus());
-    surface.addEventListener("blur", clearHeldInputs);
+    surface.addEventListener("blur", releaseAllInputs);
   }
-
-  // Keyboard binding
   window.addEventListener("keydown", (ev) => {
     if (inExcludedControl(ev)) return;
     if (ev.code === "Escape") {
       const active = document.activeElement;
-      if (active === canvas || active === snesCanvas) {
-        active.blur();
-        clearHeldInputs();
-      }
+      if (active === canvas || active === snesCanvas) { active.blur(); releaseAllInputs(); }
       return;
     }
-    if (ev.code === "KeyR" && !ev.metaKey && !ev.ctrlKey && isGameSurface(ev)) {
-      resetCurrent();
-      return;
-    }
-    if (snesMode || playerMode === "none") return; // the SNES player listens for its own keys
-    // Tab stays native everywhere except on the focused Game Boy canvas.
-    if (ev.code === "Tab") {
-      if (document.activeElement !== canvas) return;
-      ev.preventDefault();
-      setVirtualButton("select", true);
-      heldButtons.add("select");
-      return;
-    }
+    if (ev.code === "KeyR" && !ev.metaKey && !ev.ctrlKey && isGameSurface(ev)) { resetCurrent(); return; }
+    if (snesMode || playerMode === "none") return;
     if (!isGameSurface(ev)) return;
-    const btnName = KEY_TO_BTN[ev.code];
-    if (btnName) {
-      ev.preventDefault();
-      if (audioEnabled) ensureAudioContext();
-      setVirtualButton(btnName, true);
-      heldButtons.add(btnName);
-    }
+    const btnName = ev.code === "Tab" ? (document.activeElement === canvas ? "select" : undefined) : KEY_TO_BTN[ev.code];
+    if (!btnName) return;
+    ev.preventDefault();
+    if (audioEnabled) ensureAudioContext();
+    gbKeyCodes.set(ev.code, btnName);
+    syncGbButton(btnName);
   });
-
   window.addEventListener("keyup", (ev) => {
-    // A key release always releases THAT key's button, even if focus has since
-    // moved into a control (search input, link, button). It must never clear
-    // other held buttons: a user typing in the search box while still holding a
-    // direction key would otherwise lose movement.
-    if (ev.code === "Tab") {
-      setVirtualButton("select", false);
-      heldButtons.delete("select");
-      return;
-    }
-    const btnName = KEY_TO_BTN[ev.code];
-    if (!btnName || snesMode) return;
-    setVirtualButton(btnName, false);
-    heldButtons.delete(btnName);
+    const btnName = gbKeyCodes.get(ev.code);
+    if (btnName) { gbKeyCodes.delete(ev.code); syncGbButton(btnName); }
   });
-  window.addEventListener("blur", clearHeldInputs);
+  window.addEventListener("blur", releaseAllInputs);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) releaseAllInputs(); });
 
   // Inspector tabs
   document.querySelectorAll(".tab-btn").forEach((tab) => {
@@ -883,6 +886,13 @@
     snesStage.dataset.crt = crtEnabled ? "subtle" : "off";
     btnCrt.textContent = crtEnabled ? "CRT: Subtle" : "CRT: Off";
     btnCrt.setAttribute("aria-pressed", String(crtEnabled));
+  });
+
+  if (btnTouchPad) btnTouchPad.addEventListener("click", () => {
+    if (!snesMode || playerMode === "none") return;
+    touchPadMode = touchPadMode === "auto" ? "on" : touchPadMode === "on" ? "off" : "auto";
+    snesStage.dataset.touchPad = touchPadMode;
+    btnTouchPad.textContent = "Touch Pad: " + touchPadMode[0].toUpperCase() + touchPadMode.slice(1);
   });
 
   btnTheater.addEventListener("click", () => {
@@ -990,7 +1000,7 @@
         backend: snesPlayer ? "snes" : emulator ? "gb" : playerMode === "none" ? "none" : null,
         player: playerMode,
         ready: Boolean(emulator || snesPlayer),
-        gbButtons: [...heldButtons].sort(),
+        gbButtons: [...new Set(gbKeyCodes.values())].sort(),
         snesKeyMask: snesPlayer ? snesPlayer.keyMask : 0,
         shell: getDisplayPolicy(currentShowcase).shell,
         allowZoom: Boolean(getDisplayPolicy(currentShowcase).allow_zoom),
