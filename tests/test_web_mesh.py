@@ -60,9 +60,10 @@ class TestLayout(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             src = root / "web"; (src / "vendor").mkdir(parents=True)
-            for name in ("binjgb.js", "lakesnes.js"):
+            for name in ("lakesnes.js", "lakesnes.wasm", "LICENSE.lakesnes", "lakesnes.build.json"):
                 (src / "vendor" / name).write_text("// stub\n", encoding="utf-8")
             (src / "index.html").write_text("<html></html>\n", encoding="utf-8")
+            (root / "empty").mkdir()
             site = root / "site"
             build_web_showcase(site, web_src_dir=src, showcases_dir=root / "empty")
             self.assertTrue((site / "index.html").is_file())

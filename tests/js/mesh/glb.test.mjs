@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parseGlb, perspectiveMat4, orbitViewMat4, mulMat4, snapClipXY } from "../../web/mesh/glb.js";
+import { parseGlb, perspectiveMat4, orbitViewMat4, mulMat4, snapClipXY } from "../../../web/mesh/glb.js";
 
 const glbPath = process.env.DMK_TEST_GLB;
 test("parses a real baked GLB", { skip: !glbPath }, () => {
-  const buf = readFileSync(glbPath).buffer.slice(readFileSync(glbPath).byteOffset, readFileSync(glbPath).byteOffset + readFileSync(glbPath).byteLength);
+  const bytes = readFileSync(glbPath);
+  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   const m = parseGlb(buf);
   assert.equal(m.extras.affine_uv, true);
   assert.equal(m.extras.preset, "ps1");

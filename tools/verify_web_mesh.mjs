@@ -20,7 +20,7 @@ if (!existsSync(join(site, 'mesh', 'index.html'))) fail(`no built mesh room at $
 if (!chromiumPath) fail('chromium not found; pass --chromium PATH');
 mkdirSync(outDir, { recursive: true });
 
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.md': 'text/markdown' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.md': 'text/markdown', '.wasm': 'application/wasm', '.gb': 'application/octet-stream', '.sfc': 'application/octet-stream' };
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   let p = normalize(decodeURIComponent(url.pathname));
@@ -91,7 +91,7 @@ const PAGE = `(() => { window.__v = {
     for (let i = 0; i < px.length; i += 4) if (px[i] !== last[i] || px[i + 1] !== last[i + 1] || px[i + 2] !== last[i + 2]) diff++;
     const ratio = diff / (c.width * c.height); window.__lastPix = px; return ratio; },
 }; return true; })()`;
-async function openPage(port, problems, { url, width = 1280, height = 900, mobile = false } = {}) {
+async function openPage(port, problems, { url, width = 1280, height = 900, mobile = false, expectViewer = true } = {}) {
   const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
   const cdp = new Cdp(target.webSocketDebuggerUrl); await cdp.open();
   cdp.on((method, p) => {
@@ -111,7 +111,8 @@ async function openPage(port, problems, { url, width = 1280, height = 900, mobil
   await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await cdp.send('Page.navigate', { url: `http://${origin}${url}` });
-  if (!(await waitFor(cdp, 'Boolean(window.__dmkMesh)'))) fail('viewer did not start');
+  if (expectViewer) { if (!(await waitFor(cdp, 'Boolean(window.__dmkMesh)'))) fail('viewer did not start'); }
+  else if (!(await waitFor(cdp, 'Boolean(document.querySelector("#nav-mesh"))'))) fail('hub did not start');
   await cdp.eval(PAGE);
   return { cdp, target };
 }
@@ -211,7 +212,7 @@ for (const [w, h] of [[320, 640], [390, 844]]) {
 // --- Hub navigation ---
 if (checkHub) {
   for (const w of [320, 390]) {
-    const { cdp, target } = await openPage(port, problems, { url: '/', width: w, height: w === 320 ? 640 : 844, mobile: true });
+    const { cdp, target } = await openPage(port, problems, { url: '/', width: w, height: w === 320 ? 640 : 844, mobile: true, expectViewer: false });
     const info = await cdp.eval(`(() => {
       const ids = ['#nav-wiki', '#nav-mesh', '#nav-tty', '#nav-punch'];
       return ids.map((s) => { const e = document.querySelector(s); const r = e ? e.getBoundingClientRect() : null;
@@ -232,7 +233,9 @@ if (checkHub) {
     const pos = ['nav-wiki', 'nav-mesh', 'nav-tty', 'nav-punch'].map((id) => order.indexOf(id));
     if (pos.some((p) => p < 0) || !(pos[0] < pos[1] && pos[1] < pos[2] && pos[2] < pos[3]))
       fail(`hub ${w}: tab order ${JSON.stringify(order)}`);
-    // Real click on #nav-mesh.
+    // Real click on #nav-mesh (scroll into view first: Tab focus scrolls it off-screen).
+    await cdp.eval('document.querySelector("#nav-mesh").scrollIntoView({ block: "center" })');
+    await sleep(120);
     const rect = await cdp.eval(`(() => { const r = document.querySelector('#nav-mesh').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', buttons: 1, clickCount: 1 });
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rect.x, y: rect.y, button: 'left', buttons: 0, clickCount: 1 });
@@ -242,7 +245,7 @@ if (checkHub) {
   }
   // TTY and punch links remain clickable (navigate away from hub).
   for (const [sel, needle] of [['#nav-tty', '/tty/'], ['#nav-punch', '/punch/']]) {
-    const { cdp, target } = await openPage(port, problems, { url: '/', width: 1280, height: 900 });
+    const { cdp, target } = await openPage(port, problems, { url: '/', width: 1280, height: 900, expectViewer: false });
     await click(cdp, sel);
     if (!(await waitFor(cdp, `location.pathname.includes(${JSON.stringify(needle)})`, 5000))) fail(`hub: ${sel} did not navigate to ${needle}`);
     await closePage(port, cdp, target);
