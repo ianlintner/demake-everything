@@ -82,6 +82,7 @@ function parseGlb(arrayBuffer) {
   const mesh = gltf.meshes[0];
   if (!Array.isArray(mesh.primitives) || mesh.primitives.length !== 1) fail("expected exactly one primitive");
   const prim = mesh.primitives[0];
+  if (prim.mode !== undefined && prim.mode !== 4) fail("expected TRIANGLES primitive mode");
   const nodes = Array.isArray(gltf.nodes) ? gltf.nodes : [];
   const meshNodes = nodes.filter((n) => n && typeof n.mesh === "number");
   if (meshNodes.length > 1) fail("expected at most one mesh node");
@@ -100,8 +101,9 @@ function parseGlb(arrayBuffer) {
     if (!view) fail(`missing bufferView for accessor ${idx}`);
     const stride = view.byteStride || n * COMP_SIZE[acc.componentType];
     if (stride < n * COMP_SIZE[acc.componentType]) fail("invalid byteStride");
+    if (!Number.isInteger(view.byteLength) || view.byteLength < 0 || (view.byteOffset || 0) + view.byteLength > bufferBytes.length) fail("bufferView out of bounds");
     const base = (view.byteOffset || 0) + (acc.byteOffset || 0);
-    if (base + (acc.count - 1) * stride + n * COMP_SIZE[acc.componentType] > bufferBytes.length) fail("accessor out of bounds");
+    if (base + (acc.count - 1) * stride + n * COMP_SIZE[acc.componentType] > (view.byteOffset || 0) + view.byteLength) fail("accessor out of bufferView bounds");
     const out = new Array(acc.count);
     for (let i = 0; i < acc.count; i++) {
       const at = base + i * stride;
@@ -112,6 +114,7 @@ function parseGlb(arrayBuffer) {
         else if (acc.componentType === 5125) v = new DataView(bufferBytes.buffer, bufferBytes.byteOffset + at + j * 4, 4).getUint32(0, true);
         else if (acc.componentType === 5123) v = new DataView(bufferBytes.buffer, bufferBytes.byteOffset + at + j * 2, 2).getUint16(0, true);
         else v = bufferBytes[at + j];
+        if (acc.componentType === 5126 && !Number.isFinite(v)) fail("non-finite float value");
         if (acc.normalized && acc.componentType !== 5126) {
           const max = acc.componentType === 5121 ? 255 : acc.componentType === 5123 ? 65535 : 4294967295;
           v = v / max;
@@ -157,13 +160,11 @@ function parseGlb(arrayBuffer) {
   if (indices.some((v) => v >= vertCount)) fail("index out of range");
 
   let pngBytes = null;
-  try {
-    if (Array.isArray(gltf.images) && gltf.images[0] && typeof gltf.images[0].bufferView === "number") {
-      const view = gltf.bufferViews[gltf.images[0].bufferView];
-      if (!view || (view.byteOffset || 0) + view.byteLength > bufferBytes.length) fail("image bufferView out of bounds");
-      pngBytes = bufferBytes.slice(view.byteOffset || 0, (view.byteOffset || 0) + view.byteLength);
-    }
-  } catch { pngBytes = null; }
+  if (Array.isArray(gltf.images) && gltf.images[0] && typeof gltf.images[0].bufferView === "number") {
+    const view = gltf.bufferViews[gltf.images[0].bufferView];
+    if (!view || !Number.isInteger(view.byteLength) || (view.byteOffset || 0) + view.byteLength > bufferBytes.length) fail("image bufferView out of bounds");
+    pngBytes = bufferBytes.slice(view.byteOffset || 0, (view.byteOffset || 0) + view.byteLength);
+  }
 
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < vertCount; i++) for (let c = 0; c < 3; c++) {

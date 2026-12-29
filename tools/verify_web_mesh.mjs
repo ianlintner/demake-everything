@@ -130,6 +130,12 @@ async function drag(cdp, x0, y0, x1, y1) {
   await sleep(200);
 }
 
+async function hover(cdp, x0, y0, x1, y1) {
+  const r = await cdp.eval(`(() => { const b = document.getElementById('mesh-canvas').getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; })()`);
+  for (const [fx, fy] of [[x0, y0], [(x0 + x1) / 2, (y0 + y1) / 2], [x1, y1]])
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: r.x + r.w * fx, y: r.y + r.h * fy, button: 'none', buttons: 0 });
+  await sleep(150);
+}
 const problems = [];
 const port = await debuggerPort();
 let consoleErrors = 0;
@@ -143,6 +149,11 @@ let consoleErrors = 0;
   if (st.demoId !== 'retro_totem_ps1' || st.mode !== 'ps1') fail('webgl2: unexpected default ' + JSON.stringify(st));
   const cap = await cdp.eval('window.__v.capture()');
   if (cap.distinct <= 8) fail('webgl2: canvas blank distinct=' + cap.distinct);
+  // Hover without pointerdown must not orbit.
+  const hov0 = await cdp.eval('window.__v.state()');
+  await hover(cdp, 0.2, 0.5, 0.8, 0.5);
+  const hov1 = await cdp.eval('window.__v.state()');
+  if (hov1.yaw !== hov0.yaw || hov1.pitch !== hov0.pitch) fail('webgl2: hover orbited camera ' + JSON.stringify({ hov0, hov1 }));
   await shot(cdp, 'mesh_desktop_ps1.png');
   await click(cdp, '#mode-n64');
   if (!(await waitFor(cdp, 'window.__dmkMesh.state.demoId === "retro_totem_n64" && window.__dmkMesh.state.frames > 2'))) fail('webgl2: n64 not loaded');
@@ -169,9 +180,16 @@ let consoleErrors = 0;
   const doc = await cdp.send('DOM.getDocument');
   const node = await cdp.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '#mesh-upload' });
   await cdp.send('DOM.setFileInputFiles', { files: [join(site, 'mesh', 'demos', 'lowpoly_crate_ps1.glb'), join(site, 'mesh', 'demos', 'lowpoly_crate_ps1_report.json')], nodeId: node.nodeId });
-  if (!(await waitFor(cdp, 'window.__dmkMesh.state.sourceKind === "upload" && window.__dmkMesh.state.tris === 204'))) fail('webgl2: upload not applied');
+  if (!(await waitFor(cdp, 'window.__dmkMesh.state.sourceKind === "upload" && window.__dmkMesh.state.loaded && window.__dmkMesh.state.frames > 0'))) fail('webgl2: upload not applied');
   const stU = await cdp.eval('window.__v.state()');
   if (stU.mode !== 'ps1') fail('webgl2: upload mode ' + stU.mode);
+  // Report-applied proof: HUD/state must reflect the uploaded JSON, not parser fallbacks.
+  const rep = JSON.parse(readFileSync(join(site, 'mesh', 'demos', 'lowpoly_crate_ps1_report.json'), 'utf8'));
+  const repBudget = String(await cdp.eval('window.__v.budget()'));
+  if (stU.tris !== rep.tris || stU.texBytes !== rep.tex_bytes || stU.maxTexBytes !== rep.max_tex_bytes || stU.usedColors !== rep.used_colors)
+    fail('webgl2: upload report not applied to state ' + JSON.stringify({ stU, rep }));
+  if (!repBudget.includes(`${rep.tris} / ${rep.max_tris}`) || !repBudget.includes(`${rep.tex_bytes} / ${rep.max_tex_bytes}`) || !repBudget.includes(`${rep.used_colors} / ${rep.max_colors}`))
+    fail('webgl2: upload report not applied to budget HUD: ' + repBudget);
   if (!(await cdp.eval('window.__v.canvasVisible()'))) fail('webgl2: upload did not exit DKC view');
   await closePage(port, cdp, target);
 }

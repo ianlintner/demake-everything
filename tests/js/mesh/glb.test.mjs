@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parseGlb, perspectiveMat4, orbitViewMat4, mulMat4, snapClipXY } from "../../../web/mesh/glb.js";
+import { sampleSoft, quant555 } from "../../../web/mesh/renderer.js";
 
 const glbPath = process.env.DMK_TEST_GLB;
 test("parses a real baked GLB", { skip: !glbPath }, () => {
@@ -79,4 +80,20 @@ test("math helpers", () => {
   assert.deepEqual([...id], [...p]);
   const [x, y] = snapClipXY(0.5, 0.5, 2, 160, 120);
   assert.ok(x > 0 && y > 0);
+});
+test("N64 3-point filter, top-left orientation, tint before RGB555 quantize", () => {
+  // 2x2 top-left tile: row0 red, green; row1 blue, white.
+  const pix = new Uint8ClampedArray([255,0,0,255, 0,255,0,255, 0,0,255,255, 255,255,255,255]);
+  const q = (rgb) => rgb.map((v) => Math.round(quant555(v) * 255));
+  // f=(3/8,5/8), first triangle: (1-x-y, x, y) = (0, .375, .625)
+  assert.deepEqual(q(sampleSoft(pix, 2, 2, 0.4375, 0.5625, "n64_3point")), [0, 99, 156]);
+  // nearest at same UV selects row1/col0 = blue (top-left origin, no flip)
+  assert.deepEqual(q(sampleSoft(pix, 2, 2, 0.4375, 0.5625, "nearest")), [0, 0, 255]);
+  // reversed f=(5/8,3/8): (0, .625, .375)
+  assert.deepEqual(q(sampleSoft(pix, 2, 2, 0.5625, 0.4375, "n64_3point")), [0, 156, 99]);
+  // second triangle f=(3/4,3/4): c11*(1/2)+c10*(1/4)+c01*(1/4)
+  assert.deepEqual(q(sampleSoft(pix, 2, 2, 0.625, 0.625, "n64_3point")), [132, 189, 189]);
+  // tint applied before quantization: white vertex vs half tint
+  const half = sampleSoft(pix, 2, 2, 0.4375, 0.5625, "n64_3point").map((v) => v * 0.5);
+  assert.deepEqual(q(half), [0, 49, 82]);
 });

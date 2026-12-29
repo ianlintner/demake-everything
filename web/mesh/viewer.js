@@ -76,20 +76,27 @@ export function createViewer() {
     p.appendChild(badge);
   };
   const decodePng = async (bytes) => {
+    if (bytes.byteLength > 8 * 1024 * 1024) throw new Error("png too large");
     const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
     const img = new Image(); img.src = url;
-    await img.decode();
-    const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
-    const ctx = c.getContext("2d"); ctx.drawImage(img, 0, 0);
-    const pixels = ctx.getImageData(0, 0, c.width, c.height);
-    return { image: img, pixels, url };
+    try {
+      await img.decode();
+      if (!img.naturalWidth || !img.naturalHeight || img.naturalWidth > 2048 || img.naturalHeight > 2048) throw new Error("png dimensions out of range");
+      const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+      const ctx = c.getContext("2d"); ctx.drawImage(img, 0, 0);
+      const pixels = ctx.getImageData(0, 0, c.width, c.height);
+      return { image: img, pixels, url };
+    } catch (e) { try { URL.revokeObjectURL(url); } catch {} throw e; }
   };
-  const loadParsed = async (parsed) => {
-    let image = null, pixels = null;
-    if (parsed.pngBytes) { const d = await decodePng(parsed.pngBytes); image = d.image; pixels = d.pixels; }
+  const loadParsed = async (parsed, token = loadToken) => {
+    let image = null, pixels = null, embeddedUrl = null;
+    if (parsed.pngBytes) { const d = await decodePng(parsed.pngBytes); if (token !== loadToken) { try { URL.revokeObjectURL(d.url); } catch {} return false; } image = d.image; pixels = d.pixels; embeddedUrl = d.url; }
+    if (token !== loadToken) { if (embeddedUrl) try { URL.revokeObjectURL(embeddedUrl); } catch {} return false; }
     renderer.setScene(parsed, image, pixels);
     current = { parsed, image, pixels };
+    if (embeddedUrl) try { URL.revokeObjectURL(embeddedUrl); } catch {} // image already decoded/uploaded
     draw();
+    return true;
   };
   const loadDemo = async (demo) => {
     const token = ++loadToken;
@@ -97,12 +104,11 @@ export function createViewer() {
     const parsed = parseGlb(await glbRes.arrayBuffer());
     const repRes = await fetch(`./demos/${demo.report}`);
     const report = repRes.ok ? await repRes.json() : null;
-    if (token !== loadToken) return; // superseded by a newer load
+    if (token !== loadToken) return;
     clearUploadPng();
+    if (!(await loadParsed(parsed, token))) return;
     state._lastReport = report;
     state.sourceKind = "demo"; state.demoId = demo.id; state.meshKey = demo.meshKey; state.mode = demo.preset;
-    await loadParsed(parsed);
-    if (token !== loadToken) return;
     state.loaded = true;
     applyPreset(demo.preset);
     updateBudget(report, parsed);
@@ -154,13 +160,12 @@ export function createViewer() {
     }
     if (!parsed || token !== loadToken) return;
     clearUploadPng();
-    state.sourceKind = "upload"; state.demoId = "upload"; state.meshKey = null; state._uploadReport = report; state._lastReport = report;
     let mode = report?.preset || parsed.extras?.preset || "ps1";
     if (!["ps1", "n64", "dkc"].includes(mode)) mode = "ps1";
     if (mode === "dkc" && !pngBytes) mode = "ps1";
+    if (!(await loadParsed(parsed, token))) return;
+    state.sourceKind = "upload"; state.demoId = "upload"; state.meshKey = null; state._uploadReport = report; state._lastReport = report;
     state.mode = mode;
-    await loadParsed(parsed);
-    if (token !== loadToken) return;
     if (pngBytes) { const d = await decodePng(pngBytes); if (token !== loadToken) { try { URL.revokeObjectURL(d.url); } catch {} return; } state.uploadPngUrl = d.url; }
     state.loaded = true;
     updateBudget(report, parsed);

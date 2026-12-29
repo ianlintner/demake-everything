@@ -48,7 +48,7 @@ void main() {
   gl_FragColor = vec4(rgb, 1.0);
 }`;
 
-function quant555(v) { return Math.floor(Math.max(0, Math.min(1, v)) * 31 + 0.5) / 31; }
+export function quant555(v) { return Math.floor(Math.max(0, Math.min(1, v)) * 31 + 0.5) / 31; }
 
 function createGl(canvas, want) {
   const names = want === "webgl2" ? ["webgl2"] : want === "webgl" ? ["webgl", "experimental-webgl"] : [];
@@ -161,7 +161,7 @@ function makeWebGL(canvas, want) {
   };
 }
 
-function sampleSoft(pix, w, h, u, v, mode) {
+export function sampleSoft(pix, w, h, u, v, mode) {
   // Top-left origin: v=0 is the first canvas row, matching unflipped GPU upload.
   const px = ((u - Math.floor(u)) * w), py = ((v - Math.floor(v)) * h);
   if (mode !== "n64_3point") {
