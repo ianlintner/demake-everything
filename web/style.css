@@ -509,6 +509,7 @@ a:hover {
   grid-template-columns: repeat(3, 36px);
   grid-template-rows: repeat(3, 36px);
   filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.3));
+  touch-action: none; user-select: none; -webkit-user-select: none;
 }
 
 .dpad-btn {
@@ -526,7 +527,7 @@ a:hover {
 
 .dpad-up { grid-column: 2; grid-row: 1; border-radius: 5px 5px 0 0; }
 .dpad-left { grid-column: 1; grid-row: 2; border-radius: 5px 0 0 5px; }
-.dpad-center { grid-column: 2; grid-row: 2; background: #22252b; }
+.dpad-center { grid-column: 2; grid-row: 2; background: #22252b; touch-action: none; user-select: none; -webkit-user-select: none; }
 .dpad-right { grid-column: 3; grid-row: 2; border-radius: 0 5px 5px 0; }
 .dpad-down { grid-column: 2; grid-row: 3; border-radius: 0 0 5px 5px; }
 
@@ -596,20 +597,18 @@ a:hover {
 }
 
 .pill-btn {
-  width: 46px;
-  height: 13px;
-  border-radius: 99px;
-  border: none;
-  background: #676a75;
-  box-shadow: 0 2px 3px rgba(0, 0, 0, 0.35);
-  cursor: pointer;
-  touch-action: none;
+  width: 56px; height: 44px; padding: 0; background: transparent; border: none; box-shadow: none;
+  display: inline-flex; align-items: center; justify-content: center; touch-action: none; cursor: pointer;
 }
+.pill-btn::before { content: ""; width: 46px; height: 13px; flex-shrink: 0; border-radius: 99px; background: #676a75; box-shadow: 0 2px 3px rgba(0, 0, 0, 0.35); }
 
-.pill-btn.pressed,
-.pill-btn:active {
-  background: #3f424a;
-  transform: translateY(1px);
+.pill-btn.pressed::before,
+.pill-btn:active::before {
+  background: #3f424a; transform: translateY(1px);
+}
+@media (max-width: 640px) { .meta-buttons { gap: 16px; } }
+@media (max-width: 640px), (pointer: coarse) {
+  .dpad { grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(3, 44px); }
 }
 
 .pill-caption {
@@ -1024,6 +1023,31 @@ kbd {
 .clip-note { margin: 0; font-size: 0.85rem; opacity: 0.8; text-align: center; }
 
 .snes-stage { width: 100%; max-width: 596px; margin: 0 auto; }
+#snes-touch-pad { display: none; flex-direction: column; gap: 10px; margin-top: 10px; padding: 10px; border-radius: 14px; border: 1px solid #353846; background: #1c1f29; touch-action: none; user-select: none; -webkit-user-select: none; }
+#snes-stage[data-touch-pad="on"] #snes-touch-pad { display: flex; }
+@media (max-width: 920px), (pointer: coarse) {
+  #snes-stage[data-touch-pad="auto"] #snes-touch-pad { display: flex; }
+}
+.snes-btn { min-width: 44px; min-height: 44px; padding: 0 8px; border-radius: 10px; border: 1px solid #474d62; background: #2d3242; color: #e2e8f0; font-family: var(--mono); font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+.snes-btn.pressed, .snes-btn:active { background: #4f46e5; border-color: #818cf8; transform: translateY(1px); }
+.snes-pad-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; width: 100%; }
+.snes-shoulder { min-width: 64px; min-height: 44px; }
+.snes-meta { min-width: 56px; min-height: 44px; }
+.snes-pad-main { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; }
+.snes-dpad { display: grid; grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(3, 44px); touch-action: none; user-select: none; -webkit-user-select: none; }
+.snes-dpad, .snes-dpad-center { background: #252936; }
+#snes-touch-pad [data-snes-btn="up"] { grid-column: 2; grid-row: 1; }
+#snes-touch-pad [data-snes-btn="left"] { grid-column: 1; grid-row: 2; }
+#snes-touch-pad .snes-dpad-center { grid-column: 2; grid-row: 2; }
+#snes-touch-pad [data-snes-btn="right"] { grid-column: 3; grid-row: 2; }
+#snes-touch-pad [data-snes-btn="down"] { grid-column: 2; grid-row: 3; }
+.snes-abxy { display: grid; grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(3, 44px); }
+#snes-touch-pad [data-snes-btn="x"] { grid-column: 2; grid-row: 1; }
+#snes-touch-pad [data-snes-btn="y"] { grid-column: 1; grid-row: 2; }
+#snes-touch-pad [data-snes-btn="a"] { grid-column: 3; grid-row: 2; }
+#snes-touch-pad [data-snes-btn="b"] { grid-column: 2; grid-row: 3; }
+.snes-face-btn { border-radius: 50%; }
+.snes-btn-a { background: #991b1b; } .snes-btn-b { background: #854d0e; } .snes-btn-x { background: #1e40af; } .snes-btn-y { background: #166534; }
 /* Theater uses a single wide stage. Narrow screens already stack, so recover bezel space there. */
 .workspace.theater-mode .snes-stage { max-width: 860px; }
 @media (max-width: 920px) {

@@ -47,6 +47,8 @@
       : ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A"].includes(target.tagName);
   }
 
+  const SNES_BTN_TO_BIT = { b: 0, y: 1, select: 2, start: 3, up: 4, down: 5, left: 6, right: 7, a: 8, x: 9, l: 10, r: 11 };
+
   // Standard-mapping gamepad: button index -> joypad bit (south=B, east=A, west=Y, north=X).
   const PAD_TO_BIT = {
     0: BIT.B, 1: BIT.A, 2: BIT.Y, 3: BIT.X, 4: BIT.L, 5: BIT.R,
@@ -115,6 +117,8 @@
       this.acc = 0;
       this.keyMask = 0;
       this.padMask = 0;
+      this.touchMask = 0;
+      this.heldCodes = new Set();
       this.appliedMask = -1;
       this.audioNext = 0;
       this.sramSize = 0;
@@ -123,8 +127,8 @@
 
       this.onKeyDown = (ev) => this.handleKeys(ev, true);
       this.onKeyUp = (ev) => this.handleKeys(ev, false);
-      this.onBlur = () => { this.keyMask = 0; };
-      this.onCanvasBlur = () => { this.keyMask = 0; };
+      this.onBlur = () => this.clearHardwareInput();
+      this.onCanvasBlur = () => this.clearHardwareInput();
       this.onCanvasPointerDown = () => {
         if (typeof this.canvas.focus === "function") this.canvas.focus();
       };
@@ -207,23 +211,53 @@
     }
 
     /* ---- input ---- */
+    clearKeyboard() { this.heldCodes.clear(); this.keyMask = 0; }
+    /* Clear host masks and push the zeroed state to a loaded core immediately,
+       so a button cannot stay down in the core while the loop is stopped. */
+    clearHardwareInput() {
+      this.clearKeyboard();
+      this.touchMask = 0;
+      if (this.m && !this.dead && this.appliedMask !== -1) this.applyInput();
+    }
+    releaseTouchButtons() {
+      this.touchMask = 0;
+      if (this.m && !this.dead && this.appliedMask !== -1) this.applyInput();
+    }
+    syncKeyboardMask() { this.keyMask = 0; for (const code of this.heldCodes) { const bit = KEY_TO_BIT[code]; if (bit !== undefined) this.keyMask |= 1 << bit; } }
+
+    setButton(name, pressed) {
+      const bit = SNES_BTN_TO_BIT[name];
+      if (bit === undefined) return;
+      this.touchMask = pressed ? (this.touchMask | (1 << bit)) : (this.touchMask & ~(1 << bit));
+    }
+
+    releaseAllButtons() {
+      this.touchMask = 0; this.keyMask = 0; this.heldCodes.clear();
+      if (this.m && !this.dead) this.applyInput();
+    }
+
     key(ev, down) {
       const bit = KEY_TO_BIT[ev.code];
       if (bit === undefined) return;
-      if (!down) { // a release always counts, even if a modifier went down while the key was held
-        this.keyMask &= ~(1 << bit);
+      if (!down) { this.heldCodes.delete(ev.code); this.syncKeyboardMask(); return; }
+      if (ev.repeat) {
+        // Autorepeat never re-acquires ownership that a blur/hide/Escape cleared, but a
+        // key the game still owns must keep its browser default suppressed.
+        if (this.heldCodes.has(ev.code)) ev.preventDefault();
         return;
       }
+      if (this.heldCodes.has(ev.code)) { ev.preventDefault(); return; }
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (inExcludedControl(ev.target)) return;
       ev.preventDefault();
-      this.keyMask |= 1 << bit;
+      this.heldCodes.add(ev.code);
+      this.syncKeyboardMask();
     }
 
     handleKeys(ev, down) {
       if (ev.code === "Escape" && document.activeElement === this.canvas) {
         if (typeof this.canvas.blur === "function") this.canvas.blur();
-        this.keyMask = 0;
+        this.clearHardwareInput();
         return;
       }
       this.key(ev, down);
@@ -249,7 +283,7 @@
 
     applyInput() {
       this.pollPad();
-      const mask = this.keyMask | this.padMask;
+      const mask = this.keyMask | this.padMask | this.touchMask;
       if (mask === this.appliedMask) return;
       for (let bit = 0; bit < 12; bit++) this.m._ls_button(1, bit, (mask >> bit) & 1);
       this.appliedMask = mask;
@@ -366,7 +400,7 @@
         this.rafId = null;
         this.flushSram();
       }
-      if (!shouldRun) this.keyMask = 0;
+      if (!shouldRun) this.clearHardwareInput();
     }
 
     start() { this.syncRunning(); }
@@ -385,6 +419,8 @@
     destroy() {
       if (this.dead) return;
       this.flushSram();
+      this.clearKeyboard(); this.touchMask = 0;
+      if (this.m && activePlayer === this && this.appliedMask !== -1) this.applyInput();
       this.dead = true;
       if (this.rafId !== null) cancelAnimationFrame(this.rafId);
       this.rafId = null;

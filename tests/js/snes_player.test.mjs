@@ -32,7 +32,7 @@ function makeEnv(createLakeSnes, opts = {}) {
   vm.runInNewContext(SRC, sandbox);
   const fire = (type, ev) => { for (const fn of [...(listeners.window[type] ?? [])]) fn(ev); };
   const fireDoc = (type, ev) => { for (const fn of [...(listeners.document[type] ?? [])]) fn(ev); };
-  return { Snes: window.DmkSnes, window, canvas, buttons, mod, fire, fireDoc, listeners };
+  return { Snes: window.DmkSnes, window, document, canvas, buttons, mod, fire, fireDoc, listeners };
 }
 
 const keyEv = (code, extra = {}) => ({ code, preventDefault() {}, target: { tagName: 'CANVAS' }, ...extra });
@@ -84,6 +84,95 @@ test('an abandoned start never touches the shared SNES core, canvas or listeners
   assert.deepEqual(listeners, { window: {}, document: {} });
   const player = await Snes.start({ canvas, slug: 'new', isCurrent: () => true }, new ArrayBuffer(8));
   assert.equal(creates, 1);
+  player.destroy();
+});
+
+test('touch setButton drives bits and releaseAllButtons clears masks', async () => {
+  const { Snes, canvas, buttons } = makeEnv((mod) => () => Promise.resolve(mod));
+  const player = await Snes.start({ canvas, slug: 'x' }, new ArrayBuffer(8));
+  player.setButton('a', true); player.setButton('left', true); player.applyInput();
+  assert.deepEqual(buttons.filter(([b]) => b === 8).at(-1), [8, 1]);
+  assert.deepEqual(buttons.filter(([b]) => b === 6).at(-1), [6, 1]);
+  player.keyMask = 1; player.releaseAllButtons();
+  assert.equal(player.touchMask, 0); assert.equal(player.keyMask, 0);
+  player.destroy();
+});
+
+test('key and touch masks are independent in both release orders', async () => {
+  const { Snes, canvas, buttons, fire } = makeEnv((mod) => () => Promise.resolve(mod));
+  const player = await Snes.start({ canvas, slug: 'x' }, new ArrayBuffer(8));
+  fire('keydown', keyEv('ArrowRight')); player.setButton('right', true); player.applyInput();
+  player.setButton('right', false); player.applyInput();
+  assert.deepEqual(buttons.filter(([b]) => b === 7).at(-1), [7, 1]);
+  fire('keyup', keyEv('ArrowRight')); player.applyInput();
+  assert.deepEqual(buttons.filter(([b]) => b === 7).at(-1), [7, 0]);
+  player.setButton('right', true); fire('keydown', keyEv('ArrowRight')); fire('keyup', keyEv('ArrowRight')); player.applyInput();
+  assert.deepEqual(buttons.filter(([b]) => b === 7).at(-1), [7, 1]);
+  player.setButton('right', false); player.applyInput();
+  assert.deepEqual(buttons.filter(([b]) => b === 7).at(-1), [7, 0]);
+  // Both shifts map to Select: releasing one shift keeps the other.
+  fire('keydown', keyEv('ShiftLeft')); fire('keydown', keyEv('ShiftRight')); fire('keyup', keyEv('ShiftLeft')); player.applyInput();
+  assert.deepEqual(buttons.filter(([b]) => b === 2).at(-1), [2, 1]);
+  fire('keyup', keyEv('ShiftRight')); player.applyInput();
+  assert.deepEqual(buttons.filter(([b]) => b === 2).at(-1), [2, 0]);
+  player.destroy();
+});
+
+test('blur, hide and Escape push zeroed input to the core', async () => {
+  const env = makeEnv((mod) => () => Promise.resolve(mod));
+  const { Snes, canvas, fire, fireDoc, buttons } = env;
+  env.document.hidden = false;
+  const player = await Snes.start({ canvas, slug: 'x' }, new ArrayBuffer(8));
+  const last = (bit) => buttons.filter(([b]) => b === bit).at(-1);
+  const hold = () => { fire('keydown', keyEv('ArrowRight')); player.setButton('right', true); player.applyInput(); assert.deepEqual(last(7), [7, 1]); };
+  hold();
+  fire('blur'); assert.equal(player.keyMask, 0); assert.equal(player.touchMask, 0);
+  assert.deepEqual(last(7), [7, 0], 'blur must write 0 to the core, not just clear the mask');
+  hold();
+  env.document.hidden = true; fireDoc('visibilitychange');
+  assert.equal(player.keyMask, 0); assert.equal(player.touchMask, 0);
+  assert.deepEqual(last(7), [7, 0], 'hide must write 0 to the core');
+  env.document.hidden = false;
+  hold();
+  env.document.activeElement = canvas; canvas.blur = () => {};
+  fire('keydown', keyEv('Escape')); assert.equal(player.keyMask, 0); assert.equal(player.touchMask, 0);
+  assert.deepEqual(last(7), [7, 0], 'Escape must write 0 to the core');
+  player.destroy();
+});
+
+test('releaseAllButtons pushes zero to the core; releaseTouchButtons keeps keyboard input', async () => {
+  const { Snes, canvas, buttons, fire } = makeEnv((mod) => () => Promise.resolve(mod));
+  const player = await Snes.start({ canvas, slug: 'x' }, new ArrayBuffer(8));
+  const last = (bit) => buttons.filter(([b]) => b === bit).at(-1);
+  fire('keydown', keyEv('ArrowRight')); player.setButton('right', true); player.applyInput();
+  assert.deepEqual(last(7), [7, 1]);
+  player.releaseTouchButtons();
+  assert.equal(player.touchMask, 0); assert.equal(player.keyMask, 1 << 7);
+  assert.deepEqual(last(7), [7, 1], 'touch release must keep a held keyboard key down in the core');
+  player.setButton('right', true); player.applyInput();
+  player.releaseAllButtons();
+  assert.equal(player.touchMask, 0); assert.equal(player.keyMask, 0);
+  assert.deepEqual(last(7), [7, 0], 'releaseAllButtons must write 0 to the core immediately');
+  player.destroy();
+});
+
+test('autorepeat never re-acquires cleared ownership but suppresses defaults while held', async () => {
+  const { Snes, canvas, buttons, fire } = makeEnv((mod) => () => Promise.resolve(mod));
+  const player = await Snes.start({ canvas, slug: 'x' }, new ArrayBuffer(8));
+  const last = (bit) => buttons.filter(([b]) => b === bit).at(-1);
+  let prevented = 0;
+  const pd = () => { prevented += 1; };
+  fire('keydown', keyEv('ArrowDown', { preventDefault: pd }));
+  fire('keydown', keyEv('ArrowDown', { repeat: true, preventDefault: pd }));
+  assert.equal(prevented, 2, 'repeat of a held key must still suppress the browser default');
+  player.applyInput(); assert.deepEqual(last(5), [5, 1]);
+  fire('blur');
+  assert.deepEqual(last(5), [5, 0]);
+  prevented = 0;
+  fire('keydown', keyEv('ArrowDown', { repeat: true, preventDefault: pd }));
+  player.applyInput();
+  assert.deepEqual(last(5), [5, 0], 'stale autorepeat after blur must not press the button');
+  assert.equal(player.heldCodes.has('ArrowDown'), false);
   player.destroy();
 });
 

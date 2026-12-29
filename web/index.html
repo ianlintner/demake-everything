@@ -105,7 +105,7 @@
           </div>
         </div>
 
-        <div class="snes-stage hidden" id="snes-stage" data-crt="subtle">
+        <div class="snes-stage hidden" id="snes-stage" data-crt="subtle" data-touch-pad="auto">
           <div class="tube-tv-cabinet" data-shell="tube_tv">
             <div class="tube-tv-top">
               <span class="tube-tv-brand">DMK<span>&middot;</span>TRINITRON 16</span>
@@ -134,6 +134,29 @@
             </div>
             <p class="snes-note">16-bit cartridges run in the page on the vendored <a href="https://github.com/angelo-wf/LakeSnes" target="_blank" rel="noopener">LakeSnes</a> core (MIT). One USB/Bluetooth gamepad works too. Sound starts off: switch it on with the Sound button. Battery saves are kept in this browser.</p>
           </div>
+          <div id="snes-touch-pad" class="snes-touch-pad" role="group" aria-label="SNES Touch Controller">
+            <div class="snes-pad-top">
+              <button type="button" class="snes-btn snes-shoulder" data-snes-btn="l">L</button>
+              <button type="button" class="snes-btn snes-meta" data-snes-btn="select">SELECT</button>
+              <button type="button" class="snes-btn snes-meta" data-snes-btn="start">START</button>
+              <button type="button" class="snes-btn snes-shoulder" data-snes-btn="r">R</button>
+            </div>
+            <div class="snes-pad-main">
+              <div class="snes-dpad">
+                <button type="button" class="snes-btn snes-dpad-btn" data-snes-btn="up">▲</button>
+                <button type="button" class="snes-btn snes-dpad-btn" data-snes-btn="left">◀</button>
+                <div class="snes-dpad-center" aria-hidden="true"></div>
+                <button type="button" class="snes-btn snes-dpad-btn" data-snes-btn="right">▶</button>
+                <button type="button" class="snes-btn snes-dpad-btn" data-snes-btn="down">▼</button>
+              </div>
+              <div class="snes-abxy">
+                <button type="button" class="snes-btn snes-face-btn snes-btn-x" data-snes-btn="x">X</button>
+                <button type="button" class="snes-btn snes-face-btn snes-btn-y" data-snes-btn="y">Y</button>
+                <button type="button" class="snes-btn snes-face-btn snes-btn-a" data-snes-btn="a">A</button>
+                <button type="button" class="snes-btn snes-face-btn snes-btn-b" data-snes-btn="b">B</button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="clip-stage hidden" id="clip-stage">
@@ -148,6 +171,7 @@
           <button type="button" id="btn-reset" class="tool-btn">Reset</button>
           <button type="button" id="btn-zoom" class="tool-btn">Zoom: Auto</button>
           <button type="button" id="btn-crt" class="tool-btn snes-only hidden" aria-pressed="true">CRT: Subtle</button>
+          <button type="button" id="btn-touch-pad" class="tool-btn snes-only hidden">Touch Pad: Auto</button>
           <button type="button" id="btn-theater" class="tool-btn" aria-pressed="false">Theater: Off</button>
           <a id="btn-download" class="tool-btn tool-link" href="#" download>Download .gb</a>
           <a id="btn-help-card" class="btn hidden" href="#">Help Card</a>
