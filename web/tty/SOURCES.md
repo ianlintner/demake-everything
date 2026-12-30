@@ -50,3 +50,31 @@ this cut's own reading and say so.
   verified: a drawing parameter, not a measured ribbon life.
 - Ink unevenness: opacity 75 to 100 percent of the ribbon's level and vertical offset within 1 px, from a
   seeded generator. Not verified: the room's own choice.
+
+## Keyboard (ticket TTY-KEYS:1)
+
+- Keyboard legend and layout: the Model 33 ASR keyboard carries letter, digit and symbol keys with a
+  shift row, control keys (return, line feed, rub out, break, here is) and a space bar. Read: the
+  Wikipedia article https://en.wikipedia.org/wiki/Teletype_Model_33 identifies the Model 33 ASR as
+  the keyboard/printer/tape model and describes its upper-case-only keyboard. Not verified: the exact
+  row order, legends and key counts of a particular physical unit; the four-row arrangement and the
+  named IDs used by `web/tty/keyboard.js` (for example `LINE_FEED`, `RUB_OUT`, `HERE_IS`, `REPT`)
+  are this project's readable convention, not a claim that every unit was labelled this way.
+- Control byte table: CTRL+@ is 0x00 (NUL), CTRL+A..Z are 0x01..0x1A (including BEL 0x07, LF 0x0A and
+  CR 0x0D), CTRL+[ is 0x1B (ESC), CTRL+\ is 0x1C, CTRL+] is 0x1D, CTRL+^ is 0x1E and CTRL+_ is 0x1F;
+  the dedicated keys are RETURN 0x0D, LINE_FEED 0x0A and RUB_OUT 0x7F. Not verified: the article
+  does not tabulate these control assignments; the table follows the standard 7-bit ASCII control
+  assignments (see the ASCII control-character table at
+  https://en.wikipedia.org/wiki/ASCII), and the dedicated-key byte values are this project's choice.
+- 1-key mechanical lockout: only one non-modifier key can be down at a time; a second press while a
+  key is latched is ignored until the first key is released. Not verified in this cut: the article
+  does not describe the interlock mechanism; the lockout is this project's model of the mechanical
+  key interlock, with SHIFT, CTRL and REPT treated as non-locking modifiers.
+- LINE / OFF / LOCAL switch: the machine has a rotary switch with LINE, OFF and LOCAL positions.
+  Read: the article names the switch positions for the Model 33 (local operation, line operation
+  and off). Not verified: the exact switching behaviour of a particular unit; this project's
+  convention is OFF suppresses all keyboard output, LOCAL routes bytes to the local printer only
+  and LINE routes bytes to the line, with an optional loopback echo to the local printer.
+- HERE IS answerback: the HERE IS key causes the machine to transmit a fixed identification string.
+  Read: the article mentions the HERE IS function. Not verified: the default answerback text
+  `"DMK-ASR33"` followed by CR LF is this project's own identification, not a manufacturer string.

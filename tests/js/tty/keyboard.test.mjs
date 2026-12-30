@@ -1,0 +1,269 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DEFAULT_ANSWERBACK, keyByte, createKeyboard } from "../../../web/tty/keyboard.js";
+
+const CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789,./:;-@[]\\^_";
+
+function makeKeyboard(opts = {}) {
+  let now = 0;
+  const log = { local: [], line: [], breaks: 0, events: [] };
+  const kb = createKeyboard({
+    nowMs: () => now,
+    onLocalByte: (b) => log.local.push(b),
+    onLineByte: (b) => log.line.push(b),
+    onBreak: () => { log.breaks += 1; },
+    onCoreEvent: (e) => log.events.push({ ...e }),
+    ...opts,
+  });
+  return { kb, log, setNow: (v) => { now = v; }, advance: (d) => { now += d; } };
+}
+
+test("DEFAULT_ANSWERBACK", () => {
+  assert.equal(DEFAULT_ANSWERBACK, "DMK-ASR33\r\n");
+});
+
+test("keyByte unshifted characters", () => {
+  for (const ch of CHARS) assert.equal(keyByte(ch), ch.charCodeAt(0), ch);
+  assert.equal(keyByte("SPACE"), 0x20);
+});
+
+test("keyByte SHIFT mappings", () => {
+  const expected = { "1": "!", "2": '"', "3": "#", "4": "$", "5": "%", "6": "&", "7": "'", "8": "(", "9": ")", "0": "0", ":": "*", ";": "+", ",": "<", "-": "=", ".": ">", "/": "?", "@": "@", "[": "[", "\\": "\\", "]": "]", "^": "^", "_": "_" };
+  for (const [k, v] of Object.entries(expected)) assert.equal(keyByte(k, { shift: true }), v.charCodeAt(0), k);
+  for (const ch of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") assert.equal(keyByte(ch, { shift: true }), ch.charCodeAt(0));
+  assert.equal(keyByte("SPACE", { shift: true }), 0x20);
+});
+
+test("keyByte CTRL mappings", () => {
+  assert.equal(keyByte("@", { ctrl: true }), 0x00);
+  for (let i = 0; i < 26; i++) assert.equal(keyByte(String.fromCharCode(65 + i), { ctrl: true }), i + 1);
+  assert.equal(keyByte("G", { ctrl: true }), 0x07);
+  assert.equal(keyByte("J", { ctrl: true }), 0x0a);
+  assert.equal(keyByte("M", { ctrl: true }), 0x0d);
+  assert.equal(keyByte("[", { ctrl: true }), 0x1b);
+  assert.equal(keyByte("\\", { ctrl: true }), 0x1c);
+  assert.equal(keyByte("]", { ctrl: true }), 0x1d);
+  assert.equal(keyByte("^", { ctrl: true }), 0x1e);
+  assert.equal(keyByte("_", { ctrl: true }), 0x1f);
+  // CTRL wins over SHIFT
+  assert.equal(keyByte("A", { ctrl: true, shift: true }), 0x01);
+  assert.equal(keyByte("@", { ctrl: true, shift: true }), 0x00);
+  // Unmapped CTRL -> null
+  for (const k of ["1", "0", ",", ".", "/", ";", ":", "-", "SPACE"]) assert.equal(keyByte(k, { ctrl: true }), null, k);
+});
+
+test("keyByte dedicated keys ignore modifiers, unknown/modifiers null", () => {
+  for (const m of [{}, { shift: true }, { ctrl: true }, { shift: true, ctrl: true }]) {
+    assert.equal(keyByte("RETURN", m), 0x0d);
+    assert.equal(keyByte("LINE_FEED", m), 0x0a);
+    assert.equal(keyByte("RUB_OUT", m), 0x7f);
+  }
+  for (const k of ["SHIFT", "CTRL", "REPT", "BREAK", "HERE_IS", "FOO", "a", "", "SPACE ", "ENTER"]) assert.equal(keyByte(k), null, k);
+  assert.equal(keyByte(), null);
+});
+
+test("constructor validation, zero callbacks during construction", () => {
+  assert.throws(() => createKeyboard({}), TypeError);
+  assert.throws(() => createKeyboard(), TypeError);
+  const base = { nowMs: () => 0, onLocalByte: () => {}, onLineByte: () => {}, onBreak: () => {}, onCoreEvent: () => {} };
+  assert.throws(() => createKeyboard({ ...base, nowMs: 1 }), TypeError);
+  assert.throws(() => createKeyboard({ ...base, onBreak: null }), TypeError);
+  assert.throws(() => createKeyboard({ ...base, lineLoopback: "yes" }), TypeError);
+  for (const bad of ["", "lower", "a", "\t", "A~", "\x00", "A\x7f", 42, null]) {
+    assert.throws(() => createKeyboard({ ...base, answerback: bad }), TypeError, String(bad));
+  }
+  assert.doesNotThrow(() => createKeyboard({ ...base, answerback: "OK\r\n" }));
+  const { log } = makeKeyboard();
+  assert.deepEqual(log.local, []); assert.deepEqual(log.line, []); assert.equal(log.breaks, 0); assert.deepEqual(log.events, []);
+});
+
+test("initial state and defensive copies", () => {
+  const { kb } = makeKeyboard();
+  assert.deepEqual(kb.state(), { switchMode: "local", lineLoopback: true, lineByteCount: 0, localByteCount: 0, latchedKey: null, modifiers: { shift: false, ctrl: false, rept: false } });
+  const s = kb.state(); s.modifiers.shift = true; s.switchMode = "off";
+  assert.equal(kb.state().modifiers.shift, false);
+  assert.equal(kb.state().switchMode, "local");
+});
+
+test("routeByte routing and validation", () => {
+  const { kb, log } = makeKeyboard();
+  assert.equal(kb.routeByte(65), true); // local
+  assert.deepEqual(log.local, [65]); assert.deepEqual(log.line, []);
+  kb.setSwitch("line");
+  assert.equal(kb.routeByte(66), true); // loopback on
+  assert.deepEqual(log.line, [66]); assert.deepEqual(log.local, [65, 66]);
+  kb.setLineLoopback(false);
+  assert.equal(kb.routeByte(67), true);
+  assert.deepEqual(log.line, [66, 67]); assert.deepEqual(log.local, [65, 66]);
+  kb.setSwitch("off");
+  assert.equal(kb.routeByte(68), false);
+  assert.equal(kb.state().lineByteCount, 2); assert.equal(kb.state().localByteCount, 2);
+  for (const bad of [-1, 256, 1.5, "A", null]) assert.throws(() => kb.routeByte(bad), Error, String(bad));
+  assert.equal(kb.state().lineByteCount, 2);
+  // zero is valid
+  kb.setSwitch("local"); assert.equal(kb.routeByte(0), true); assert.deepEqual(log.local.at(-1), 0);
+});
+
+test("setters validate before mutation", () => {
+  const { kb } = makeKeyboard();
+  assert.throws(() => kb.setSwitch("LINE"), TypeError);
+  assert.throws(() => kb.setSpeed("2x"), TypeError);
+  assert.throws(() => kb.setLineLoopback(1), TypeError);
+  assert.equal(kb.state().switchMode, "local");
+  assert.equal(kb.setSwitch("line"), undefined);
+  assert.equal(kb.setLineLoopback(false), undefined);
+  assert.equal(kb.setSpeed("3x"), undefined);
+});
+
+test("press/release, 1-key lockout, modifiers non-locking", () => {
+  const { kb, log } = makeKeyboard();
+  assert.equal(kb.pressKey("A"), true);
+  assert.deepEqual(log.local, [65]); assert.deepEqual(log.events, [{ type: "key", code: "A" }]);
+  assert.equal(kb.pressKey("B"), false); // lockout
+  assert.equal(kb.pressKey("A"), false); // repeated
+  assert.equal(kb.pressKey("SHIFT"), true);
+  assert.equal(kb.pressKey("SHIFT"), false);
+  assert.equal(kb.pressKey("B"), false);
+  assert.equal(kb.releaseKey("SHIFT"), true);
+  assert.equal(kb.releaseKey("SHIFT"), false);
+  assert.equal(kb.releaseKey("B"), false);
+  assert.equal(kb.releaseKey("A"), true);
+  assert.equal(kb.releaseKey("A"), false);
+  assert.deepEqual(log.local, [65]);
+  assert.equal(kb.state().latchedKey, null);
+});
+
+test("modifiers affect press byte; CTRL unmapped rejected without latch", () => {
+  const { kb, log } = makeKeyboard();
+  kb.pressKey("SHIFT"); assert.equal(kb.pressKey("1"), true); assert.deepEqual(log.local, [33]);
+  kb.releaseKey("SHIFT"); kb.releaseKey("1");
+  kb.pressKey("CTRL"); assert.equal(kb.pressKey("1"), false); assert.equal(kb.state().latchedKey, null);
+  assert.equal(kb.pressKey("G"), true); assert.deepEqual(log.local.at(-1), 0x07);
+  kb.releaseKey("CTRL"); kb.releaseKey("G");
+  assert.equal(kb.pressKey("UNKNOWN"), false);
+});
+
+test("OFF rejects all presses, no side effects", () => {
+  const { kb, log } = makeKeyboard();
+  kb.setSwitch("off");
+  for (const k of ["A", "SHIFT", "BREAK", "HERE_IS", "RETURN"]) assert.equal(kb.pressKey(k), false, k);
+  assert.deepEqual(log.local, []); assert.deepEqual(log.events, []); assert.equal(log.breaks, 0);
+  assert.deepEqual(kb.state().modifiers, { shift: false, ctrl: false, rept: false });
+});
+
+test("BREAK and RUB_OUT", () => {
+  const { kb, log } = makeKeyboard();
+  assert.equal(kb.pressKey("BREAK"), true);
+  assert.equal(log.breaks, 1); assert.deepEqual(log.events, [{ type: "key", code: "BREAK" }]);
+  assert.deepEqual(log.local, []); assert.equal(kb.state().localByteCount, 0);
+  kb.releaseKey("BREAK");
+  assert.equal(kb.pressKey("RUB_OUT"), true);
+  assert.deepEqual(log.local, [0x7f]); assert.equal(kb.state().localByteCount, 1);
+});
+
+test("REPT only printable, timing boundaries 1x, modifier release independence", () => {
+  const { kb, log, setNow, advance } = makeKeyboard();
+  kb.pressKey("REPT"); kb.pressKey("A"); // press at t=0
+  setNow(99); assert.equal(kb.step(), 0);
+  setNow(100); assert.equal(kb.step(), 1);
+  setNow(199); assert.equal(kb.step(), 0);
+  setNow(200); assert.equal(kb.step(), 1);
+  kb.releaseKey("REPT"); // latched byte independent; no more repeats
+  setNow(300); assert.equal(kb.step(), 0);
+  assert.deepEqual(log.local, [65, 65, 65]);
+  kb.releaseKey("A");
+  // non-printable latched key does not repeat
+  kb.pressKey("REPT"); kb.pressKey("RETURN"); advance(1000); assert.equal(kb.step(), 0);
+  kb.releaseAll(); assert.equal(kb.active(), false);
+});
+
+test("REPT 3x timing and suspended tick rebase (at most 1, no burst)", () => {
+  const { kb, log, setNow } = makeKeyboard();
+  kb.setSpeed("3x"); kb.pressKey("REPT"); kb.pressKey("A");
+  setNow(33); assert.equal(kb.step(), 0);
+  setNow(34); assert.equal(kb.step(), 1); // 100/3 = 33.33...
+  setNow(10000); assert.equal(kb.step(), 1); // late: exactly one
+  assert.equal(kb.step(), 0); // rebased from 10000
+  setNow(10033); assert.equal(kb.step(), 0);
+  setNow(10034); assert.equal(kb.step(), 1);
+  assert.equal(log.local.length, 4);
+});
+
+test("REPT instant: one per step", () => {
+  const { kb, log } = makeKeyboard();
+  kb.setSpeed("instant"); kb.pressKey("REPT"); kb.pressKey("A");
+  assert.equal(kb.active(), true);
+  assert.equal(kb.step(), 1); assert.equal(kb.step(), 1);
+  kb.releaseKey("A"); assert.equal(kb.step(), 0); assert.equal(kb.active(), false);
+  assert.equal(log.local.length, 3);
+});
+
+test("REPT starts when REPT pressed after key, setSpeed rebases", () => {
+  const { kb, setNow } = makeKeyboard();
+  kb.pressKey("A"); setNow(50); kb.pressKey("REPT");
+  setNow(149); assert.equal(kb.step(), 0); setNow(150); assert.equal(kb.step(), 1);
+  setNow(160); kb.setSpeed("3x"); // rebase deadline 160+33.33
+  setNow(193); assert.equal(kb.step(), 0); setNow(194); assert.equal(kb.step(), 1);
+});
+
+test("HERE_IS default paced, blocks overlap, non-repeating", () => {
+  const { kb, log, setNow } = makeKeyboard();
+  assert.equal(kb.pressKey("HERE_IS"), true);
+  assert.deepEqual(log.local, [68]); // D immediately
+  assert.equal(kb.active(), true);
+  assert.equal(kb.pressKey("A"), false); // blocked
+  kb.pressKey("REPT");
+  setNow(100); assert.equal(kb.step(), 1);
+  assert.equal(kb.pressKey("A"), false);
+  setNow(10000); assert.equal(kb.step(), 1); // one, rebased
+  assert.equal(kb.step(), 0);
+  for (let i = 0; i < 20 && kb.active(); i++) { setNow(10000 + i * 100); kb.step(); }
+  assert.equal(kb.active(), false);
+  assert.equal(Buffer.from(log.local).toString("latin1"), "DMK-ASR33\r\n");
+  kb.releaseKey("HERE_IS"); kb.releaseKey("REPT");
+  assert.equal(kb.pressKey("A"), true);
+});
+
+test("HERE_IS custom answerback, instant one per step", () => {
+  const { kb, log } = makeKeyboard({ answerback: "OK\r\n" });
+  kb.setSpeed("instant"); kb.pressKey("HERE_IS");
+  assert.deepEqual(log.local, [79]);
+  assert.equal(kb.step(), 1); assert.equal(kb.step(), 1); assert.equal(kb.step(), 1); assert.equal(kb.step(), 0);
+  assert.equal(Buffer.from(log.local).toString("latin1"), "OK\r\n");
+});
+
+test("HERE_IS routes via LINE/loopback", () => {
+  const { kb, log, setNow } = makeKeyboard({ answerback: "AB" });
+  kb.setSwitch("line"); kb.setLineLoopback(false);
+  kb.pressKey("HERE_IS"); setNow(100); kb.step();
+  assert.deepEqual(log.line, [65, 66]); assert.deepEqual(log.local, []);
+});
+
+test("releaseAll preserves accepted answerback", () => {
+  const { kb, log, setNow } = makeKeyboard({ answerback: "AB" });
+  kb.pressKey("HERE_IS"); kb.releaseAll();
+  assert.equal(kb.state().latchedKey, null);
+  setNow(100); assert.equal(kb.step(), 1);
+  assert.deepEqual(log.local, [65, 66]);
+});
+
+test("setSwitch cancels holds/repeat/answerback, keeps counts", () => {
+  const { kb, log, setNow } = makeKeyboard({ answerback: "AB" });
+  kb.pressKey("HERE_IS"); kb.pressKey("REPT");
+  kb.setSwitch("line");
+  assert.equal(kb.active(), false);
+  assert.deepEqual(kb.state().modifiers, { shift: false, ctrl: false, rept: false });
+  setNow(10000); assert.equal(kb.step(), 0);
+  assert.deepEqual(log.local, [65]);
+  assert.equal(kb.state().localByteCount, 1);
+  // return from OFF produces no backlog
+  kb.pressKey("REPT"); kb.pressKey("A"); kb.setSwitch("off"); kb.setSwitch("local");
+  setNow(20000); assert.equal(kb.step(), 0);
+  assert.deepEqual(log.local, [65, 65]);
+});
+
+test("active idle initially and with latch but no REPT", () => {
+  const { kb } = makeKeyboard();
+  assert.equal(kb.active(), false);
+  kb.pressKey("A"); assert.equal(kb.active(), false);
+});
