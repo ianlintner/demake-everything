@@ -35,10 +35,12 @@ from .bake import (
     bake_gouraud_ao,
     bake_mesh,
     build_median_cut_palette,
+    build_mesh_demo_bundle,
     check_mesh,
     quantize_positions,
     quantize_texture,
     render_dkc_spritesheet,
+    write_mesh_demo_bundle,
 )
 from .io import (
     BUILTIN_MESHES,
@@ -74,10 +76,10 @@ __all__ = [
     "BUILTIN_MESHES", "BakeResult", "DKC_PRESET", "MeshBakeOptions",
     "MeshBudgetError", "N64_PRESET", "PRESETS", "PS1_PRESET",
     "RGB", "RGBA8", "MeshData", "RetroMeshPreset", "TextureImage", "Vec2", "Vec3",
-    "bake_gouraud_ao", "bake_mesh", "build_lowpoly_crate", "build_median_cut_palette",
-    "build_retro_totem", "check_mesh", "compute_texture_bytes", "compute_vertex_normals",
+    "bake_gouraud_ao", "bake_mesh", "build_lowpoly_crate", "build_mesh_demo_bundle",
+    "build_retro_totem", "build_median_cut_palette", "check_mesh", "compute_texture_bytes", "compute_vertex_normals",
     "decode_png_bytes", "get_preset", "load_mesh", "load_obj", "quantize_positions",
     "quantize_texture", "read_glb", "render_dkc_spritesheet",
     "render_mesh_contact_sheet",
-    "snap_rgb555", "snap_rgb555_channel", "write_glb",
+    "snap_rgb555", "snap_rgb555_channel", "write_glb", "write_mesh_demo_bundle",
 ]

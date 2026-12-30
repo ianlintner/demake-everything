@@ -237,6 +237,9 @@ def build_web_showcase(
             shutil.copy2(item, dst)
 
     entries: list[dict[str, Any]] = []
+    if (src_web / "mesh").is_dir():
+        from dmk.mesh import write_mesh_demo_bundle
+        write_mesh_demo_bundle(out_dir / "mesh" / "demos")
     for candidate in sorted(src_showcases.iterdir()):
         if not candidate.is_dir():
             continue
