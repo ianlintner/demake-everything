@@ -50,3 +50,35 @@ this cut's own reading and say so.
   verified: a drawing parameter, not a measured ribbon life.
 - Ink unevenness: opacity 75 to 100 percent of the ribbon's level and vertical offset within 1 px, from a
   seeded generator. Not verified: the room's own choice.
+
+## Keyboard (ticket TTY-KEYS:1)
+
+- Keyboard legend and layout: the Model 33 ASR keyboard carries letter, digit and symbol keys with a
+  shift row, control keys (return, line feed, rub out, break, here is) and a space bar. Read: the
+  Wikipedia article https://en.wikipedia.org/wiki/Teletype_Model_33 identifies the Model 33 ASR as
+  the keyboard/printer/tape model and describes its upper-case-only keyboard. Not verified: the exact
+  row order, legends and key counts of a particular physical unit; the four-row arrangement and the
+  named IDs used by `web/tty/keyboard.js` (for example `LINE_FEED`, `RUB_OUT`, `HERE_IS`, `REPT`)
+  are this project's readable convention, not a claim that every unit was labelled this way.
+- Control byte table: CTRL+@ is 0x00 (NUL), CTRL+A..Z are 0x01..0x1A (including BEL 0x07, LF 0x0A and
+  CR 0x0D), CTRL+[ is 0x1B (ESC), CTRL+\ is 0x1C, CTRL+] is 0x1D, CTRL+^ is 0x1E and CTRL+_ is 0x1F;
+  the dedicated keys are RETURN 0x0D, LINE_FEED 0x0A and RUB_OUT 0x7F. Not verified: the article
+  does not tabulate these control assignments; the table follows the standard 7-bit ASCII control
+  assignments (see the ASCII control-character table at
+  https://en.wikipedia.org/wiki/ASCII), and the dedicated-key byte values are this project's choice.
+- 1-key mechanical lockout: only one non-modifier key can be down at a time; a second press while a
+  key is latched is ignored until the first key is released. Not verified in this cut: the article
+  does not describe the interlock mechanism; the lockout is this project's model of the mechanical
+  key interlock, with SHIFT, CTRL and REPT treated as non-locking modifiers.
+- LINE / OFF / LOCAL switch: this project's convention is OFF suppresses all keyboard output,
+  LOCAL routes bytes to the local printer only, and LINE routes bytes to the line with an optional
+  loopback echo to the local printer. Not verified in this cut: the article fetched for this cut did
+  not substantiate the rotary switch positions or their exact behaviour; the names and routing
+  semantics are this project's own model.
+- HERE IS answerback: modelled as transmitting a fixed identification string. Not verified in this
+  cut: the article fetched for this cut did not substantiate the HERE IS function; `"DMK-ASR33"` followed
+  by CR LF is this project's own identification, not a manufacturer string.
+- Reentrant delivery: a callback that calls `step()` while a delivery frame is active — from any
+  `pressKey` callback (`onCoreEvent`, `onBreak`, or the byte sinks), a direct `routeByte` call, or
+  a `step()` sink — is a no-op returning `0`; it delivers no byte and does not reuse a due slot.
+  Not verified in this cut: this is the project's own reentrancy rule.
