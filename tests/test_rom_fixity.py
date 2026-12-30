@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 PINNED_ROMS = {
     "showcases/agent-chat-gb/build/agent-chat-89.gb": (
-        "5dc0c6f2a4b7e706c3f3814a1976d1e65584f193670a5dc5608b6cde27bb8c9f",
+        "23e4ae3cdaf4642eaec4b7af394c5976c072ea13a2b7301804e48b4a60f7bb01",
         "gb_dmg", "gb-dmg", 32,
     ),
     "showcases/blockcraft-gb/build/blockcraft-89.gb": (

@@ -1,8 +1,8 @@
 {
-  "run_id": "run_20261205_083230_9e1da4",
+  "run_id": "run_20261230_200335_1a261d",
   "kind": "script",
   "rom": "agent-chat-89.gb",
-  "created_at": 1796459550,
+  "created_at": 1798661016,
   "ok": true,
   "exit_code": 0,
   "done_frame": 167,
@@ -14,6 +14,8 @@
     {
       "label": "01_title_dark",
       "frame": 36,
+      "segment": 0,
+      "global_frame": 36,
       "file": "00_01_title_dark_f36.png",
       "width": 160,
       "height": 144,
@@ -24,28 +26,34 @@
     {
       "label": "02_prompt_hub",
       "frame": 50,
+      "segment": 0,
+      "global_frame": 50,
       "file": "01_02_prompt_hub_f50.png",
       "width": 160,
       "height": 144,
-      "non_blank_ratio": 0.1836,
+      "non_blank_ratio": 0.182,
       "unique_colors": 2,
-      "mean_luma": 22.0,
-      "diff_from_prev": 0.2288
+      "mean_luma": 21.8,
+      "diff_from_prev": 0.2273
     },
     {
       "label": "03_route_plan",
       "frame": 70,
+      "segment": 0,
+      "global_frame": 70,
       "file": "02_03_route_plan_f70.png",
       "width": 160,
       "height": 144,
       "non_blank_ratio": 0.151,
       "unique_colors": 2,
       "mean_luma": 18.1,
-      "diff_from_prev": 0.2251
+      "diff_from_prev": 0.2238
     },
     {
       "label": "04_approval_gate",
       "frame": 104,
+      "segment": 0,
+      "global_frame": 104,
       "file": "03_04_approval_gate_f104.png",
       "width": 160,
       "height": 144,
@@ -57,24 +65,28 @@
     {
       "label": "05_reply_cited",
       "frame": 140,
+      "segment": 0,
+      "global_frame": 140,
       "file": "04_05_reply_cited_f140.png",
       "width": 160,
       "height": 144,
-      "non_blank_ratio": 0.1724,
+      "non_blank_ratio": 0.1694,
       "unique_colors": 2,
-      "mean_luma": 20.7,
-      "diff_from_prev": 0.2197
+      "mean_luma": 20.3,
+      "diff_from_prev": 0.2169
     },
     {
       "label": "06_stats_light",
       "frame": 164,
+      "segment": 0,
+      "global_frame": 164,
       "file": "05_06_stats_light_f164.png",
       "width": 160,
       "height": 144,
       "non_blank_ratio": 0.1885,
       "unique_colors": 2,
       "mean_luma": 97.4,
-      "diff_from_prev": 0.7765
+      "diff_from_prev": 0.7789
     }
   ],
   "ram_reads": [],
@@ -82,7 +94,7 @@
   "contact_sheet": "contact_sheet.png",
   "mp4": null,
   "stderr_tail": [],
-  "contact_sheet_url": "/artifacts/runs/run_20261205_083230_9e1da4/contact_sheet.png",
+  "contact_sheet_url": "/artifacts/runs/run_20261230_200335_1a261d/contact_sheet.png",
   "mp4_url": null,
   "local_contact_sheet": "qa-contact-sheet.png"
 }
