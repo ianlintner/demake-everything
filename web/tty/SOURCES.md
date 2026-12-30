@@ -78,6 +78,7 @@ this cut's own reading and say so.
 - HERE IS answerback: modelled as transmitting a fixed identification string. Not verified in this
   cut: the article fetched for this cut did not substantiate the HERE IS function; `"DMK-ASR33"` followed
   by CR LF is this project's own identification, not a manufacturer string.
-- Reentrant delivery: a callback that calls `step()` while a delivery frame is active (from `pressKey`,
-  `routeByte`, or `step` sinks) is a no-op returning `0`; it delivers no byte and does not reuse a due slot.
+- Reentrant delivery: a callback that calls `step()` while a delivery frame is active — from any
+  `pressKey` callback (`onCoreEvent`, `onBreak`, or the byte sinks), a direct `routeByte` call, or
+  a `step()` sink — is a no-op returning `0`; it delivers no byte and does not reuse a due slot.
   Not verified in this cut: this is the project's own reentrancy rule.

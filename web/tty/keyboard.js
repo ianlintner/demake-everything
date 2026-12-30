@@ -79,27 +79,42 @@ export function createKeyboard(options = {}) {
   let answerbackQueue = []; // remaining byte codes
   let answerbackDeadline = null;
 
-  let inStep = false;
+  // Depth counter, not a flag: routeByte/pressKey/step may nest (e.g.
+  // step() -> routeByte() -> sink -> step()). A nested delivery frame
+  // must not clear the outer frame's guard when it unwinds.
+  let frameDepth = 0;
+  const enterFrame = () => { frameDepth += 1; };
+  const exitFrame = () => { frameDepth -= 1; };
+  const inFrame = () => frameDepth > 0;
+
   function routeByte(byte) {
     if (typeof byte !== "number" || !Number.isInteger(byte)) {
       throw new TypeError("byte must be an integer");
     }
     if (byte < 0 || byte > 255) throw new RangeError("byte must be in 0..255");
     if (switchMode === "off") return false;
-    if (switchMode === "local") {
-      localByteCount += 1;
-      onLocalByte(byte);
+    // Hold a delivery frame over both sinks so a sink calling step()
+    // reentrantly is a no-op, whether routeByte was called directly or
+    // from pressKey/step.
+    enterFrame();
+    try {
+      if (switchMode === "local") {
+        localByteCount += 1;
+        onLocalByte(byte);
+        return true;
+      }
+      lineByteCount += 1;
+      onLineByte(byte);
+      // Re-check live state: a synchronous callback may have switched away
+      // from LINE or disabled loopback before the echo is emitted.
+      if (switchMode === "line" && loopback) {
+        localByteCount += 1;
+        onLocalByte(byte);
+      }
       return true;
+    } finally {
+      exitFrame();
     }
-    lineByteCount += 1;
-    onLineByte(byte);
-    // Re-check live state: a synchronous callback may have switched away
-    // from LINE or disabled loopback before the echo is emitted.
-    if (switchMode === "line" && loopback) {
-      localByteCount += 1;
-      onLocalByte(byte);
-    }
-    return true;
   }
 
   function clearHold() {
@@ -144,8 +159,13 @@ export function createKeyboard(options = {}) {
     if (id === "BREAK") {
       latchedKey = "BREAK";
       latchedByte = null;
-      onBreak();
-      onCoreEvent({ type: "key", code: "BREAK" });
+      enterFrame();
+      try {
+        onBreak();
+        onCoreEvent({ type: "key", code: "BREAK" });
+      } finally {
+        exitFrame();
+      }
       return true;
     }
     if (id === "HERE_IS") {
@@ -157,14 +177,16 @@ export function createKeyboard(options = {}) {
       answerbackQueue = bytes.slice(1);
       const interval = intervalFor(speed);
       answerbackDeadline = answerbackQueue.length > 0 ? (interval === null ? null : nowMs() + interval) : null;
-      onCoreEvent({ type: "key", code: "HERE_IS" });
-      // routeByte itself checks the live switch; a callback that switched
-      // OFF has already cancelled the queue above.
-      inStep = true;
+      // Frame covers onCoreEvent too: a sink calling step() there must be
+      // a no-op, not consume the first queued answerback byte early.
+      enterFrame();
       try {
+        onCoreEvent({ type: "key", code: "HERE_IS" });
+        // routeByte itself checks the live switch; a callback that switched
+        // OFF has already cancelled the queue above.
         routeByte(bytes[0]);
       } finally {
-        inStep = false;
+        exitFrame();
       }
       return true;
     }
@@ -172,13 +194,13 @@ export function createKeyboard(options = {}) {
     if (byte === null) return false;
     latchedKey = id;
     latchedByte = byte;
-    onCoreEvent({ type: "key", code: id });
-    // Hold the delivery frame so a sink calling step() reentrantly is a no-op.
-    inStep = true;
+    // Frame covers onCoreEvent and routeByte alike.
+    enterFrame();
     try {
+      onCoreEvent({ type: "key", code: id });
       routeByte(byte);
     } finally {
-      inStep = false;
+      exitFrame();
     }
     if (latchedKey === id && latchedByte === byte) armRepeatIfNeeded();
     return true;
@@ -237,10 +259,11 @@ export function createKeyboard(options = {}) {
   }
 
   function step() {
-    // Reentrant calls (a sink calling step() while this frame is delivering)
-    // are a no-op: return 0 and deliver nothing. Only one byte per frame.
-    if (inStep) return 0;
-    inStep = true;
+    // Reentrant calls (any sink calling step() while a delivery frame is
+    // active) are a no-op: return 0 and deliver nothing. Only one byte
+    // per frame.
+    if (inFrame()) return 0;
+    enterFrame();
     try {
       if (answerbackQueue.length > 0) {
         if (speed !== "instant" && (answerbackDeadline === null || nowMs() < answerbackDeadline)) return 0;
@@ -268,7 +291,7 @@ export function createKeyboard(options = {}) {
       }
       return 0;
     } finally {
-      inStep = false;
+      exitFrame();
     }
   }
 

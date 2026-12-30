@@ -415,3 +415,73 @@ test("reentrant step() nested from a paced answerback sink delivers no extra byt
   assert.equal(nested, 0);
   assert.equal(seen.length, 1);
 });
+
+test("reentrant step() from onCoreEvent is a no-op (ordinary key, instant REPT)", () => {
+  let nested = -1;
+  const seen = [];
+  const kb = createKeyboard({
+    nowMs: () => 0,
+    onLocalByte: (b) => seen.push(b),
+    onLineByte: () => {}, onBreak: () => {},
+    onCoreEvent: () => { nested = kb.step(); },
+  });
+  kb.setSpeed("instant");
+  kb.pressKey("REPT");
+  assert.equal(kb.pressKey("A"), true);
+  assert.equal(nested, 0);
+  assert.deepEqual(seen, [65]); // exactly one byte; nested step delivered none
+  // Frame unwound: a top-level step still delivers the repeat.
+  assert.equal(kb.step(), 1);
+  assert.deepEqual(seen, [65, 65]);
+});
+
+test("reentrant step() from onCoreEvent is a no-op (HERE_IS, instant)", () => {
+  let nested = -1;
+  const seen = [];
+  const kb = createKeyboard({
+    nowMs: () => 0,
+    onLocalByte: (b) => seen.push(b),
+    onLineByte: () => {}, onBreak: () => {},
+    onCoreEvent: () => { nested = kb.step(); },
+    answerback: "AB",
+  });
+  kb.setSpeed("instant");
+  assert.equal(kb.pressKey("HERE_IS"), true);
+  assert.equal(nested, 0);
+  assert.deepEqual(seen, [65]); // first byte only; nested step did not consume queue
+  assert.equal(kb.step(), 1);
+  assert.deepEqual(seen, [65, 66]);
+});
+
+test("reentrant step() from direct routeByte sink and onBreak is a no-op", () => {
+  let nested = -1;
+  const seen = [];
+  const kb = createKeyboard({
+    nowMs: () => 0,
+    onLocalByte: (b) => { seen.push(b); nested = kb.step(); },
+    onLineByte: () => {}, onBreak: () => { nested = kb.step(); }, onCoreEvent: () => {},
+  });
+  kb.setSpeed("instant");
+  kb.pressKey("REPT"); kb.pressKey("A");
+  assert.equal(nested, 0);
+  // Direct routeByte call: sink's nested step must not deliver a repeat.
+  kb.routeByte(66);
+  assert.equal(nested, 0);
+  assert.deepEqual(seen, [65, 66]);
+  // BREAK callbacks are framed too.
+  kb.releaseKey("A");
+  assert.equal(kb.pressKey("BREAK"), true);
+  assert.equal(nested, 0);
+  assert.deepEqual(seen, [65, 66]);
+  // Frame unwound after a throwing sink: no wedge.
+  let thrown = false;
+  const kb2 = createKeyboard({
+    nowMs: () => 0,
+    onLocalByte: () => { if (!thrown) { thrown = true; throw new Error("boom"); } },
+    onLineByte: () => {}, onBreak: () => {}, onCoreEvent: () => {},
+  });
+  assert.throws(() => kb2.pressKey("A"), /boom/);
+  kb2.releaseAll();
+  kb2.setSpeed("instant"); kb2.pressKey("REPT"); kb2.pressKey("A");
+  assert.equal(kb2.step(), 1);
+});
