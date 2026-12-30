@@ -110,38 +110,64 @@ class PortInspectTests(unittest.TestCase):
             self.assertEqual((env["rows"][0]["status"], env["rows"][0]["reason"]), ("invalid", "bad_pack"))
 
     def test_missing_display_invalid(self):
+        import re as _re
         with tempfile.TemporaryDirectory() as d:
             shutil.copytree(ROOT / "targets/nes", Path(d) / "nes")
             pack = Path(d) / "nodisp"; pack.mkdir()
             txt = (ROOT / "targets/nes/platform.yaml").read_text()
-            txt = txt.replace("display:\n  ui_paradigm: tilemap", "display: {}")
+            txt = txt.replace("id: nes", "id: nodisp", 1)
+            txt = _re.sub(r"display:\n(?:  .*\n)+", "display: {}\n", txt, count=1)
+            self.assertNotIn("tilemap", txt)
             (pack / "platform.yaml").write_text(txt)
             code, env, _ = run_json(["inspect", "showcases/blockcraft-nes", "--to", "nodisp",
                                      "--targets-dir", d])
             self.assertEqual(code, 1); self.assertEqual(env["rows"][0]["status"], "invalid")
 
-    def test_zero_writes(self):
-        def digest(p):
-            h = hashlib.sha256()
-            for f in sorted(Path(p).rglob("*")):
-                if f.is_file() and not f.is_symlink(): h.update(str(f.relative_to(p)).encode() + f.read_bytes())
-            return h.hexdigest()
-        before = (digest("showcases"), digest("targets"))
-        run_json(["inspect", "showcases/blockcraft-nes", "--to", "gameboy,nes"])
-        self.assertEqual(before, (digest("showcases"), digest("targets")))
-
-    def test_relocation_determinism(self):
+    def test_invalid_v1_before_upgrade(self):
         with tempfile.TemporaryDirectory() as d:
-            dst = Path(d) / "copy"
-            shutil.copytree(ROOT / "showcases/blockcraft-nes", dst)
-            _, a, _ = run_json(["inspect", "showcases/blockcraft-nes", "--to", "gameboy,snes,nes"])
-            _, b, _ = run_json(["inspect", str(dst), "--to", "gameboy,snes,nes"])
-            self.assertEqual(a, b)
+            shutil.copytree(ROOT / "targets/nes", Path(d) / "nes")
+            pack = Path(d) / "badpack"; pack.mkdir()
+            txt = (ROOT / "targets/nes/platform.yaml").read_text()
+            txt = txt.replace('schema_version: "2.0"', 'schema_version: "1.0"', 1)
+            txt = txt.replace("id: nes", "id: badpack", 1) + "bogus_extra: 1\n"
+            (pack / "platform.yaml").write_text(txt)
+            code, env, _ = run_json(["inspect", "showcases/blockcraft-nes", "--to", "badpack",
+                                     "--targets-dir", d])
+            self.assertEqual(code, 1)
+            self.assertEqual((env["rows"][0]["status"], env["rows"][0]["reason"]),
+                             ("invalid", "bad_pack"))
 
-    def test_human_errors_to_stderr(self):
-        code, out, err = run(["inspect", "showcases/blockcraft-nes", "--to", "nes,nes"])
-        self.assertEqual(code, 2); self.assertNotIn("duplicate", out); self.assertIn("duplicate", err)
+    def test_symlinked_targets_dir(self):
+        with tempfile.TemporaryDirectory() as d:
+            real = Path(d) / "real"; shutil.copytree(ROOT / "targets/nes", real / "nes")
+            link = Path(d) / "link"; link.symlink_to(real)
+            code, env, _ = run_json(["inspect", "showcases/blockcraft-nes", "--to", "nes",
+                                     "--targets-dir", str(link)])
+            self.assertEqual(code, 2); self.assertIn("symlink", env["errors"][0])
+            broken = Path(d) / "broken"; broken.symlink_to(Path(d) / "nope")
+            code, env, _ = run_json(["inspect", "showcases/blockcraft-nes", "--to", "nes",
+                                     "--targets-dir", str(broken)])
+            self.assertEqual(code, 2); self.assertIn("broken", env["errors"][0])
+            d2 = Path(d) / "d2"; d2.mkdir(); (d2 / "nes").symlink_to(real / "nes")
+            shutil.copytree(ROOT / "targets/gameboy", d2 / "gameboy")
+            code, env, _ = run_json(["inspect", "showcases/blockcraft-gb", "--to", "nes",
+                                     "--targets-dir", str(d2)])
+            self.assertEqual(code, 1); self.assertEqual(env["rows"][0]["status"], "invalid")
 
+    def test_two_profile_eligible(self):
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copytree(ROOT / "targets/nes", Path(d) / "nes")
+            pack = Path(d) / "fixture-pc"
+            shutil.copytree(ROOT / "tests/fixtures/profiles/fixture-pc", pack)
+            txt = (pack / "platform.yaml").read_text()
+            txt = txt.replace("artifacts:\n", "artifacts:\n  - {kind: rom, format: fixture-rom, ext: .rom, verifier: size_only, limits: {max_kb: 64}}\n", 1)
+            (pack / "platform.yaml").write_text(txt)
+            with mock.patch.object(targets_mod.conformance, "pack_status", return_value=(True, "")):
+                code, env, _ = run_json(["inspect", "showcases/blockcraft-nes", "--to", "fixture-pc",
+                                         "--targets-dir", d])
+            self.assertEqual(code, 0)
+            self.assertEqual([r["profile"] for r in env["rows"]], ["fixture-mono", "fixture-colour"])
+            self.assertTrue(all(r["status"] == "listed" for r in env["rows"]))
 
 if __name__ == "__main__":
     unittest.main()

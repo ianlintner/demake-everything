@@ -1,6 +1,7 @@
 """Destination pack validation and inspect rows for `dmk port inspect`."""
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -16,12 +17,7 @@ from dmk.rules.profiles import (effective_platform, load_profiles,
 from dmk.validator import (load_target_platform, load_yaml, validate_schema)
 from dmk.web import TARGET_PLAYERS
 
-_UNLISTED = (("toolchain", "missing toolchain pin"),
-             ("no conformance", "missing conformance evidence"),
-             ("no result", "missing conformance evidence"),
-             ("artifact", "artifact mismatch"),
-             ("malformed", "unreadable conformance data"),
-             ("unreadable", "unreadable conformance data"))
+_EXC = (FileNotFoundError, ValueError, KeyError, TypeError, OSError, yaml.YAMLError)
 
 
 def _row(tid, profile, status, reason, nxt, caps):
@@ -34,78 +30,99 @@ def _null_row(tid, status, reason, nxt):
     return _row(tid, None, status, reason, nxt, None)
 
 
-def _sanitize_unlisted(reason: str) -> str:
-    low = str(reason).lower()
-    for key, cat in _UNLISTED:
-        if key in low:
-            return cat
+def _sanitize_unlisted(reason) -> str:
+    r = str(reason or "")
+    if r.startswith("toolchain is not pinned"):
+        return "missing toolchain pin"
+    if r.startswith("no conformance/") or r.startswith("no result for"):
+        return "missing conformance evidence"
+    if r.startswith("malformed") or ": malformed" in r:
+        return "unreadable conformance data"
+    if r.startswith("unreadable"):
+        return "unreadable conformance data"
     return "unreadable conformance data"
+
+
+def _plain(v):
+    """JSON-safe plain values only; anything else becomes None."""
+    if v is None or isinstance(v, (str, bool)):
+        return v
+    if isinstance(v, int):
+        return v
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, list):
+        return [_plain(x) for x in v]
+    if isinstance(v, dict):
+        return {str(k): _plain(x) for k, x in v.items() if isinstance(k, str)}
+    return None
 
 
 def _caps(tid: str, eff: dict, warnings: list[str]) -> dict[str, Any]:
     try:
         art_format = resolve_pack_format(eff)
-    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        if not isinstance(art_format, str):
+            art_format = None
+    except Exception:
         art_format = None
-        warnings.append(f"pack {tid}: unsupported art format ({exc.__class__.__name__})")
-    display = eff.get("display") if isinstance(eff.get("display"), dict) else {}
-    inp = eff.get("input") if isinstance(eff.get("input"), dict) else {}
-    arts = eff.get("artifacts") if isinstance(eff.get("artifacts"), list) else []
-    caps = eff.get("capabilities") if isinstance(eff.get("capabilities"), dict) else {}
-    return {"display": display, "input": inp, "artifacts": arts,
-            "capabilities": caps, "art_format": art_format,
-            "player": TARGET_PLAYERS.get(tid, "none")}
+        warnings.append(f"pack {tid}: unsupported art format")
+    return {
+        "display": _plain(eff.get("display")) if isinstance(eff.get("display"), dict) else {},
+        "input": _plain(eff.get("input")) if isinstance(eff.get("input"), dict) else {},
+        "artifacts": _plain(eff.get("artifacts")) if isinstance(eff.get("artifacts"), list) else [],
+        "capabilities": _plain(eff.get("capabilities")) if isinstance(eff.get("capabilities"), dict) else {},
+        "art_format": art_format, "player": TARGET_PLAYERS.get(tid, "none")}
 
 
-def _validate_pack(pack: Path, tid: str) -> tuple[dict | None, list[str]]:
-    """Return (base, errors); base None means invalid/bad_pack."""
-    label = f"targets/{tid}/platform.yaml"
+def _validate_pack(pack: Path, tid: str) -> dict | None:
+    """Return base platform dict if valid, else None (invalid/bad_pack)."""
     try:
         raw = load_yaml(pack / "platform.yaml")
-    except (FileNotFoundError, ValueError, KeyError, TypeError, OSError, yaml.YAMLError):
-        return None, [f"[{label}] cannot read platform.yaml"]
+    except Exception:
+        return None
     if not isinstance(raw, dict):
-        return None, [f"[{label}] platform.yaml must contain a mapping"]
+        return None
     version = str(raw.get("schema_version", ""))
-    errors: list[str] = []
-    if version == "1.0":
-        errors.extend(validate_schema(dict(raw), "platform-spec", label, version="1.0"))
-    elif version != "2.0":
-        return None, [f"[{label}] unsupported schema_version {version!r}"]
-    if errors:
-        return None, errors
     try:
+        if version == "1.0":
+            if validate_schema(dict(raw), "platform-spec", f"targets/{tid}/platform.yaml", version="1.0"):
+                return None
+        elif version != "2.0":
+            return None
         platform_path, base = load_target_platform(tid, targets_dir=pack.parent)
-    except (FileNotFoundError, ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as exc:
-        return None, [f"[{label}] cannot load platform: {exc.__class__.__name__}"]
-    if base.get("id") != tid:
-        return None, [f"[{label}] id mismatch"]
-    errors.extend(validate_schema(base, "platform-spec", label))
-    if isinstance(base.get("build_env"), dict):
-        errors.extend(validate_build_env(base["build_env"], label))
-    elif base.get("build_env") is not None:
-        errors.append(f"[{label}] build_env must be an object")
-    loaded: dict = {}
-    declared = base.get("profiles") or []
-    if declared:
-        try:
-            loaded = load_profiles(base, platform_path, errors)
-        except (FileNotFoundError, ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as exc:
-            errors.append(f"[{label}] profiles: {exc.__class__.__name__}")
-    for pid in declared:
-        if not isinstance(pid, str) or not pid:
-            errors.append(f"[{label}] unsafe profile id")
-            continue
-        try:
+    except Exception:
+        return None
+    if not isinstance(base, dict) or base.get("id") != tid:
+        return None
+    try:
+        if validate_schema(base, "platform-spec", f"targets/{tid}/platform.yaml"):
+            return None
+        build_env = base.get("build_env")
+        if build_env is not None:
+            if not isinstance(build_env, dict) or any(not isinstance(k, str) for k in build_env):
+                return None
+            if validate_build_env(build_env, f"targets/{tid}/platform.yaml"):
+                return None
+    except Exception:
+        return None
+    declared = base.get("profiles")
+    if declared is None:
+        declared = []
+    if not isinstance(declared, list) or any(not isinstance(p, str) or not p for p in declared):
+        return None
+    try:
+        loaded = load_profiles(base, platform_path, []) if declared else {}
+        for pid in declared:
             merged = effective_platform(base, pid, platform_path=platform_path, profiles=loaded)
             if not merged.get("display"):
-                errors.append(f"[{pid}] display: every profile must supply a complete display")
-            errors.extend(validate_schema(merged, "platform-spec", label))
-        except (FileNotFoundError, ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as exc:
-            errors.append(f"[{pid}] {exc.__class__.__name__}")
+                return None
+            if validate_schema(merged, "platform-spec", f"targets/{tid}/platform.yaml"):
+                return None
+    except Exception:
+        return None
     if not declared and not base.get("display"):
-        errors.append(f"[{label}] display: pack must supply a complete display")
-    return (None, errors) if errors else (base, [])
+        return None
+    return base
 
 
 def inspect_targets(ids: list[str], root: Path) -> tuple[list[dict], list[str]]:
@@ -130,26 +147,20 @@ def inspect_targets(ids: list[str], root: Path) -> tuple[list[dict], list[str]]:
             continue
         try:
             confined_tree(pack)
-        except (ValueError, OSError):
-            rows.append(_null_row(tid, "invalid", "bad_pack", "repair data"))
-            continue
-        if not (pack / "platform.yaml").is_file():
-            rows.append(_null_row(tid, "invalid", "bad_pack", "repair data"))
-            continue
-        try:
             confined(pack / "platform.yaml", pack)
-        except ValueError:
+            if not (pack / "platform.yaml").is_file():
+                raise ValueError
+        except Exception:
             rows.append(_null_row(tid, "invalid", "bad_pack", "repair data"))
             continue
-        base, errors = _validate_pack(pack, tid)
+        base = _validate_pack(pack, tid)
         if base is None:
             rows.append(_null_row(tid, "invalid", "bad_pack", "repair data"))
-            for e in errors:
-                warnings.append(f"pack {tid}: invalid: {e}")
+            warnings.append(f"pack {tid}: invalid pack data")
             continue
         try:
             listed, reason = conformance.pack_status(pack)
-        except Exception:  # pack_status fails closed, but never propagate
+        except Exception:
             listed, reason = False, "unreadable conformance data"
         if not listed:
             rows.append(_null_row(tid, "unlisted", "no_receipt", "obtain passing conformance"))
@@ -157,24 +168,18 @@ def inspect_targets(ids: list[str], root: Path) -> tuple[list[dict], list[str]]:
             continue
         try:
             platform_path, _ = load_target_platform(tid, targets_dir=root)
-        except Exception:
-            rows.append(_null_row(tid, "invalid", "bad_pack", "repair data"))
-            continue
-        loaded = load_profiles(base, platform_path, []) if base.get("profiles") else {}
-        pids: list[str | None] = list(base.get("profiles") or [None])
-        for pid in pids:
-            try:
+            loaded = load_profiles(base, platform_path, []) if base.get("profiles") else {}
+            pids: list[Any] = list(base.get("profiles") or [None])
+            built = []
+            for pid in pids:
                 eff = (effective_platform(base, pid, platform_path=platform_path, profiles=loaded)
                        if pid is not None else base)
-            except (FileNotFoundError, ValueError, KeyError, TypeError, OSError, yaml.YAMLError):
-                rows = [r for r in rows if r["id"] != tid]
-                rows.append(_null_row(tid, "invalid", "bad_pack", "repair data"))
-                break
-            caps = _caps(tid, eff, warnings)
-            arts = eff.get("artifacts") if isinstance(eff.get("artifacts"), list) else []
-            if first_rom(arts) is None:
-                rows.append(_row(tid, pid, "ineligible", "no_rom", "use non-ROM workflow", caps))
-            else:
-                rows.append(_row(tid, pid, "listed", "static_only",
-                                 "review feature and control choices", caps))
+                caps = _caps(tid, eff, warnings)
+                arts = eff.get("artifacts") if isinstance(eff.get("artifacts"), list) else []
+                built.append(_row(tid, pid, "ineligible" if first_rom(arts) is None else "listed",
+                                  "no_rom" if first_rom(arts) is None else "static_only",
+                                  "use non-ROM workflow" if first_rom(arts) is None else "review feature and control choices", caps))
+            rows.extend(built)
+        except Exception:
+            rows.append(_null_row(tid, "invalid", "bad_pack", "repair data"))
     return rows, warnings
