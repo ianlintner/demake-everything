@@ -43,11 +43,17 @@ def compute_display_policy(platform: Mapping[str, Any],
     ``native_height``, ``default_scale`` and ``max_integer_scale``.
 
     ``default_scale`` is only a *hint* about a conventional starting size for
-    this target. The hub ignores it: a fresh, zoomable selection always
+    this target. The hub ignores it: Auto is the initial page preference
+    (``zoomPref`` starts as ``"auto"``), and a fresh selection therefore
     starts in Auto, which fits the live container at the current DPR.
-    (Measured 2x at DPR 1 on a desktop is not a 2x preference.) A host that
-    honours the hint may use it to seed an initial preference, but the
-    manifest must never be read as an instruction to force that scale.
+    (Measured 2x at DPR 1 on a desktop is not a 2x preference.) A manual
+    numeric preference is not reset on each cartridge selection: a compatible
+    value carries from one player to the next (e.g. an explicit 1x chosen
+    for GB is still 1x for SNES), and it is only reset to Auto when the
+    next target locks zoom or its ``max_integer_scale`` is lower than the
+    chosen value. A host that honours the hint may use it to seed an
+    initial preference, but the manifest must never be read as an
+    instruction to force that scale.
 
     ``allow_zoom`` gates the zoom control; when false, ``max_integer_scale``
     is 1 and ``default_scale`` is 1. Otherwise ``max_integer_scale`` caps the
@@ -65,8 +71,17 @@ def compute_display_policy(platform: Mapping[str, Any],
     alternative would draw a fractional device pixel. The floor only
     applies when the host fits it; a host narrower than the picture
     takes the responsive fit (width 100%, aspect preserved) instead.
-    DPR >= 1 limits are unchanged: the cap is the largest whole device-pixel
-    multiple that fits the host and respects ``max_integer_scale``.
+    There is a third, intermediate path below DPR 1: when the host is at
+    least the nominal native CSS width but narrower than the floored
+    CSS size (native width / DPR -- e.g. a 166px host for 160px GB at
+    DPR 0.9, or 260px for 256px SNES), the renderer still requests one
+    device pixel per native pixel and takes the explicit-pixel branch
+    (not ``width: 100%``), but the host's ``max-width: 100%`` clamps the
+    measured rect to the host, preserving aspect. So the measured CSS
+    size is the host width on that path, not the requested floored
+    size. DPR >= 1 limits are unchanged: the cap is the largest whole
+    device-pixel multiple that fits the host and respects
+    ``max_integer_scale``.
     """
     resolved_target_id = str(target_id if target_id is not None else platform.get("id", ""))
     display = platform.get("display") or {}

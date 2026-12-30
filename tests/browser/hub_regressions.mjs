@@ -271,44 +271,69 @@ if (allowZoomFalseOnly) {
       const host = c.parentElement.getBoundingClientRect();
       return { w: r.width, h: r.height, bw: c.width, bh: c.height, hostW: c.parentElement.clientWidth,
         hostRight: host.right, right: r.right, hostBottom: host.bottom, bottom: r.bottom,
+        hostLeft: host.left, left: r.left, hostTop: host.top, top: r.top,
+        styleW: c.style.width, styleH: c.style.height,
         dpr: devicePixelRatio, scrollWidth: document.documentElement.scrollWidth, innerWidth: innerWidth };
     })()`);
     ok(m.bw === nw && m.bh === nh, `${sc.slug} at DPR ${dpr}: backing ${m.bw}x${m.bh}, expected native ${nw}x${nh}`);
     ok(Math.abs(m.dpr - dpr) < 1e-5, `${sc.slug}: devicePixelRatio ${m.dpr}, expected ${dpr} (CDP float error)`);
     ok(state.zoom === 1, `${sc.slug} at DPR ${dpr} (${expectLock ? 'locked' : 'manual'}): zoom ${state.zoom}, expected 1`);
     ok(state.allowZoom === !expectLock, `${sc.slug} at DPR ${dpr}: allowZoom ${state.allowZoom}, locked=${expectLock}`);
+    const btn = await p.eval(`({ disabled: document.getElementById('btn-zoom').disabled, label: document.getElementById('btn-zoom').textContent })`);
     if (expectLock) {
-      const btn = await p.eval(`({ disabled: document.getElementById('btn-zoom').disabled, label: document.getElementById('btn-zoom').textContent })`);
       ok(btn.disabled === true && btn.label === 'Zoom: Native (1x)',
         `${sc.slug} at DPR ${dpr}: locked zoom button ${JSON.stringify(btn)}`);
+      // Clicking a locked control must not change zoom through the real button.
+      await p.click('#btn-zoom');
+      const lockedAfter = await p.state();
+      ok(lockedAfter.zoom === 1 && lockedAfter.allowZoom === false,
+        `${sc.slug} at DPR ${dpr}: zoom moved after clicking a locked button: ${JSON.stringify(lockedAfter)}`);
     } else {
-      const label = await p.eval(`document.getElementById('btn-zoom').textContent`);
-      ok(label === 'Zoom: 1x', `${sc.slug} at DPR ${dpr}: manual 1x label is ${label}`);
+      ok(btn.disabled === false, `${sc.slug} at DPR ${dpr}: manual zoom button is disabled: ${JSON.stringify(btn)}`);
+      ok(btn.label === 'Zoom: 1x', `${sc.slug} at DPR ${dpr}: manual 1x label is ${btn.label}`);
+      // The button must be a real control: clicking 1x advances the cycle to
+      // 2x, and clicking through the cycle returns to Auto. This proves the
+      // achieved 1x came from the control, not an inherited preference.
+      await p.click('#btn-zoom');
+      const advanced = await p.state();
+      ok(advanced.zoom === 2, `${sc.slug} at DPR ${dpr}: clicking manual 1x did not advance (zoom ${JSON.stringify(advanced.zoom)})`);
+      for (let i = 0; i < sc.display_policy.max_integer_scale + 1; i += 1) await p.click('#btn-zoom');
+      const cycled = await p.state();
+      ok(cycled.zoom === 1, `${sc.slug} at DPR ${dpr}: zoom cycle did not return to 1x (zoom ${JSON.stringify(cycled.zoom)})`);
     }
     // Compare against the *actual* reported DPR: CDP hands back e.g.
-    // 0.8999999761581421 for a 0.9 override. Sub-unit DPRs are compared
-    // within 1e-5 relative, widened by one 1/64 CSS-px layout quantum
-    // (rects are quantized there, which at DPR < 1 costs up to dpr/64
-    // device pixels); DPR >= 1 keeps the pre-existing 0.1 px tolerance.
+    // 0.8999999761581421 for a 0.9 override. The requested CSS dimensions
+    // are asserted at 1e-5 relative directly (style + rect within quantized
+    // layout tolerance); DPR >= 1 keeps the pre-existing 0.1 px tolerance.
     const multiple = Math.max(1, Math.floor(m.dpr));
-    const devTol = (expected) => (dpr < 1 ? Math.max(1e-5 * expected, dpr / 64) : 0.1);
-    ok(Math.abs(m.w * m.dpr - nw * multiple) <= devTol(nw * multiple),
-      `${sc.slug} at DPR ${dpr}: device width ${m.w * m.dpr}, expected ${nw * multiple}`);
-    ok(Math.abs(m.h * m.dpr - nh * multiple) <= devTol(nh * multiple),
-      `${sc.slug} at DPR ${dpr}: device height ${m.h * m.dpr}, expected ${nh * multiple}`);
+    const rectQuant = dpr < 1 ? dpr / 64 : 0.1;
+    // Requested (inline-style) CSS dimensions at 1e-5 relative -- the
+    // renderer computes these from the same DPR, so they must match
+    // exactly up to float formatting. The measured rect is quantized
+    // to 1/64 CSS px by layout, so it gets the quantization allowance.
+    ok(Math.abs(parseFloat(m.styleW) - (nw * multiple) / m.dpr) <= 1e-5 * ((nw * multiple) / m.dpr) &&
+      Math.abs(parseFloat(m.styleH) - (nh * multiple) / m.dpr) <= 1e-5 * ((nh * multiple) / m.dpr),
+      `${sc.slug} at DPR ${dpr}: inline size ${m.styleW}x${m.styleH}, expected ${(nw * multiple) / m.dpr}x${(nh * multiple) / m.dpr}px`);
+    ok(Math.abs(m.w - (nw * multiple) / m.dpr) <= rectQuant &&
+      Math.abs(m.h - (nh * multiple) / m.dpr) <= rectQuant,
+      `${sc.slug} at DPR ${dpr}: quantized rect ${m.w}x${m.h}, requested ${(nw * multiple) / m.dpr}x${(nh * multiple) / m.dpr}`);
     ok(Math.abs(m.h - (m.w * nh) / nw) <= 0.1,
       `${sc.slug} at DPR ${dpr}: aspect distorted: ${JSON.stringify(m)}`);
-    ok(m.w <= m.hostW + .5 && m.right <= m.hostRight + .5 && m.bottom <= m.hostBottom + .5,
+    ok(m.w > 0 && m.h > 0, `${sc.slug} at DPR ${dpr}: canvas collapsed: ${JSON.stringify(m)}`);
+    ok(m.w <= m.hostW + .5 && m.right <= m.hostRight + .5 && m.bottom <= m.hostBottom + .5 &&
+      m.left >= m.hostLeft - .5 && m.top >= m.hostTop - .5,
       `${sc.slug} at DPR ${dpr}: canvas spills its host: ${JSON.stringify(m)}`);
     ok(m.scrollWidth <= m.innerWidth, `${sc.slug} at DPR ${dpr}: page spills viewport: ${JSON.stringify(m)}`);
     if (dpr < 1) {
       // Negative control: a floor(dpr) device multiple is 0 here, so the
-      // one-device-pixel floor must be visible -- a zero-multiple reading
-      // would have to fail these assertions.
-      ok(multiple === 1 && m.w > nw && m.h > nh,
-        `${sc.slug} at DPR ${dpr}: expected the floor to exceed nominal CSS size, got ${m.w}x${m.h}`);
+      // one-device-pixel floor must be visible -- a wrong device multiple
+      // (floor(dpr) = 0) would make the requested-width assertion
+      // (native * 1 at DPR 0.9 => 284.44 CSS px) fail by >1 CSS px. With
+      // m.dpr reported by CDP, assert the wrong multiple is rejected.
       ok(Math.abs(m.w * m.dpr - nw * Math.floor(dpr)) > 1e-5 * nw,
         `${sc.slug} at DPR ${dpr}: device width matches the rejected floor(dpr) multiple`);
+      ok(m.w > nw && m.h > nh,
+        `${sc.slug} at DPR ${dpr}: expected the floor to exceed nominal CSS size, got ${m.w}x${m.h}`);
       subUnitExceedances.count += 1;
     }
     return m;
@@ -342,10 +367,18 @@ if (allowZoomFalseOnly) {
         await observe1x(p, gb, dpr, mode === 'allow-zoom-false');
         await p.click(`.cart-btn[data-slug="${snes.slug}"]`);
         await p.until('SNES running', async () => (await p.state()).backend === 'snes' && (await p.state()).frames > 0);
-        if (mode === 'manual-1x' && (await p.state()).zoom !== 1) {
-          // zoomPref is per-selection state; re-enter explicit 1x if it reset.
+        if (mode === 'manual-1x') {
+          // The manual preference may carry from GB (1x is compatible with
+          // SNES max 3). Prove the control itself works for SNES: force
+          // one click and require a state change from whatever carried,
+          // then cycle back to 1x -- never accept an inherited 1x as proof.
+          const before = (await p.state()).zoom;
           await p.click('#btn-zoom');
-          await p.until('SNES 1x', async () => (await p.state()).zoom === 1);
+          const afterFirst = (await p.state()).zoom;
+          ok(afterFirst !== before,
+            `SNES at DPR ${dpr}: zoom button did not change state (${JSON.stringify(before)} -> ${JSON.stringify(afterFirst)})`);
+          for (let i = 0; i < 10 && (await p.state()).zoom !== 1; i += 1) await p.click('#btn-zoom');
+          ok((await p.state()).zoom === 1, `SNES at DPR ${dpr}: cycle did not return to 1x`);
         }
         await observe1x(p, snes, dpr, mode === 'allow-zoom-false');
       });
@@ -373,7 +406,7 @@ if (allowZoomFalseOnly) {
         const c = document.getElementById('${id}'); const r = c.getBoundingClientRect();
         return { w: r.width, h: r.height, host: c.parentElement.clientWidth, style: c.style.width };
       })()`);
-      ok(m.host < nw && m.w <= m.host + .5 && m.style === '100%' && Math.abs(m.h - (m.w * nh) / nw) <= .1,
+      ok(m.host > 0 && m.w > 0 && m.h > 0 && m.host < nw && m.w <= m.host + .5 && m.style === '100%' && Math.abs(m.h - (m.w * nh) / nw) <= .1,
         `${sc.slug} constrained at DPR 0.9: expected responsive fit, got ${JSON.stringify(m)}`);
       await p.eval(`(() => { const c = document.getElementById('${id}'); c.parentElement.style.maxWidth = ''; return true; })()`);
       await p.eval('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
@@ -381,7 +414,7 @@ if (allowZoomFalseOnly) {
         const c = document.getElementById('${id}'); const r = c.getBoundingClientRect();
         return { w: r.width, h: r.height, host: c.parentElement.clientWidth };
       })()`);
-      ok(restored.host >= nw && restored.w > nw,
+      ok(restored.host >= nw && restored.w > 0 && restored.h > 0 && restored.w > nw && Math.abs(restored.h - (restored.w * nh) / nw) <= .1,
         `${sc.slug} ample host at DPR 0.9: floor not restored: ${JSON.stringify(restored)}`);
     }
   });
