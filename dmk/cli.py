@@ -635,7 +635,7 @@ def cmd_mesh(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="dmk", description="Demake Everything CLI")
+    parser = argparse.ArgumentParser(prog="dmk", description="Demake Everything CLI (includes `dmk port inspect` for read-only port inventory)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_targets = sub.add_parser("targets", help="List available retro Target Packs")
@@ -761,6 +761,11 @@ def main(argv: list[str] | None = None) -> int:
     p_wiki.add_argument("--showcases-dir", help="Override the showcases directory")
     p_wiki.set_defaults(func=cmd_wiki, output_explicit=False)
 
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv and argv[0] == "port":
+        from dmk.port.cli import main as port_main
+        return port_main(argv[1:])
     args = parser.parse_args(argv)
     return args.func(args)
 
