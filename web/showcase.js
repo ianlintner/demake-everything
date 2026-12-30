@@ -810,6 +810,10 @@
         searchInput.value = "";
         searchInput.dispatchEvent(new Event("input", { bubbles: true }));
         if (document.activeElement === searchInput) searchInput.blur();
+        // A focused game canvas must release its held inputs on Escape too:
+        // clearing the search must not swallow the input release.
+        const active = document.activeElement;
+        if (active === canvas || active === snesCanvas) { active.blur(); releaseAllInputs(); }
         return;
       }
     }

@@ -41,11 +41,18 @@ const playerOf = (sc) => sc.player ?? (sc.target_id === 'snes' ? 'lakesnes' : ['
 
 const MIME = { '.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.png':'image/png','.gb':'application/octet-stream','.gbc':'application/octet-stream','.sfc':'application/octet-stream','.nes':'application/octet-stream','.mp4':'video/mp4' };
 const server = createServer((req,res) => {
-  const url = new URL(req.url,'http://x'); let p = normalize(decodeURIComponent(url.pathname));
+  if (req.url === '/favicon.ico') { res.writeHead(204); res.end(); return; }
+  let p;
+  try { p = normalize(decodeURIComponent(new URL(req.url,'http://x').pathname)); }
+  catch { res.writeHead(400); res.end('bad request'); return; }
   if (p.endsWith('/')) p += 'index.html';
   const f = join(site,p);
   if (!f.startsWith(site+sep) || !existsSync(f) || !statSync(f).isFile()) { res.writeHead(404); res.end('not found'); return; }
-  res.writeHead(200,{'content-type':MIME[extname(f)] ?? 'application/octet-stream','cache-control':'no-store'}); res.end(readFileSync(f));
+  let real;
+  try { real = realpathSync(f); } catch { res.writeHead(404); res.end('not found'); return; }
+  const realSite = realpathSync(site);
+  if (real !== realSite && !real.startsWith(realSite+sep)) { res.writeHead(403); res.end('forbidden'); return; }
+  res.writeHead(200,{'content-type':MIME[extname(real)] ?? 'application/octet-stream','cache-control':'no-store'}); res.end(readFileSync(real));
 });
 await new Promise((r) => server.listen(0,'127.0.0.1',r));
 const origin = `127.0.0.1:${server.address().port}`;
@@ -58,11 +65,14 @@ async function debuggerPort(){ const f=join(profile,'DevToolsActivePort'); for(l
 
 class Cdp {
   constructor(url){ this.id=0; this.pending=new Map(); this.handlers=[]; this.ws=new WebSocket(url); }
-  async open(){ await new Promise((res,rej)=>{ this.ws.onopen=res; this.ws.onerror=()=>rej(new Error('devtools socket failed')); });
-    this.ws.onmessage=(ev)=>{ const m=JSON.parse(ev.data);
+  async open(){ await new Promise((res,rej)=>{ const t=setTimeout(()=>rej(new Error('devtools socket open timeout')),15000); this.ws.onopen=()=>{clearTimeout(t);res()}; this.ws.onerror=()=>{clearTimeout(t);rej(new Error('devtools socket failed'))}; });
+    this.ws.onmessage=(ev)=>{ let m; try{ m=JSON.parse(ev.data); }catch{ return; }
       if(m.id && this.pending.has(m.id)){ const {res,rej}=this.pending.get(m.id); this.pending.delete(m.id); m.error?rej(new Error(m.error.message)):res(m.result); }
-      else if(m.method) for(const h of this.handlers) h(m.method,m.params); }; }
-  send(method,params={}){ const id=++this.id; this.ws.send(JSON.stringify({id,method,params})); return new Promise((res,rej)=>this.pending.set(id,{res,rej})); }
+      else if(m.method) for(const h of this.handlers) h(m.method,m.params); };
+    this.ws.onclose=()=>{ for(const {rej} of this.pending.values()) rej(new Error('devtools socket closed')); this.pending.clear(); };
+    this.ws.onerror=()=>{ for(const {rej} of this.pending.values()) rej(new Error('devtools socket error')); this.pending.clear(); }; }
+  send(method,params={}){ const id=++this.id; const pr=new Promise((res,rej)=>{ const t=setTimeout(()=>{ this.pending.delete(id); rej(new Error(`CDP timeout (30s): ${method}`)); },30000); this.pending.set(id,{res:(v)=>{clearTimeout(t);res(v)},rej:(e)=>{clearTimeout(t);rej(e)}}); });
+    try{ this.ws.send(JSON.stringify({id,method,params})); }catch(e){ this.pending.delete(id); return Promise.reject(e); } return pr; }
   on(h){ this.handlers.push(h); }
   async eval(expression){ const r=await this.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
     if(r.exceptionDetails) fail('in-page evaluation failed: '+(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text)); return r.result.value; }
@@ -78,9 +88,11 @@ const PAGE_HELPERS = `(() => {
     for(let i=0;i<d.length;i+=4) if(state.stable[i>>2] && (d[i]!==state.first[i]||d[i+1]!==state.first[i+1]||d[i+2]!==state.first[i+2])) state.stable[i>>2]=0; };
   const stillThere = (d) => { let n=0,same=0; for(let i=0;i<d.length;i+=4) if(state.stable[i>>2]){ n++; if(d[i]===state.first[i]&&d[i+1]===state.first[i+1]&&d[i+2]===state.first[i+2]) same++; } return {stable:n,total:d.length/4,kept:n?same/n:0}; };
   window.__verify = {
-    watch: (id,minFrames,minMs,poolIt) => new Promise((resolve)=>{ const t0=performance.now(); let frames=0; const seen=new Set();
-      const tick=()=>{ const d=read(id); frames++; seen.add(hash(d)); if(poolIt) learn(d);
-        if(frames>=minFrames && performance.now()-t0>=minMs) resolve({frames,distinct:seen.size,colors:colors(d),ms:performance.now()-t0}); else requestAnimationFrame(tick); };
+    watch: (id,minFrames,minMs,poolIt) => new Promise((resolve,reject)=>{ const t0=performance.now(); let frames=0; const seen=new Set();
+      const tick=()=>{ try{ const d=read(id); frames++; seen.add(hash(d)); if(poolIt) learn(d);
+        if(frames>=minFrames && performance.now()-t0>=minMs) resolve({frames,distinct:seen.size,colors:colors(d),ms:performance.now()-t0});
+        else if(performance.now()-t0>30000) reject(new Error('watch timeout'));
+        else requestAnimationFrame(tick); }catch(e){ reject(e); } };
       requestAnimationFrame(tick); }),
     judge: async (id,ms) => { await new Promise((r)=>setTimeout(r,ms)); await new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(r))); const d=read(id); return {colors:colors(d),...stillThere(d)}; },
     // Sample through at least minEmulatedFrames of window.__dmkShowcase.state.frames
@@ -153,7 +165,7 @@ async function openPage(port, {width,height,dpr=1,mobile=false,observeJoyp=false
     else if (method==='Log.entryAdded' && p.entry.level==='error') problems.push('browser log error: '+p.entry.text+(p.entry.url?' '+p.entry.url:''));
     else if (method==='Network.loadingFailed') problems.push('failed local request: '+(p.errorText||'')+' '+(p.type||''));
     else if (method==='Network.responseReceived' && p.response.status>=400) problems.push(`HTTP ${p.response.status}: ${p.response.url}`);
-    else if (method==='Network.requestWillBeSent' || method==='Network.webSocketCreated') { const u=new URL(p.request?.url ?? p.url); if (/^(https?|wss?):$/.test(u.protocol) && u.host!==origin) problems.push('foreign network request: '+u.href); }
+    else if (method==='Network.requestWillBeSent' || method==='Network.webSocketCreated') { try{ const u=new URL(p.request?.url ?? p.url); if (/^(https?|wss?):$/.test(u.protocol) && u.host!==origin) problems.push('foreign network request: '+u.href); }catch{} }
   });
   for (const d of ['Runtime','Log','Network','Page']) await cdp.send(d+'.enable');
   await cdp.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:dpr,mobile});
@@ -228,6 +240,8 @@ async function state(cdp){ return cdp.eval('__dmkShowcase.state'); }
 async function pressedMap(cdp, attr){ return cdp.eval(`[...document.querySelectorAll('[${attr}].pressed')].map(e=>e.dataset.${attr==='data-btn'?'btn':'snesBtn'})`); }
 async function joyp(cdp, name){ return cdp.eval(`window.__joyp ? (window.__joyp['_set_joyp_${name}'] ?? null) : null`); }
 const scenarios=[];
+process.on('uncaughtException',(e)=>{ try{ mkdirSync(outDir,{recursive:true}); writeFileSync(join(outDir,'mobile-report.json'), JSON.stringify({ok:false,error:String(e && e.message || e),scenarios},null,2)); }catch{} cleanup(); process.exit(1); });
+process.on('unhandledRejection',(e)=>{ try{ mkdirSync(outDir,{recursive:true}); writeFileSync(join(outDir,'mobile-report.json'), JSON.stringify({ok:false,error:String(e && e.message || e),scenarios},null,2)); }catch{} cleanup(); process.exit(1); });
 function record(name, viewport, slug, info, problems){
   scenarios.push({name, viewport, slug, shell:info.shell??null, zoom:info.zoom??null, theater:info.theater??null, crt:info.crt??null, touchPad:info.touchPad??null, canvasCssW:info.canvasCssW??null, canvasCssH:info.canvasCssH??null, devW:info.devW??null, frames:info.frames??null, scrollWidth:info.scrollWidth??null, clientWidth:info.clientWidth??null, innerWidth:info.innerWidth??null, requestedWidth:viewport.width, clippedSelectors:info.clippedSelectors??[], minTouchBoxPx:info.minTouchBoxPx??null, problems});
   console.log(`== ${name} (${slug} @ ${viewport.width}x${viewport.height}) ${problems.length?'FAIL':'PASS'}`);
@@ -449,11 +463,24 @@ async function ownershipSteps(cdp, problems, observed){
   await expect('still-down finger must not re-latch', (pm)=>pm.length===0, {B:0, left:0});
   await touchEnd(cdp); await sleep(150);
   await expect('B clean lift', (pm)=>pm.length===0, {B:0});
+  // 5. Escape with wiki results open AND canvas focused + key held: the
+  // search-clear branch must not swallow the input release.
+  await cdp.eval(`document.getElementById('hub-wiki-search-input').focus(); document.getElementById('hub-wiki-search-input').value='Game Boy'; document.getElementById('hub-wiki-search-input').dispatchEvent(new Event('input',{bubbles:true}));`);
+  await sleep(500);
+  if(!(await cdp.eval(`document.getElementById('hub-wiki-search-results').children.length`))) problems.push('Escape+search: results did not open for setup');
+  await cdp.eval(`document.getElementById('gb-canvas').focus()`);
+  await keyEvent(cdp,'x','KeyX',88,{up:false}); await sleep(150);
+  await expect('KeyX held with results open', (pm)=>pm.includes('a'), {A:1});
+  await cdp.send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27,nativeVirtualKeyCode:27}); await sleep(200);
+  await expect('Escape with results open releases key', (pm)=>!pm.includes('a'), {A:0});
+  if(await cdp.eval(`document.getElementById('hub-wiki-search-results').children.length`)) problems.push('Escape with results open did not clear results');
+  await keyEvent(cdp,'x','KeyX',88,{down:false});
 }
 async function ownershipScenario(slug, width, height){
   // Observed run
   const problems=[];
-  const {cdp,close}=await openPage(port,{width,height,dpr:2,mobile:true,observeJoyp:true});
+  const opened=await openPage(port,{width,height,dpr:2,mobile:true,observeJoyp:true});
+  const {cdp,close}=opened; problems.push(...opened.problems);
   try{ await navigate(cdp,slug); await waitReady(cdp); await cdp.eval(PAGE_HELPERS);
     await waitFor(cdp,`window.__joyp!==undefined && !!window.__binjgbMod && Object.keys(window.__binjgbMod).some(k=>k.startsWith('_set_joyp_') && window.__binjgbMod[k].__joypWrap)`,{label:'joyp-wrapped core',timeoutMs:45000});
     // Liveness probe: a real key cycle must produce an observed core call,
@@ -468,14 +495,13 @@ async function ownershipScenario(slug, width, height){
   finally{ await close(); }
   // Control run: untouched factory, same inputs, .pressed-only agreement
   const cproblems=[];
-  {
-  const {cdp,close}=await openPage(port,{width,height,dpr:2,mobile:true});
-  try{ await navigate(cdp,slug); await waitReady(cdp); await cdp.eval(PAGE_HELPERS);
-    await ownershipSteps(cdp, cproblems, false);
+  const openedC=await openPage(port,{width,height,dpr:2,mobile:true});
+  const {cdp:cdpC,close:closeC}=openedC; cproblems.push(...openedC.problems);
+  try{ await navigate(cdpC,slug); await waitReady(cdpC); await cdpC.eval(PAGE_HELPERS);
+    await ownershipSteps(cdpC, cproblems, false);
     record('ownership-control',{width,height},slug,{},cproblems);
-  } catch(e){ record('ownership-control',{width,height},slug,{},['control exception: '+e.message]); }
-  finally{ await close(); }
-  }
+  } catch(e){ cproblems.push('control exception: '+e.message); record('ownership-control',{width,height},slug,{},cproblems); }
+  finally{ await closeC(); }
 }
 for (const slug of ['blockcraft-gb','blockcraft-gbc']) for (const [w,h] of [[320,640],[390,844]]) await ownershipScenario(slug,w,h);
 
@@ -535,10 +561,10 @@ for (const [w,h] of [[320,640],[844,390]]) {
     await keyEvent(cdp,'Enter','Enter',13,{text:'\r'}); await sleep(300);
     if(!await cdp.eval(`document.getElementById('hub-wiki-search-results').children.length`)) problems.push('Enter cleared wiki results @'+w);
     if(!(await cdp.eval('location.hash')).startsWith('#blockcraft')) problems.push('Enter navigated away @'+w);
-    // Tab moves focus off the input (real focus destination asserted).
+    // Tab moves focus to the first wiki result link.
     await keyEvent(cdp,'Tab','Tab',9); await sleep(200);
-    const foc=await cdp.eval(`(()=>{const a=document.activeElement; return a ? (a.id||a.className||a.tagName) : null;})()`);
-    if(foc==='hub-wiki-search-input' || foc===null) problems.push('Tab did not move focus from search input @'+w+' (focus='+foc+')');
+    const foc=await cdp.eval(`(()=>{const a=document.activeElement; return a ? {tag:a.tagName, id:a.id||'', inResults:!!(a && a.closest && a.closest('#hub-wiki-search-results'))} : null;})()`);
+    if(!foc || foc.tag!=='A' || !foc.inResults) problems.push('Tab did not land on a wiki result link @'+w+' (focus='+JSON.stringify(foc)+')');
     await keyEvent(cdp,'Escape','Escape',27); await sleep(300);
     const afterEsc=await cdp.eval(`document.getElementById('hub-wiki-search-results').children.length`);
     if(afterEsc!==0) problems.push('Escape did not clear wiki results @'+w);
@@ -562,24 +588,72 @@ for (const [navId,path,mode] of [['nav-tty','./tty/','tap'],['nav-punch','./punc
   } finally{ await close(); }
 }
 
+// Enter on a focused wiki result link navigates to the wiki page.
+{
+  const {cdp,problems,close}=await openPage(port,{width:320,height:640,dpr:2,mobile:true});
+  try{ await navigate(cdp,'blockcraft-gb'); await sleep(1200); await typeSearch(cdp);
+    const ok=await cdp.eval(`(()=>{const a=document.querySelector('#hub-wiki-search-results li a'); if(!a) return false; a.focus(); return document.activeElement===a;})()`);
+    if(!ok) problems.push('Enter-on-result: no result link to focus');
+    await keyEvent(cdp,'Enter','Enter',13,{text:'\\r'}); await sleep(1200);
+    const path=await cdp.eval('location.pathname');
+    if(!path.includes('wiki')) problems.push('Enter on wiki result link went to '+path+', expected wiki');
+    record('mobile-320-search-enter-link',{width:320,height:640},'blockcraft-gb',{},problems);
+  } finally{ await close(); }
+}
 // ---------- Delayed GB WASM: switch to SNES while binjgb.wasm pending ----------
 {
   const {cdp,problems,close}=await openPage(port,{width:1280,height:1000,dpr:1,mobile:false});
   try{
-    let pending=null; const handlers=[];
-    cdp.on((m,p)=>{ if(m==='Fetch.requestPaused' && p.request.url.includes('binjgb.wasm') && !pending){ pending=p; } });
+    let pending=null, completed=false;
+    cdp.on((m,p)=>{ if(m==='Fetch.requestPaused' && p.request.url.includes('binjgb.wasm') && !pending){ pending=p; }
+      else if(m==='Network.responseReceived' && pending && p.response?.url?.includes('binjgb.wasm')) completed=true; });
     await cdp.send('Fetch.enable',{patterns:[{urlPattern:'*binjgb.wasm'}]});
-    await navigate(cdp,'blockcraft-gb'); await sleep(2500);
+    await navigate(cdp,'blockcraft-gb');
+    for(let i=0;i<100 && !pending;i++) await sleep(200);
+    if(!pending) problems.push('delayed-WASM: binjgb.wasm was never intercepted (race not created)');
     await navigate(cdp,'blockcraft-snes'); await waitReady(cdp,{timeoutMs:45000});
     const st1=await state(cdp); if(st1.player!=='lakesnes'||st1.slug!=='blockcraft-snes') problems.push('SNES not running after switch during pending GB WASM: '+JSON.stringify(st1));
-    if(pending){ await cdp.send('Fetch.continueRequest',{requestId:pending.requestId}); }
+    if(!pending) throw new Error('no pending binjgb.wasm to release');
+    await cdp.send('Fetch.continueRequest',{requestId:pending.requestId});
+    for(let i=0;i<50 && !completed;i++) await sleep(200);
+    if(!completed) problems.push('delayed-WASM: released response never completed');
     await sleep(2500);
     const st2=await state(cdp);
     if(st2.slug!=='blockcraft-snes' || st2.player!=='lakesnes') problems.push('delayed GB WASM resurrected GB: '+JSON.stringify(st2));
+    if(st2.frames<=st1.frames) problems.push(`SNES frames did not advance after delayed release: ${st1.frames} -> ${st2.frames}`);
     const hash=await cdp.eval('location.hash'); if(hash!=='#blockcraft-snes') problems.push('URL hash drifted after delayed response: '+hash);
+    // Reload: hash, active cart and advancing frames must still agree.
+    await navigate(cdp,'blockcraft-snes'); const st3=await waitReady(cdp,{timeoutMs:45000}); await sleep(1000);
+    const st4=await state(cdp);
+    if(st3.slug!=='blockcraft-snes'||st3.player!=='lakesnes'||st4.frames<=st3.frames) problems.push(`after reload agreement broken: ${JSON.stringify(st3)} -> frames ${st4.frames}`);
+    if(await cdp.eval('location.hash')!=='#blockcraft-snes') problems.push('URL hash drifted after reload');
     record('delayed-wasm-switch',{width:1280,height:1000},'blockcraft-snes',{},problems);
   } catch(e){ record('delayed-wasm-switch',{width:1280,height:1000},'blockcraft-snes',{},['delayed-wasm exception: '+e.message]); }
   finally{ await close(); }
+}
+// Control: delayed GB ROM (binjgb.wasm held) still boots GB normally on release.
+{
+  const gbRom=bySlug('blockcraft-gb')?.rom_url;
+  if(!gbRom){ record('delayed-rom-control',{width:1280,height:1000},'blockcraft-gb',{},['no GB rom_url in manifest']); }
+  else {
+  const {cdp,problems,close}=await openPage(port,{width:1280,height:1000,dpr:1,mobile:false});
+  try{
+    let pending=null, completed=false;
+    cdp.on((m,p)=>{ if(m==='Fetch.requestPaused' && p.request.url.includes('binjgb.wasm') && !pending){ pending=p; }
+      else if(m==='Network.responseReceived' && pending && p.response?.url?.includes('binjgb.wasm')) completed=true; });
+    await cdp.send('Fetch.enable',{patterns:[{urlPattern:'*binjgb.wasm'}]});
+    await navigate(cdp,'blockcraft-gb');
+    for(let i=0;i<100 && !pending;i++) await sleep(200);
+    if(!pending) problems.push('delayed-rom control: binjgb.wasm never intercepted');
+    if(pending) await cdp.send('Fetch.continueRequest',{requestId:pending.requestId});
+    for(let i=0;i<50 && !completed;i++) await sleep(200);
+    const st=await waitReady(cdp,{timeoutMs:45000}); await sleep(1000);
+    if(st.slug!=='blockcraft-gb'||st.player!=='binjgb') problems.push('delayed-rom control did not boot GB: '+JSON.stringify(st));
+    if((await state(cdp)).frames<=st.frames) problems.push('delayed-rom control frames not advancing');
+    record('delayed-rom-control',{width:1280,height:1000},'blockcraft-gb',{},problems);
+  } catch(e){ record('delayed-rom-control',{width:1280,height:1000},'blockcraft-gb',{},['delayed-rom control exception: '+e.message]); }
+  finally{ await close(); }
+  }
 }
 
 const ok = scenarios.length>0 && scenarios.every((s)=>s.problems.length===0);
