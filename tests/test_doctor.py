@@ -331,153 +331,200 @@ class TestBuildRefusesMismatch(unittest.TestCase):
             self.assertIn("--allow-toolchain-mismatch", out)
 
 
-def make_unsafe_pack(root: Path, name: str, *, manifest_id: str | None = None) -> Path:
-    """A pack whose tree escapes via a symlink, so confined_tree rejects it."""
-    pack = root / name
+def unsafe_error(name: str) -> str:
+    """The exact confinement diagnostic for a fixture pack named ``name``."""
+    return f"{name}: escape.txt resolves outside {name}/"
+
+
+def make_unsafe_pack(targets_root: Path, outside_dir: Path, name: str,
+                     *, manifest_id: str | None = None) -> Path:
+    """A pack whose tree escapes via a symlink, so confined_tree rejects it.
+
+    Both the pack and its outside-link destination live under the caller's
+    TemporaryDirectory (``targets_root`` and ``outside_dir`` are siblings
+    inside it), so cleanup removes every fixture file.
+    """
+    pack = targets_root / name
     pack.mkdir(parents=True)
     (pack / "platform.yaml").write_text(
         f"id: {manifest_id or name}\n", encoding="utf-8")
-    outside = root.parent / f"unsafe-outside-{name}.txt"
+    outside = outside_dir / f"unsafe-outside-{name}.txt"
     outside.write_text("outside\n", encoding="utf-8")
     (pack / "escape.txt").symlink_to(outside)
     return pack
 
 
-class TestDoctorUnsafeEarlyExitJSON(unittest.TestCase):
-    def assert_stderr_matches_errors(self, err: str, errors: list[str]) -> None:
-        lines = [line for line in err.splitlines() if line.startswith("ERROR: ")]
-        self.assertEqual(lines, [f"ERROR: {e}" for e in errors])
+def make_targets(tmp: Path) -> tuple[Path, Path]:
+    """(targets_root, outside_dir) siblings under one TemporaryDirectory."""
+    targets = tmp / "targets"
+    outside = tmp / "outside"
+    targets.mkdir()
+    outside.mkdir()
+    return targets, outside
 
+
+class TestDoctorUnsafeEarlyExitJSON(unittest.TestCase):
     def test_single_rejection_json_envelope(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            make_unsafe_pack(root, "badpack")
-            rc, out, err = doctor("--targets-dir", str(root), "--json")
+            targets, outside = make_targets(root)
+            make_unsafe_pack(targets, outside, "badpack")
+            rc, out, err = doctor("--targets-dir", str(targets), "--json")
+            expected = {"packs": [], "qa": "not_checked", "exit_code": 1,
+                        "errors": [unsafe_error("badpack")]}
             self.assertEqual(rc, 1)
-            data = json.loads(out)
-            self.assertEqual(set(data), {"packs", "qa", "exit_code", "errors"})
-            self.assertEqual(data["packs"], [])
-            self.assertEqual(data["qa"], "not_checked")
-            self.assertEqual(data["exit_code"], 1)
-            self.assertEqual(len(data["errors"]), 1)
-            self.assertTrue(data["errors"][0].startswith("badpack: "))
-            self.assertNotIn("ERROR: ", data["errors"][0])
-            self.assertEqual(out, json.dumps(data, indent=2) + "\n")
-            self.assert_stderr_matches_errors(err, data["errors"])
+            self.assertEqual(json.loads(out), expected)
+            self.assertEqual(out, json.dumps(expected, indent=2) + "\n")
+            self.assertNotIn("ERROR: ", out)
+            self.assertEqual(err, f"ERROR: {unsafe_error('badpack')}\n")
 
     def test_multiple_rejections_sorted_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            make_unsafe_pack(root, "zeta")
-            make_unsafe_pack(root, "alpha")
-            make_unsafe_pack(root, "mid")
-            rc, out, err = doctor("--targets-dir", str(root), "--json")
+            targets, outside = make_targets(root)
+            for name in ("zeta", "alpha", "mid"):
+                make_unsafe_pack(targets, outside, name)
+            rc, out, err = doctor("--targets-dir", str(targets), "--json")
+            expected_errors = [unsafe_error(name) for name in ("alpha", "mid", "zeta")]
             self.assertEqual(rc, 1)
-            data = json.loads(out)
-            names = [e.split(":", 1)[0] for e in data["errors"]]
-            self.assertEqual(names, ["alpha", "mid", "zeta"])
-            self.assert_stderr_matches_errors(err, data["errors"])
+            self.assertEqual(json.loads(out), {"packs": [], "qa": "not_checked",
+                                               "exit_code": 1, "errors": expected_errors})
+            self.assertEqual(out, json.dumps({"packs": [], "qa": "not_checked",
+                                              "exit_code": 1,
+                                              "errors": expected_errors}, indent=2) + "\n")
+            self.assertEqual(err, "".join(f"ERROR: {e}\n" for e in expected_errors))
 
     def test_target_selects_rejection_by_directory_name_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            make_unsafe_pack(root, "realdir", manifest_id="alias-sentinel-9f31")
-            rc, out, err = doctor("--targets-dir", str(root), "--target", "realdir", "--json")
+            targets, outside = make_targets(root)
+            make_unsafe_pack(targets, outside, "realdir",
+                             manifest_id="alias-sentinel-9f31")
+            with patch("dmk.doctor.load_yaml",
+                       side_effect=AssertionError("rejected manifest must not be read")) as load:
+                rc, out, err = doctor("--targets-dir", str(targets),
+                                      "--target", "realdir", "--json")
+                load.assert_not_called()
             self.assertEqual(rc, 1)
-            data = json.loads(out)
-            self.assertEqual(data["exit_code"], 1)
-            self.assertTrue(data["errors"][0].startswith("realdir: "))
+            self.assertEqual(json.loads(out), {"packs": [], "qa": "not_checked",
+                                               "exit_code": 1,
+                                               "errors": [unsafe_error("realdir")]})
+            self.assertEqual(err, f"ERROR: {unsafe_error('realdir')}\n")
             self.assertNotIn("alias-sentinel-9f31", out + err)
-            rc2, out2, err2 = doctor("--targets-dir", str(root),
-                                     "--target", "alias-sentinel-9f31", "--json")
+            with patch("dmk.doctor.load_yaml",
+                       side_effect=AssertionError("rejected manifest must not be read")) as load:
+                rc2, out2, err2 = doctor("--targets-dir", str(targets),
+                                         "--target", "alias-sentinel-9f31", "--json")
+                load.assert_not_called()
             self.assertEqual(rc2, 2)  # the alias was never read to match
+            self.assertEqual(out2, "")
+            self.assertIn("alias-sentinel-9f31", err2)
 
     def test_unselected_rejection_isolated_from_valid_target(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            pack = pack_with_pin(root)
-            make_unsafe_pack(root, "badpack")
+            targets, outside = make_targets(root)
+            pack = pack_with_pin(targets)
+            make_unsafe_pack(targets, outside, "badpack")
             home = fake_install(root)
             with patch.dict(os.environ, {"DMK_TEST_TOOL_HOME": str(home)}):
-                rc, out, err = doctor("--targets-dir", str(root),
+                rc, out, err = doctor("--targets-dir", str(targets),
                                       "--target", pack.name, "--json")
             self.assertEqual(rc, 0, err)
             data = json.loads(out)
             self.assertEqual([p["target"] for p in data["packs"]], [pack.name])
             self.assertEqual(data["errors"], [])
+            self.assertEqual(err, "")
             self.assertNotIn("badpack", out + err)
 
     def test_plain_text_rejection_keeps_stderr_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            make_unsafe_pack(root, "badpack")
-            rc, out, err = doctor("--targets-dir", str(root))
+            targets, outside = make_targets(root)
+            make_unsafe_pack(targets, outside, "badpack")
+            rc, out, err = doctor("--targets-dir", str(targets))
             self.assertEqual(rc, 1)
             self.assertEqual(out, "")
-            self.assertIn("ERROR: badpack: ", err)
+            self.assertEqual(err, f"ERROR: {unsafe_error('badpack')}\n")
 
     def test_unknown_target_still_exit_2(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            make_unsafe_pack(root, "badpack")
-            rc, out, err = doctor("--targets-dir", str(root), "--target", "nope", "--json")
+            targets, outside = make_targets(root)
+            make_unsafe_pack(targets, outside, "badpack")
+            rc, out, err = doctor("--targets-dir", str(targets), "--target", "nope", "--json")
             self.assertEqual(rc, 2)
-            self.assertIn("nope", err)
+            self.assertEqual(out, "")
+            self.assertIn("ERROR: target pack not found: nope", err)
+            self.assertNotIn("badpack", out + err)
 
     def test_ordinary_json_report_control(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            pack = pack_with_pin(Path(tmp))
-            rc, out, err = doctor("--targets-dir", str(pack.parent), "--json")
+            targets, outside = make_targets(Path(tmp))
+            pack = pack_with_pin(targets)
+            env = dict(os.environ)
+            env.pop("DMK_TEST_TOOL_HOME", None)  # inherit nothing from the host
+            with patch.dict(os.environ, env, clear=True):
+                rc, out, err = doctor("--targets-dir", str(targets), "--json")
             self.assertEqual(rc, 2, err)
             data = json.loads(out)
             self.assertEqual(data["exit_code"], 2)
             self.assertEqual(data["qa"], "not_checked")
             self.assertEqual(len(data["packs"]), 1)
+            self.assertEqual(data["packs"][0]["status"], "missing")
+            self.assertEqual(out, json.dumps(data, indent=2) + "\n")
 
     def test_all_flags_refusal_calls_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            make_unsafe_pack(root, "badpack")
+            targets, outside = make_targets(root)
+            # A usable sibling: any implementation that checked packs instead of
+            # refusing early would produce a partial report or call check_pack.
+            pack_with_pin(targets)
+            make_unsafe_pack(targets, outside, "badpack")
             with patch("dmk.doctor.check_pack",
                        side_effect=AssertionError("check_pack must not run")) as check, \
                  patch("dmk.doctor.qa_reachable",
                        side_effect=AssertionError("qa_reachable must not run")) as qa, \
                  patch("dmk.doctor.fetch_release",
-                       side_effect=AssertionError("fetch_release must not run")) as fetch:
-                rc, out, err = doctor("--targets-dir", str(root), "--json",
+                       side_effect=AssertionError("fetch_release must not run")) as fetch, \
+                 patch("dmk.doctor.toolchain_status",
+                       side_effect=AssertionError("toolchain probes must not run")) as probe, \
+                 patch("dmk.doctor.inspect_image",
+                       side_effect=AssertionError("container inspects must not run")) as inspect:
+                rc, out, err = doctor("--targets-dir", str(targets), "--json",
                                       "--qa", "--download", "--containers")
+            expected = {"packs": [], "qa": "not_checked", "exit_code": 1,
+                        "errors": [unsafe_error("badpack")]}
             self.assertEqual(rc, 1)
-            data = json.loads(out)
-            self.assertEqual(data, {"packs": [], "qa": "not_checked",
-                                    "exit_code": 1, "errors": data["errors"]})
-            self.assertEqual(len(data["errors"]), 1)
+            self.assertEqual(json.loads(out), expected)
+            self.assertEqual(out, json.dumps(expected, indent=2) + "\n")
+            self.assertEqual(err, f"ERROR: {unsafe_error('badpack')}\n")
             check.assert_not_called()
             qa.assert_not_called()
             fetch.assert_not_called()
-            self.assert_stderr_matches_errors(err, data["errors"])
+            probe.assert_not_called()
+            inspect.assert_not_called()
 
     def test_direct_call_uses_injected_emit_once(self) -> None:
         import dmk.doctor as doctor_module
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            make_unsafe_pack(root, "badpack")
+            targets, outside = make_targets(root)
+            make_unsafe_pack(targets, outside, "badpack")
             emitted: list[str] = []
             printed: list[str] = []
             stderr: list[str] = []
             with patch("builtins.print", side_effect=lambda *a, **k: printed.append(str(a))):
                 rc = doctor_module.doctor(
-                    root, as_json=True, emit=emitted.append, eprint=stderr.append)
+                    targets, as_json=True, emit=emitted.append, eprint=stderr.append)
+            expected = {"packs": [], "qa": "not_checked", "exit_code": 1,
+                        "errors": [unsafe_error("badpack")]}
             self.assertEqual(rc, 1)
             self.assertEqual(printed, [])
-            self.assertEqual(len(emitted), 1)
-            data = json.loads(emitted[0])
-            self.assertEqual(emitted[0], json.dumps(data, indent=2))
-            self.assertEqual(data["packs"], [])
-            self.assertEqual(data["qa"], "not_checked")
-            self.assertEqual(data["exit_code"], 1)
-            self.assertEqual(len(data["errors"]), 1)
-            self.assertEqual(stderr, [f"ERROR: {data['errors'][0]}"])
+            self.assertEqual(emitted, [json.dumps(expected, indent=2)])
+            self.assertEqual(stderr, [f"ERROR: {unsafe_error('badpack')}"])
 
 
 # Imported late on purpose: the tests above must run against the new module only.
