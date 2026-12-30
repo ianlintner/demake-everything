@@ -801,6 +801,18 @@
     surface.addEventListener("blur", releaseAllInputs);
   }
   window.addEventListener("keydown", (ev) => {
+    // Escape clears the hub wiki search whenever its results are open,
+    // whether or not the input still holds focus.
+    if (ev.code === "Escape") {
+      const searchInput = document.getElementById("hub-wiki-search-input");
+      const resultsEl = document.getElementById("hub-wiki-search-results");
+      if (searchInput && resultsEl && resultsEl.children.length) {
+        searchInput.value = "";
+        searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+        if (document.activeElement === searchInput) searchInput.blur();
+        return;
+      }
+    }
     if (inExcludedControl(ev)) return;
     if (ev.code === "Escape") {
       const active = document.activeElement;

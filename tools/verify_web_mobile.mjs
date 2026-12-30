@@ -83,40 +83,63 @@ const PAGE_HELPERS = `(() => {
         if(frames>=minFrames && performance.now()-t0>=minMs) resolve({frames,distinct:seen.size,colors:colors(d),ms:performance.now()-t0}); else requestAnimationFrame(tick); };
       requestAnimationFrame(tick); }),
     judge: async (id,ms) => { await new Promise((r)=>setTimeout(r,ms)); await new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(r))); const d=read(id); return {colors:colors(d),...stillThere(d)}; },
+    // Sample through at least minEmulatedFrames of window.__dmkShowcase.state.frames
+    // (learning the stable pool as we go), with a hard wall-clock timeout.
+    watchFrames: (id,minEmulatedFrames,minMs,poolIt) => new Promise((resolve,reject)=>{ const t0=performance.now(); const f0=window.__dmkShowcase?__dmkShowcase.state.frames:0; let samples=0; const seen=new Set();
+      const tick=()=>{ const d=read(id); samples++; seen.add(hash(d)); if(poolIt) learn(d);
+        const delta=(window.__dmkShowcase?__dmkShowcase.state.frames:f0)-f0;
+        if(delta>=minEmulatedFrames && performance.now()-t0>=minMs) resolve({frames:delta,samples,distinct:seen.size,colors:colors(d),ms:performance.now()-t0});
+        else if(performance.now()-t0>30000) reject(new Error('watchFrames timeout: '+delta+'/'+minEmulatedFrames+' frames'));
+        else requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); }),
     geometry: (id) => { const c=document.getElementById(id); const r=c.getBoundingClientRect(); return {w:c.width,h:c.height,cssW:r.width,cssH:r.height,dpr:devicePixelRatio,rendering:getComputedStyle(c).imageRendering,visible:r.width>0&&r.height>0}; },
     hashCanvas: (id) => ({ hash: hash(read(id)) }),
   };
   return true;
 })()`;
 
-// Test-side binjgb joyp observer: wrap the factory, re-wrap on a poll so lazy
-// Emscripten wrapper replacement is followed, forwarding every call verbatim.
+// Test-side binjgb joyp observer: trap the window.Binjgb assignment itself so
+// the factory can never be called unwrapped, then follow lazy Emscripten
+// export replacement by re-wrapping whenever an export's function identity
+// changes. Every call is forwarded verbatim to the real underlying function.
 const JOYP_OBSERVER = `(() => {
   if (window.__joypObserver) return true;
   window.__joyp = {}; window.__joypCalls = [];
-  const wrap = (mod) => { if (!mod || typeof mod !== 'object' && typeof mod !== 'function') return;
+  const seen = new WeakMap(); // module -> Map(exportName -> originalFn)
+  const wrapOne = (mod, k) => {
+    const orig = mod[k]; if (typeof orig !== 'function' || orig.__joypWrap) return;
+    const w = function (...a) { window.__joyp[k] = a[a.length-1]; window.__joypCalls.push([k, a[a.length-1]]); return orig.apply(this, a); };
+    w.__joypWrap = true; mod[k] = w;
+    let m = seen.get(mod); if (!m) { m = new Map(); seen.set(mod, m); }
+    m.set(k, orig);
+  };
+  const wrap = (mod) => { if (!mod || (typeof mod !== 'object' && typeof mod !== 'function')) return;
     for (const k of Object.keys(mod).filter((x) => x.startsWith('_set_joyp_'))) {
-      const orig = mod[k]; if (typeof orig !== 'function' || orig.__joypWrap) continue;
-      const w = function (...a) { window.__joyp[k] = a[a.length-1]; window.__joypCalls.push([k, a[a.length-1]]); return orig.apply(this, a); };
-      w.__joypWrap = true; mod[k] = w;
+      const cur = mod[k]; const m = seen.get(mod);
+      if (cur && cur.__joypWrap) continue; // already ours
+      if (m && m.has(k) && m.get(k) === cur) continue; // same underlying fn already wrapped
+      wrapOne(mod, k);
     } };
   const wrapFactory = (origFactory) => {
+    if (origFactory.__joypWrappedFactory) return origFactory;
     const wrapped = function (...a) { const p = origFactory.apply(this, a); Promise.resolve(p).then((mod)=>{ window.__binjgbMod = mod; wrap(mod); }).catch(()=>{}); return p; };
     wrapped.__joypWrappedFactory = true;
-    window.__joypObserver = setInterval(() => { if (window.__binjgbMod) wrap(window.__binjgbMod); }, 100);
     return wrapped;
   };
-  const origFactory = window.Binjgb;
-  if (typeof origFactory !== 'function') {
-    // binjgb.js has not run yet when this script is injected; keep polling.
-    const waitTimer = setInterval(() => {
-      if (typeof window.Binjgb === 'function' && !window.Binjgb.__joypWrappedFactory) {
-        clearInterval(waitTimer); window.Binjgb = wrapFactory(window.Binjgb);
-      }
-    }, 50);
-    return true;
-  }
-  window.Binjgb = wrapFactory(origFactory);
+  const track = () => { if (typeof window.Binjgb === 'function' && !window.Binjgb.__joypWrappedFactory) window.Binjgb = wrapFactory(window.Binjgb); if (window.__binjgbMod) wrap(window.__binjgbMod); };
+  window.__joypObserver = setInterval(track, 20);
+  // Intercept the \`var Binjgb = ...\` assignment from binjgb.js: a top-level
+  // var writes through this setter, so the factory is wrapped before any
+  // script (showcase.js) can call it.
+  let stored = typeof window.Binjgb === 'function' ? window.Binjgb : undefined;
+  try {
+    Object.defineProperty(window, 'Binjgb', {
+      configurable: true, enumerable: true,
+      get() { return stored; },
+      set(v) { stored = (typeof v === 'function' && !v.__joypWrappedFactory) ? wrapFactory(v) : v; },
+    });
+  } catch { /* fall back to the poller */ }
+  if (typeof stored === 'function') window.Binjgb = stored;
   return true;
 })()`;
 
@@ -182,19 +205,23 @@ async function audit(cdp, requestedWidth, problems, {touch=false}={}) {
   const r = await cdp.eval(`(() => {
     const vis=(el)=>{ if(!el) return false; const r=el.getBoundingClientRect(); return r.width>0&&r.height>0&&getComputedStyle(el).visibility!=='hidden'&&getComputedStyle(el).display!=='none'; };
     const clipped=[]; const out=[];
-    for(const sel of ['.topbar-actions .btn','.tab-btn','.showcase-header','.rom-badge','.meta-buttons','.pill-wrap','[data-btn]','[data-snes-btn]']){
+    for(const sel of ['.topbar-actions .btn','.tab-btn','.showcase-header','.rom-badge','.meta-buttons','.pill-wrap','.console-column','.inspector-column','.card','[data-btn]','[data-snes-btn]']){
       document.querySelectorAll(sel).forEach((el)=>{ if(!vis(el)) return; const r=el.getBoundingClientRect(); if(r.left<0||r.right>${requestedWidth}) out.push(sel+'@'+Math.round(r.left)+'..'+Math.round(r.right)); }); }
-    let minTouch=Infinity;
-    if(${touch}) for(const sel of ['[data-btn]','[data-snes-btn]']) document.querySelectorAll(sel).forEach((el)=>{ if(!vis(el)) return; const r=el.getBoundingClientRect(); minTouch=Math.min(minTouch,r.width,r.height); });
+    // Canvas must fit strictly inside its live parent, not just the viewport.
+    const canvasFit=[]; for(const id of ['gb-canvas','snes-canvas']){ const c=document.getElementById(id); if(c && vis(c)){ const r=c.getBoundingClientRect(); const pr=c.parentElement.getBoundingClientRect(); if(r.left<pr.left-1||r.right>pr.right+1||r.top<pr.top-1||r.bottom>pr.bottom+1) canvasFit.push(id); } }
+    let minTouch=Infinity, touchCount=0;
+    if(${touch}) for(const sel of ['[data-btn]','[data-snes-btn]']) document.querySelectorAll(sel).forEach((el)=>{ if(!vis(el)) return; touchCount++; const r=el.getBoundingClientRect(); minTouch=Math.min(minTouch,r.width,r.height); });
     const btnOverflow=[]; document.querySelectorAll('.topbar-actions .btn').forEach((el)=>{ if(vis(el) && (el.scrollWidth>el.clientWidth||el.scrollHeight>el.clientHeight)) btnOverflow.push(el.id||el.textContent.trim()); });
     const de=document.documentElement;
-    return {scrollWidth:de.scrollWidth, clientWidth:de.clientWidth, innerWidth:window.innerWidth, clipped:out, minTouchBoxPx:minTouch===Infinity?null:minTouch, btnOverflow, bodyOverflow:getComputedStyle(document.body).overflowX};
+    return {scrollWidth:de.scrollWidth, clientWidth:de.clientWidth, innerWidth:window.innerWidth, clipped:out, minTouchBoxPx:minTouch===Infinity?null:minTouch, touchCount, canvasFit, btnOverflow, bodyOverflow:getComputedStyle(document.body).overflowX};
   })()`);
   if(r.scrollWidth>requestedWidth) problems.push(`scrollWidth ${r.scrollWidth} > requested ${requestedWidth}`);
   if(r.clientWidth>requestedWidth) problems.push(`clientWidth ${r.clientWidth} > requested ${requestedWidth}`);
   if(r.innerWidth>requestedWidth) problems.push(`innerWidth ${r.innerWidth} > requested ${requestedWidth}`);
   if(r.clipped.length) problems.push('elements outside [0,'+requestedWidth+']: '+r.clipped.slice(0,6).join(', '));
+  if(r.canvasFit.length) problems.push('canvas escapes its parent: '+r.canvasFit.join(','));
   if(r.btnOverflow.length) problems.push('topbar buttons overflow their box: '+r.btnOverflow.join(', '));
+  if(touch && r.touchCount===0) problems.push('touch audit found no visible controller buttons at '+requestedWidth);
   return r;
 }
 async function state(cdp){ return cdp.eval('__dmkShowcase.state'); }
@@ -229,7 +256,7 @@ try { port = await debuggerPort(); } catch(e){ console.log('FAIL: '+e.message); 
   const sc=bySlug('blockcraft-snes'); const {cdp,problems,close}=await openPage(port,{width:1280,height:1000,dpr:1,mobile:false});
   try{ await navigate(cdp,'blockcraft-snes'); await waitReady(cdp); await cdp.eval(PAGE_HELPERS);
     const a=await audit(cdp,1280,problems); let info=await baseInfo(cdp,'snes-canvas');
-    if(info.st.shell!=='tube_tv' && info.st.backend!=='snes') problems.push('SNES shell not tube_tv/backend snes: '+JSON.stringify(info.st));
+    if(info.st.shell!=='tube_tv' || info.st.backend!=='snes') problems.push('SNES shell/backend wrong: shell='+info.st.shell+' backend='+info.st.backend);
     const padVis=await cdp.eval(`getComputedStyle(document.getElementById('snes-touch-pad')).display`); if(padVis!=='none') problems.push('SNES touch pad visible in desktop auto');
     if(info.st.zoom!=='auto') problems.push('fresh SNES zoom is '+info.st.zoom+', expected auto');
     const seq=[]; for(let i=0;i<2;i++){ await clickId(cdp,'btn-zoom'); const g=await cdp.eval(`__verify.geometry('snes-canvas')`); seq.push([g.cssW,g.cssH]); }
@@ -265,10 +292,15 @@ if (bySlug('blockcraft-nes')) {
   try{ await navigate(cdp,'blockcraft-nes'); await sleep(2500); await cdp.eval(PAGE_HELPERS); const a=await audit(cdp,1280,problems);
     const st=await state(cdp);
     if(st.player!=='none'||st.backend!=='none') problems.push('NES player/backend not none: '+JSON.stringify(st));
-    const hidden=await cdp.eval(`['snes-stage','dmg-shell','btn-zoom','btn-theater','btn-crt','btn-touch-pad','btn-keys-help'].filter(id=>{const el=document.getElementById(id); return el && getComputedStyle(el).display!=='none';})`);
+    const hidden=await cdp.eval(`['snes-stage','btn-zoom','btn-theater','btn-crt','btn-touch-pad','btn-keys-help'].filter(id=>{const el=document.getElementById(id); return el && getComputedStyle(el).display!=='none';})`);
+    const dmgVis=await cdp.eval(`(()=>{const el=document.querySelector('.dmg-shell'); return el && getComputedStyle(el).display!=='none';})()`);
+    if(dmgVis) hidden.push('.dmg-shell');
     if(hidden.length) problems.push('NES hidden controls visible: '+hidden.join(','));
     const clip=await cdp.eval(`(()=>{const el=document.getElementById('clip-stage'); const r=el.getBoundingClientRect(); return r.width>0&&r.height>0;})()`);
     if(!clip) problems.push('#clip-stage not visible on NES');
+    const dl=await cdp.eval(`(()=>{const a=document.querySelector('#btn-download[href$=".nes"]'); if(!a) return null; const r=a.getBoundingClientRect(); return {vis:r.width>0&&r.height>0, href:a.getAttribute('href')};})()`);
+    if(!dl || !dl.vis) problems.push('NES .nes download link missing/hidden in #clip-stage');
+    await sleep(1500); const st2=await state(cdp); if(st2.frames!==0) problems.push('NES started an emulator (frames='+st2.frames+')');
     record('desktop-nes',{width:1280,height:1000},'blockcraft-nes',{scrollWidth:a.scrollWidth,clientWidth:a.clientWidth,innerWidth:a.innerWidth,clippedSelectors:a.clipped},problems);
   } finally{ await close(); }
 }
@@ -291,6 +323,8 @@ for (const slug of ['blockcraft-gb','blockcraft-snes']) {
     const after=await cdp.eval(`({vis:getComputedStyle(document.querySelector(${JSON.stringify(legendSel)})).display!=='none', exp:document.getElementById('btn-keys-help').getAttribute('aria-expanded')})`);
     if(before.vis || before.exp!=='false' || !after.vis || after.exp!=='true') problems.push('keys legend toggle failed: '+JSON.stringify([before,after]));
     await tapElement(cdp,'#btn-keys-help');
+    const closed=await cdp.eval(`({vis:getComputedStyle(document.querySelector(${JSON.stringify(legendSel)})).display!=='none', exp:document.getElementById('btn-keys-help').getAttribute('aria-expanded')})`);
+    if(closed.vis || closed.exp!=='false') problems.push('keys legend did not close: '+JSON.stringify(closed));
     if(slug==='blockcraft-gb'){
       const beforeHash=(await cdp.eval(`__verify.hashCanvas('gb-canvas')`)).hash;
       await tapElement(cdp,'[data-btn="start"]');
@@ -299,12 +333,12 @@ for (const slug of ['blockcraft-gb','blockcraft-snes']) {
       if(afterHash===beforeHash && w.distinct<2) problems.push('GB touch START changed nothing');
       if((await pressedMap(cdp,'data-btn')).length) problems.push('GB .pressed left after START tap');
     } else {
-      // Title pool: nonblank advancing canvas, >=256 emulated frames before idle/START.
-      const f0=(await state(cdp)).frames;
-      const w=await cdp.eval(`__verify.watch('snes-canvas',${MIN_FRAMES},${MIN_WATCH_MS},true)`);
+      // Title pool: sample THROUGH >=256 emulated frames (learning stable
+      // pixels throughout), on a nonblank advancing canvas, with min wall time.
+      const w=await cdp.eval(`__verify.watchFrames('snes-canvas',256,${MIN_WATCH_MS},true)`);
       if(w.colors<2 || w.distinct<2) problems.push('SNES title pool blank/static');
-      const t0=Date.now(); while((await state(cdp)).frames-f0<256 && Date.now()-t0<20000) await sleep(200);
-      if((await state(cdp)).frames-f0<256) problems.push('SNES frames delta <256 before START');
+      if(w.frames<256) problems.push('SNES title pool covered only '+w.frames+' emulated frames');
+      if(w.samples<w.frames*0.25) problems.push('SNES title pool sampled only '+w.samples+' frames for '+w.frames+' emulated frames');
       const idle=await cdp.eval(`__verify.judge('snes-canvas',${START_SETTLE_MS})`);
       if(!(idle.stable>=MIN_STATIC_FRACTION*idle.total && idle.kept>0.5)) problems.push(`SNES idle title check failed stable=${idle.stable} kept=${idle.kept}`);
       await tapElement(cdp,'[data-snes-btn="start"]');
@@ -322,15 +356,24 @@ for (const slug of ['blockcraft-gb','blockcraft-snes']) {
       pm=await pressedMap(cdp,'data-snes-btn'); if(!pm.includes('right')||pm.includes('left')||!pm.includes('a')) problems.push('slide to right wrong: '+pm);
       await touchEnd(cdp); await sleep(200);
       if((await pressedMap(cdp,'data-snes-btn')).length) problems.push('SNES .pressed left after multitouch end');
-      // Live rotation 390x844 -> 844x390 -> 390x844
+      // Live rotation 390x844 -> 844x390 -> 390x844 -> 320x640: audit and
+      // canvas-parent fit at EVERY stop, with advancing frames between stops.
+      const framesBefore=(await state(cdp)).frames;
       await cdp.send('Emulation.setDeviceMetricsOverride',{width:844,height:390,deviceScaleFactor:2,mobile:true}); await sleep(600);
       const land=await audit(cdp,844,problems,{touch:true});
-      const lg=await cdp.eval(`__verify.geometry('snes-canvas')`); const parentW=await cdp.eval(`document.getElementById('snes-canvas').parentElement.clientWidth`);
-      if(lg.cssW>parentW) problems.push(`landscape canvas ${lg.cssW} > parent ${parentW}`);
+      const lg=await cdp.eval(`__verify.geometry('snes-canvas')`); const parentWv=await cdp.eval(`document.getElementById('snes-canvas').parentElement.clientWidth`);
+      if(lg.cssW>parentWv) problems.push(`landscape canvas ${lg.cssW} > parent ${parentWv}`);
+      if((await state(cdp)).frames<=framesBefore) problems.push('SNES frames did not advance after rotation');
+      const infoLand=await baseInfo(cdp,'snes-canvas');
+      record('mobile-390-snes-landscape',{width:844,height:390},slug,{...infoLand,scrollWidth:land.scrollWidth,clientWidth:land.clientWidth,innerWidth:land.innerWidth,clippedSelectors:land.clipped,minTouchBoxPx:land.minTouchBoxPx},problems);
       await cdp.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:2,mobile:true}); await sleep(600);
-      await audit(cdp,390,problems,{touch:true});
+      const back=await audit(cdp,390,problems,{touch:true});
+      if((await state(cdp)).frames<=framesBefore) problems.push('SNES frames did not advance returning to portrait');
+      await cdp.send('Emulation.setDeviceMetricsOverride',{width:320,height:640,deviceScaleFactor:2,mobile:true}); await sleep(600);
+      const narrow=await audit(cdp,320,problems,{touch:true});
       const info2=await baseInfo(cdp,canvasId);
-      record('mobile-390-snes-rotation',{width:390,height:844},slug,{...info2,scrollWidth:land.scrollWidth,clientWidth:land.clientWidth,innerWidth:land.innerWidth,clippedSelectors:land.clipped,minTouchBoxPx:a.minTouchBoxPx},problems);
+      record('mobile-390-snes-rotation',{width:390,height:844},slug,{...info2,scrollWidth:back.scrollWidth,clientWidth:back.clientWidth,innerWidth:back.innerWidth,clippedSelectors:back.clipped,minTouchBoxPx:back.minTouchBoxPx},problems);
+      record('mobile-320-snes-rotation',{width:320,height:640},slug,{...info2,scrollWidth:narrow.scrollWidth,clientWidth:narrow.clientWidth,innerWidth:narrow.innerWidth,clippedSelectors:narrow.clipped,minTouchBoxPx:narrow.minTouchBoxPx},problems);
       continue;
     }
     await shot(cdp,outDir,'mobile-390-'+slug);
@@ -339,78 +382,99 @@ for (const slug of ['blockcraft-gb','blockcraft-snes']) {
 }
 
 // ---------- Handheld ownership (GB + GBC at 320 & 390, observed + control) ----------
+// One shared step sequence, run twice per profile: once with the joyp
+// observer installed (assert BOTH .pressed and observed core _set_joyp_*
+// calls at every transition) and once on an untouched page (assert .pressed
+// identically, proving the observer does not change behaviour).
+async function ownershipSteps(cdp, problems, observed){
+  const joy = async (n) => observed ? await joyp(cdp,n) : null;
+  const expect = async (label, pressedCheck, coreCheck) => {
+    const pm = await pressedMap(cdp,'data-btn');
+    if(pressedCheck && !pressedCheck(pm)) problems.push(label+': .pressed='+JSON.stringify(pm));
+    if(observed && coreCheck) for(const [k,v] of Object.entries(coreCheck)){ const got=await joy(k); if(got!==v) problems.push(label+`: core ${k}=${got}, expected ${v}`); }
+  };
+  const aPt=await touchAt(cdp,'[data-btn="a"]');
+  // 1. Hold A (touch id1), slide second touch Left->Right
+  await touchStart(cdp,{x:aPt.x,y:aPt.y,id:1,radiusX:12,radiusY:12,force:1}); await sleep(150);
+  await expect('A touch down', (pm)=>pm.includes('a'), {A:1});
+  const dPt=await touchAt(cdp,'.dpad-center'); await touchStart(cdp,{x:dPt.x,y:dPt.y,id:2,radiusX:12,radiusY:12,force:1}); await sleep(150);
+  const lPt=await touchAt(cdp,'[data-btn="left"]'); await touchMove(cdp,[{x:aPt.x,y:aPt.y,id:1},{x:lPt.x,y:lPt.y,id:2}]); await sleep(200);
+  await expect('slide to Left', (pm)=>pm.includes('left')&&pm.includes('a'), {left:1, A:1});
+  const rPt=await touchAt(cdp,'[data-btn="right"]'); await touchMove(cdp,[{x:aPt.x,y:aPt.y,id:1},{x:rPt.x,y:rPt.y,id:2}]); await sleep(200);
+  await expect('slide to Right', (pm)=>pm.includes('right')&&!pm.includes('left')&&pm.includes('a'), {left:0, right:1, A:1});
+  await touchEnd(cdp); await sleep(200);
+  await expect('release all', (pm)=>pm.length===0, {A:0, right:0});
+  // 2. dpad-center -> Left -> touchCancel
+  await touchStart(cdp,{x:dPt.x,y:dPt.y,id:2,radiusX:12,radiusY:12,force:1}); await sleep(150);
+  await touchMove(cdp,[{x:lPt.x,y:lPt.y,id:2}]); await sleep(200);
+  await expect('slide to Left pre-cancel', (pm)=>pm.includes('left'), {left:1});
+  await touchCancel(cdp); await sleep(200);
+  await expect('after touchCancel', (pm)=>!pm.includes('left'), {left:0});
+  // 3a. Keyboard+touch A, both orders, plus two-key A
+  await cdp.eval(`document.getElementById('gb-canvas').focus()`);
+  await keyEvent(cdp,'x','KeyX',88,{up:false}); await touchStart(cdp,{x:aPt.x,y:aPt.y,id:1}); await sleep(150);
+  await keyEvent(cdp,'x','KeyX',88,{down:false}); await sleep(150);
+  await expect('keyboard released first (touch A)', (pm)=>pm.includes('a'), {A:1});
+  await touchEnd(cdp); await sleep(150);
+  await expect('touch A released second', (pm)=>!pm.includes('a'), {A:0});
+  await touchStart(cdp,{x:aPt.x,y:aPt.y,id:1}); await keyEvent(cdp,'x','KeyX',88,{up:false}); await sleep(150);
+  await touchEnd(cdp); await sleep(150);
+  await expect('touch released first (keyboard A)', (pm)=>pm.includes('a'), {A:1});
+  await keyEvent(cdp,'x','KeyX',88,{down:false}); await sleep(150);
+  await expect('keyboard A released second', (pm)=>!pm.includes('a'), {A:0});
+  await keyEvent(cdp,'x','KeyX',88,{up:false}); await keyEvent(cdp,'j','KeyJ',74,{up:false}); await sleep(150);
+  await expect('both A keys down', (pm)=>pm.includes('a'), {A:1});
+  await keyEvent(cdp,'x','KeyX',88,{down:false}); await sleep(150);
+  await expect('one A key released', (pm)=>pm.includes('a'), {A:1});
+  await keyEvent(cdp,'j','KeyJ',74,{down:false}); await sleep(150);
+  await expect('both A keys released', (pm)=>!pm.includes('a'), {A:0});
+  // 3b. ArrowRight + KeyD mapped to Right, both orders
+  await keyEvent(cdp,'ArrowRight','ArrowRight',39,{up:false}); await touchStart(cdp,{x:rPt.x,y:rPt.y,id:1}); await sleep(150);
+  await touchEnd(cdp); await sleep(150);
+  await expect('Right touch-first release', (pm)=>pm.includes('right'), {right:1});
+  await keyEvent(cdp,'ArrowRight','ArrowRight',39,{down:false}); await sleep(150);
+  await expect('Right keyboard released second', (pm)=>!pm.includes('right'), {right:0});
+  await keyEvent(cdp,'d','KeyD',68,{up:false}); await touchStart(cdp,{x:rPt.x,y:rPt.y,id:1}); await sleep(150);
+  await keyEvent(cdp,'d','KeyD',68,{down:false}); await sleep(150);
+  await expect('Right keyboard-first release', (pm)=>pm.includes('right'), {right:1});
+  await touchEnd(cdp); await sleep(150);
+  await expect('Right touch released second', (pm)=>!pm.includes('right'), {right:0});
+  // 4. Escape while holding touch B, checked BEFORE the finger lifts
+  const bPt=await touchAt(cdp,'[data-btn="b"]'); await cdp.eval(`document.getElementById('gb-canvas').focus()`);
+  await touchStart(cdp,{x:bPt.x,y:bPt.y,id:1}); await sleep(200);
+  await expect('B touch down pre-Escape', (pm)=>pm.includes('b'), {B:1});
+  await cdp.send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27,nativeVirtualKeyCode:27}); await sleep(200);
+  await expect('Escape while finger still down', (pm)=>!pm.includes('b'), {B:0});
+  await touchMove(cdp,[{x:lPt.x,y:lPt.y,id:1}]); await sleep(200);
+  await expect('still-down finger must not re-latch', (pm)=>pm.length===0, {B:0, left:0});
+  await touchEnd(cdp); await sleep(150);
+  await expect('B clean lift', (pm)=>pm.length===0, {B:0});
+}
 async function ownershipScenario(slug, width, height){
+  // Observed run
   const problems=[];
   const {cdp,close}=await openPage(port,{width,height,dpr:2,mobile:true,observeJoyp:true});
   try{ await navigate(cdp,slug); await waitReady(cdp); await cdp.eval(PAGE_HELPERS);
-    await waitFor(cdp,`window.__joyp!==undefined && !!window.__binjgbMod && Object.keys(window.__binjgbMod).some(k=>k.startsWith('_set_joyp_'))`,{label:'joyp-wrapped core',timeoutMs:45000}); await sleep(500);
-    const joy = async (n) => await joyp(cdp,n);
-    // 1. Hold A (touch id1), slide second touch Left->Right
-    const aPt=await touchAt(cdp,'[data-btn="a"]');
-    await touchStart(cdp,{x:aPt.x,y:aPt.y,id:1,radiusX:12,radiusY:12,force:1}); await sleep(150);
-    if(!(await pressedMap(cdp,'data-btn')).includes('a') || (await joy('A'))!==1) problems.push('A touch down not seen in .pressed/core');
-    const dPt=await touchAt(cdp,'.dpad-center'); await touchStart(cdp,{x:dPt.x,y:dPt.y,id:2,radiusX:12,radiusY:12,force:1}); await sleep(150);
-    const lPt=await touchAt(cdp,'[data-btn="left"]'); await touchMove(cdp,[{x:aPt.x,y:aPt.y,id:1},{x:lPt.x,y:lPt.y,id:2}]); await sleep(200);
-    if((await joy('left'))!==1 || (await joy('A'))!==1) problems.push('slide Left: core A/left wrong');
-    const rPt=await touchAt(cdp,'[data-btn="right"]'); await touchMove(cdp,[{x:aPt.x,y:aPt.y,id:1},{x:rPt.x,y:rPt.y,id:2}]); await sleep(200);
-    if((await joy('left'))!==0 || (await joy('right'))!==1 || (await joy('A'))!==1) problems.push('slide Right: core wrong (A must stay)');
-    await touchEnd(cdp); await sleep(200);
-    if((await pressedMap(cdp,'data-btn')).length || (await joy('A'))!==0) problems.push('ownership 1 did not release cleanly');
-    // 2. dpad-center -> Left -> touchCancel
-    await touchStart(cdp,{x:dPt.x,y:dPt.y,id:2,radiusX:12,radiusY:12,force:1}); await sleep(150);
-    await touchMove(cdp,[{x:lPt.x,y:lPt.y,id:2}]); await sleep(200);
-    if((await joy('left'))!==1) problems.push('slide to Left before cancel not latched');
-    await touchCancel(cdp); await sleep(200);
-    if((await joy('left'))!==0 || (await pressedMap(cdp,'data-btn')).includes('left')) problems.push('touchCancel did not release Left');
-    // 3a. Keyboard+touch A, both orders, plus two-key A
+    await waitFor(cdp,`window.__joyp!==undefined && !!window.__binjgbMod && Object.keys(window.__binjgbMod).some(k=>k.startsWith('_set_joyp_') && window.__binjgbMod[k].__joypWrap)`,{label:'joyp-wrapped core',timeoutMs:45000});
+    // Liveness probe: a real key cycle must produce an observed core call,
+    // proving the wrapper is live (not merely present) before the cases run.
     await cdp.eval(`document.getElementById('gb-canvas').focus()`);
-    await keyEvent(cdp,'x','KeyX',88,{up:false}); await touchStart(cdp,{x:aPt.x,y:aPt.y,id:1}); await sleep(150);
-    await keyEvent(cdp,'x','KeyX',88,{down:false}); await sleep(150);
-    if((await joy('A'))!==1) problems.push('keyboard-first release dropped touch A');
-    await touchEnd(cdp); await sleep(150);
-    if((await joy('A'))!==0) problems.push('A did not release after both owners released');
-    await touchStart(cdp,{x:aPt.x,y:aPt.y,id:1}); await keyEvent(cdp,'x','KeyX',88,{up:false}); await sleep(150);
-    await touchEnd(cdp); await sleep(150);
-    if((await joy('A'))!==1) problems.push('touch-first release dropped keyboard A');
-    await keyEvent(cdp,'x','KeyX',88,{down:false}); await sleep(150);
-    await keyEvent(cdp,'j','KeyJ',74,{up:false}); await sleep(100); await keyEvent(cdp,'j','KeyJ',74,{down:false}); await sleep(100);
-    // KeyX released above; re-press both keys and release one
-    await keyEvent(cdp,'x','KeyX',88,{up:false}); await keyEvent(cdp,'j','KeyJ',74,{up:false}); await sleep(150);
-    await keyEvent(cdp,'x','KeyX',88,{down:false}); await sleep(150);
-    if((await joy('A'))!==1) problems.push('two-key A dropped when one key released');
-    await keyEvent(cdp,'j','KeyJ',74,{down:false}); await sleep(150);
-    // 3b. ArrowRight + KeyD mapped to Right, both orders
-    await keyEvent(cdp,'ArrowRight','ArrowRight',39,{up:false}); await touchStart(cdp,{x:rPt.x,y:rPt.y,id:1}); await sleep(150);
-    await touchEnd(cdp); await sleep(150); if((await joy('right'))!==1) problems.push('Right touch-first release dropped keyboard');
-    await keyEvent(cdp,'ArrowRight','ArrowRight',39,{down:false}); await sleep(150);
-    await keyEvent(cdp,'d','KeyD',68,{up:false}); await touchStart(cdp,{x:rPt.x,y:rPt.y,id:1}); await sleep(150);
-    await keyEvent(cdp,'d','KeyD',68,{down:false}); await sleep(150); if((await joy('right'))!==1) problems.push('Right keyboard-first release dropped touch');
-    await touchEnd(cdp); await sleep(150);
-    // 4. Escape while holding touch B, before finger lifts
-    const bPt=await touchAt(cdp,'[data-btn="b"]'); await cdp.eval(`document.getElementById('gb-canvas').focus()`);
-    await touchStart(cdp,{x:bPt.x,y:bPt.y,id:1}); await sleep(200);
-    if((await joy('B'))!==1) problems.push('B touch down not in core before Escape');
-    await cdp.send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27,nativeVirtualKeyCode:27}); await sleep(200);
-    if((await joy('B'))!==0) problems.push('Escape did not release B in core BEFORE finger lift');
-    if((await pressedMap(cdp,'data-btn')).includes('b')) problems.push('Escape did not clear B .pressed before lift');
-    await touchMove(cdp,[{x:lPt.x,y:lPt.y,id:1}]); await sleep(200);
-    if((await pressedMap(cdp,'data-btn')).length || (await joy('left'))===1) problems.push('still-down finger re-latched after Escape');
-    await touchEnd(cdp); await sleep(150);
+    await keyEvent(cdp,'x','KeyX',88); await sleep(100);
+    if(!await cdp.eval(`window.__joypCalls.some(([k])=>k==='_set_joyp_A')`)) problems.push('joyp observer never saw a _set_joyp_A call (wrapper not live)');
+    await ownershipSteps(cdp, problems, true);
     const a=await audit(cdp,width,problems,{touch:true}); const info=await baseInfo(cdp,'gb-canvas');
     record('ownership-observed',{width,height},slug,{...info,scrollWidth:a.scrollWidth,clientWidth:a.clientWidth,innerWidth:a.innerWidth,clippedSelectors:a.clipped,minTouchBoxPx:a.minTouchBoxPx},problems);
   } catch(e){ problems.push('ownership exception: '+e.message); record('ownership-observed',{width,height},slug,{},problems); }
   finally{ await close(); }
-  // Control page: original factory, pressed-only agreement
+  // Control run: untouched factory, same inputs, .pressed-only agreement
   const cproblems=[];
   {
   const {cdp,close}=await openPage(port,{width,height,dpr:2,mobile:true});
-  try{ await navigate(cdp,slug); await waitReady(cdp);
-    const aPt=await touchAt(cdp,'[data-btn="a"]'); await touchStart(cdp,{x:aPt.x,y:aPt.y,id:1}); await sleep(150);
-    if(!(await pressedMap(cdp,'data-btn')).includes('a')) cproblems.push('control: A not .pressed');
-    await touchEnd(cdp); await sleep(150);
-    if((await pressedMap(cdp,'data-btn')).includes('a')) cproblems.push('control: A stuck');
-    await close(); record('ownership-control',{width,height},slug,{},cproblems);
+  try{ await navigate(cdp,slug); await waitReady(cdp); await cdp.eval(PAGE_HELPERS);
+    await ownershipSteps(cdp, cproblems, false);
+    record('ownership-control',{width,height},slug,{},cproblems);
   } catch(e){ record('ownership-control',{width,height},slug,{},['control exception: '+e.message]); }
+  finally{ await close(); }
   }
 }
 for (const slug of ['blockcraft-gb','blockcraft-gbc']) for (const [w,h] of [[320,640],[390,844]]) await ownershipScenario(slug,w,h);
@@ -428,43 +492,73 @@ for (const slug of ['blockcraft-gb','blockcraft-gbc','blockcraft-snes']) {
   }
 }
 if (bySlug('blockcraft-nes')) {
-  const {cdp,problems,close}=await openPage(port,{width:320,height:640,dpr:2,mobile:true});
-  try{ await navigate(cdp,'blockcraft-nes'); await sleep(2000); const a=await audit(cdp,320,problems,{touch:false});
-    record('narrow-320-nes',{width:320,height:640},'blockcraft-nes',{scrollWidth:a.scrollWidth,clientWidth:a.clientWidth,innerWidth:a.innerWidth,clippedSelectors:a.clipped},problems);
+  for (const [w,h] of [[360,800],[320,640]]) {
+  const {cdp,problems,close}=await openPage(port,{width:w,height:h,dpr:2,mobile:true});
+  try{ await navigate(cdp,'blockcraft-nes'); await sleep(2000); const a=await audit(cdp,w,problems,{touch:false});
+    const st=await state(cdp); if(st.player!=='none') problems.push('NES player not none at '+w+': '+JSON.stringify(st));
+    const dl=await cdp.eval(`(()=>{const a=document.querySelector('#btn-download[href$=".nes"]'); if(!a) return null; const r=a.getBoundingClientRect(); return r.width>0&&r.height>0;})()`);
+    if(!dl) problems.push('NES .nes download link missing/hidden at '+w);
+    record('narrow-'+w+'-nes',{width:w,height:h},'blockcraft-nes',{scrollWidth:a.scrollWidth,clientWidth:a.clientWidth,innerWidth:a.innerWidth,clippedSelectors:a.clipped},problems);
   } finally{ await close(); }
+  }
 }
 
-// ---------- 320 wiki search + room navigation ----------
-{
-  const {cdp,problems,close}=await openPage(port,{width:320,height:640,dpr:2,mobile:true});
+// ---------- Wiki search (320 + 844 landscape, open-results) & room navigation ----------
+async function typeSearch(cdp){
+  await cdp.eval(`document.getElementById('hub-wiki-search-input').focus()`);
+  await cdp.send('Input.insertText',{text:'Game Boy'});
+  await sleep(700);
+}
+async function openResultsCheck(cdp, width, problems){
+  const chk=await cdp.eval(`(() => {
+    const ul=document.getElementById('hub-wiki-search-results');
+    const hitCenter=(el)=>{ const r=el.getBoundingClientRect(); const h=document.elementFromPoint(r.left+r.width/2, r.top+r.height/2); return h===el || (h && el.contains(h)); };
+    const last=ul.querySelector('li:last-child a');
+    let lastVisible=false; if(last){ last.scrollIntoView({block:'nearest'}); const r=last.getBoundingClientRect(); lastVisible = r.top>=0 && r.bottom<=window.innerHeight && r.left>=0 && r.right<=${width}; }
+    return {count:ul.children.length, pos:getComputedStyle(ul).position, ttyHit:hitCenter(document.getElementById('nav-tty')), punchHit:hitCenter(document.getElementById('nav-punch')), lastVisible, scrollWidth:document.documentElement.scrollWidth, innerWidth:window.innerWidth};
+  })()`);
+  if(!chk.count) problems.push(`wiki search returned no results for "Game Boy" @${width}`);
+  if(chk.pos!=='static') problems.push(`wiki results not in-flow @${width} (position=${chk.pos})`);
+  if(!chk.ttyHit) problems.push(`open wiki results cover #nav-tty hit center @${width}`);
+  if(!chk.punchHit) problems.push(`open wiki results cover #nav-punch hit center @${width}`);
+  if(!chk.lastVisible) problems.push(`last wiki result not reachable @${width}`);
+  if(chk.scrollWidth>width) problems.push(`wiki search widened document to ${chk.scrollWidth} @${width}`);
+  if(chk.innerWidth>width) problems.push(`innerWidth ${chk.innerWidth} > requested ${width}`);
+  return chk;
+}
+for (const [w,h] of [[320,640],[844,390]]) {
+  const {cdp,problems,close}=await openPage(port,{width:w,height:h,dpr:2,mobile:true});
   try{ await navigate(cdp,'blockcraft-gb'); await sleep(1500); await cdp.eval(PAGE_HELPERS);
-    await cdp.eval(`document.getElementById('hub-wiki-search-input').focus()`);
-    await cdp.send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'G',code:'KeyG',windowsVirtualKeyCode:71,text:'G'});
-    // Type "Game Boy" via text insertion
-    await cdp.send('Input.insertText',{text:'ame Boy'});
-    await sleep(600);
-    const chk=await cdp.eval(`(() => { const ul=document.getElementById('hub-wiki-search-results'); const r=ul.getBoundingClientRect(); const nav=document.getElementById('nav-tty').getBoundingClientRect(); const nav2=document.getElementById('nav-punch').getBoundingClientRect(); return {count:ul.children.length, pos:getComputedStyle(ul).position, overlap: r.height>0 && !(r.bottom<=nav.top||r.top>=nav.bottom||r.bottom<=nav2.top||r.top>=nav2.bottom), scrollWidth:document.documentElement.scrollWidth}; })()`);
-    if(!chk.count) problems.push('wiki search returned no results for "Game Boy"');
-    if(chk.overlap) problems.push('wiki results overlap room links');
-    if(chk.scrollWidth>320) problems.push('wiki search widened document to '+chk.scrollWidth);
+    await typeSearch(cdp);
+    await openResultsCheck(cdp,w,problems);
+    // Enter in the input must not navigate or throw; results stay open.
+    await keyEvent(cdp,'Enter','Enter',13,{text:'\r'}); await sleep(300);
+    if(!await cdp.eval(`document.getElementById('hub-wiki-search-results').children.length`)) problems.push('Enter cleared wiki results @'+w);
+    if(!(await cdp.eval('location.hash')).startsWith('#blockcraft')) problems.push('Enter navigated away @'+w);
+    // Tab moves focus off the input (real focus destination asserted).
+    await keyEvent(cdp,'Tab','Tab',9); await sleep(200);
+    const foc=await cdp.eval(`(()=>{const a=document.activeElement; return a ? (a.id||a.className||a.tagName) : null;})()`);
+    if(foc==='hub-wiki-search-input' || foc===null) problems.push('Tab did not move focus from search input @'+w+' (focus='+foc+')');
     await keyEvent(cdp,'Escape','Escape',27); await sleep(300);
     const afterEsc=await cdp.eval(`document.getElementById('hub-wiki-search-results').children.length`);
-    if(afterEsc!==0) problems.push('Escape did not clear wiki results');
-    await keyEvent(cdp,'Tab','Tab',9); await sleep(200);
-    await shot(cdp,outDir,'mobile-320-search');
-    const a=await audit(cdp,320,problems,{touch:true});
-    record('mobile-320-search',{width:320,height:640},'blockcraft-gb',{scrollWidth:a.scrollWidth,clientWidth:a.clientWidth,innerWidth:a.innerWidth,clippedSelectors:a.clipped,minTouchBoxPx:a.minTouchBoxPx},problems);
+    if(afterEsc!==0) problems.push('Escape did not clear wiki results @'+w);
+    const a=await audit(cdp,w,problems,{touch:true});
+    record(`mobile-${w}-search`,{width:w,height:h},'blockcraft-gb',{scrollWidth:a.scrollWidth,clientWidth:a.clientWidth,innerWidth:a.innerWidth,clippedSelectors:a.clipped,minTouchBoxPx:a.minTouchBoxPx},problems);
   } finally{ await close(); }
 }
-for (const [navId,path] of [['nav-tty','./tty/'],['nav-punch','./punch/']]) {
+// Room navigation: trusted tap AND keyboard (focus + Enter) per destination.
+for (const [navId,path,mode] of [['nav-tty','./tty/','tap'],['nav-punch','./punch/','tap'],['nav-tty','./tty/','keys'],['nav-punch','./punch/','keys']]) {
   const {cdp,problems,close}=await openPage(port,{width:320,height:640,dpr:2,mobile:true});
   try{ await navigate(cdp,'blockcraft-gb'); await sleep(1200);
-    await tapElement(cdp,'#'+navId); await sleep(1200);
+    if(mode==='tap'){ await tapElement(cdp,'#'+navId); }
+    else { await cdp.eval(`document.getElementById('${navId}').focus()`); await sleep(150);
+      await keyEvent(cdp,'Enter','Enter',13,{text:'\r'}); }
+    await sleep(1200);
     const url=await cdp.eval('location.pathname'); const title=await cdp.eval('document.title');
-    if(!url.endsWith(path.replace('./',''))) problems.push(`${navId} navigated to ${url}, expected ${path}`);
-    if(!title) problems.push(`${navId} destination has no title`);
-    await shot(cdp,outDir,'mobile-320-'+navId);
-    record('mobile-320-room-'+navId,{width:320,height:640},'blockcraft-gb',{},problems);
+    if(!url.endsWith(path.replace('./',''))) problems.push(`${navId} (${mode}) navigated to ${url}, expected ${path}`);
+    if(!title) problems.push(`${navId} (${mode}) destination has no title`);
+    await shot(cdp,outDir,`mobile-320-${navId}-${mode}`);
+    record(`mobile-320-room-${navId}-${mode}`,{width:320,height:640},'blockcraft-gb',{},problems);
   } finally{ await close(); }
 }
 
