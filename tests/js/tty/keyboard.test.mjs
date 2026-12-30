@@ -506,6 +506,15 @@ test("keyForEvent physical and punctuation", () => {
   assert.equal(keyForEvent({code:'Minus', key:'-'}), '-'); assert.equal(keyForEvent({code:'BracketLeft', key:'['}), '[');
   assert.equal(keyForEvent({code:'Backslash', key:'\\'}), '\\'); assert.equal(keyForEvent({code:'BracketRight', key:']'}), ']');
   assert.equal(keyForEvent({code:'Quote', key:"'"}), null); assert.equal(keyForEvent({code:'Tab'}), null);
+  assert.equal(keyForEvent({code:'Semicolon', key:':'}), ':');
+  assert.equal(keyForEvent({code:'Quote', key:':'}), ':');
+  assert.equal(keyForEvent({code:'Semicolon', key:'+'}), ';');
+  assert.equal(keyForEvent({code:'Comma', key:'<'}), ',');
+  assert.equal(keyForEvent({code:'Digit1', key:'!'}), '1');
+  assert.equal(keyForEvent({code:'KeyA', key:'a'}), 'A');
+  assert.equal(keyForEvent({code:'Unidentified', key:'_'}), '_');
+  assert.equal(keyForEvent({code:'Unidentified', key:'^'}), '^');
+  assert.equal(keyForEvent({code:'Unidentified', key:'@'}), '@');
   assert.equal(keyForEvent({}), null); assert.equal(keyForEvent(null), null);
 });
 test("keyState down/disabled", () => {

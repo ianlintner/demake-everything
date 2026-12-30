@@ -44,8 +44,9 @@ function setMode(mode) {
   const wasOff = keyboard.state().switchMode === 'off';
   if (mode === 'off' && !wasOff) offSince = performance.now();
   if (mode !== 'off' && wasOff && offSince !== null) { accumulatedOff += performance.now() - offSince; offSince = null; }
-  if (mode === 'off') station.stopTape();
+  if (mode === 'off') { cancelPending(); clearHolds(); station.stopTape(); }
   keyboard.setSwitch(mode);
+  owners.clear(); suppressNextClick.clear(); pointerDownIds.clear();
   sync(); kick();
 }
 
@@ -83,21 +84,31 @@ function sync() {
 const held = () => keyboard.state().switchMode === 'off' || station.blocked() || station.faults.stopped() !== null;
 function work() { return station.active() || keyboard.active(); }
 // Frame loop: runs only while characters are waiting and not held.
-let looping = false;
+// Exactly one pending frame at a time: schedule() is the only requester and
+// cancelPending() (on OFF / clearHolds) removes a pending callback.
+let frameId = null;
+function schedule() {
+  if (frameId !== null || keyboard.state().switchMode === 'off') return;
+  frameId = requestAnimationFrame(loop);
+}
+function cancelPending() {
+  if (frameId !== null) cancelAnimationFrame(frameId);
+  frameId = null;
+}
 function loop() {
-  if (keyboard.state().switchMode === 'off') { looping = false; return; }
+  frameId = null;
+  if (keyboard.state().switchMode === 'off') return;
   station.tick();
   if (!held()) keyboard.step();
   sync();
-  if (work() && !held() && !looping) { looping = true; requestAnimationFrame(loop); }
-  else if (work() && !held()) requestAnimationFrame(loop); else looping = false;
+  if (work() && !held()) schedule();
 }
 function kick() {
-  if (keyboard.state().switchMode === 'off') { sync(); looping = false; return; }
+  if (keyboard.state().switchMode === 'off') { sync(); return; }
   station.tick();
   if (!held()) keyboard.step();
   sync();
-  if (work() && !held() && !looping) { looping = true; requestAnimationFrame(loop); }
+  if (work() && !held()) schedule();
 }
 function send(text) { if (keyboard.state().switchMode === 'off') return; station.type(text); kick(); }
 
@@ -107,7 +118,10 @@ function routeKeysText(data) {
   for (const ch of data) {
     let code = ch.codePointAt(0);
     if (code >= 97 && code <= 122) code -= 32;
-    if (code < 0 || code > 0xff) continue;
+    // Text input accepts only period-printable bytes (0x20..0x5f). Anything
+    // else (controls, DEL, parity-tagged bytes, non-ASCII) is ignored here
+    // rather than masked into machine input.
+    if (code < 0x20 || code > 0x5f) continue;
     keyboard.routeByte(code);
   }
   kick();
@@ -123,22 +137,32 @@ keys.addEventListener('keydown', (e) => {
 // Period keyboard: build rows, pointer and physical handling.
 const keyButtons = new Map();
 const kbRoot = $('tty-keyboard');
+function keyLabel(id) {
+  if (id === '_') return '_';
+  if (id === '\\') return '\\';
+  return id.replaceAll('_', ' ');
+}
+function keyAria(id) {
+  return keyLabel(id).replaceAll('_', 'underscore');
+}
 for (const row of keyRows()) {
   const rowEl = document.createElement('div'); rowEl.className = 'tty-key-row';
   for (const id of row) {
     const btn = document.createElement('button');
     btn.type = 'button'; btn.className = 'tty-key'; btn.dataset.ttyKey = id;
-    btn.textContent = id.replaceAll('_', ' '); btn.setAttribute('aria-label', id.replaceAll('_', ' '));
+    btn.textContent = keyLabel(id); btn.setAttribute('aria-label', keyAria(id));
     keyButtons.set(id, btn); rowEl.append(btn);
   }
   kbRoot.append(rowEl);
 }
-const owners = new Map(); // ownerKey -> keyId
-let pointerPress = false;
+const owners = new Map(); // ownerKey -> keyId (coalesced: many owners may hold one key)
+const suppressNextClick = new Set(); // key ids with a pointer-driven click pending
+const pointerDownIds = new Set(); // pointerIds currently down on a key
 function pressOwner(ownerKey, id) {
-  if (owners.has(ownerKey) || keyboard.state().switchMode === 'off') { owners.set(ownerKey, id); return; }
-  if ([...owners.values()].includes(id) && !['SHIFT','CTRL','REPT'].includes(id)) return;
+  if (owners.has(ownerKey)) return;
+  const alreadyHeld = [...owners.values()].includes(id);
   owners.set(ownerKey, id);
+  if (alreadyHeld) return; // coalesce: second owner does not re-press
   if (keyboard.pressKey(id)) { btnFollow(id); sync(); kick(); }
 }
 function releaseOwner(ownerKey) {
@@ -150,16 +174,25 @@ function btnFollow(id) { keyButtons.get(id)?.scrollIntoView({ inline: 'nearest',
 for (const [id, btn] of keyButtons) {
   btn.addEventListener('pointerdown', (e) => {
     if (e.button !== undefined && e.button !== 0) return;
-    pointerPress = true;
+    pointerDownIds.add(e.pointerId);
     try { btn.setPointerCapture(e.pointerId); } catch { /* capture is best-effort */ }
     btn.focus(); pressOwner(`pointer:${e.pointerId}`, id);
   });
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    btn.addEventListener(type, (e) => { releaseOwner(`pointer:${e.pointerId}`); });
+  btn.addEventListener('pointerup', (e) => {
+    if (!pointerDownIds.has(e.pointerId)) return;
+    pointerDownIds.delete(e.pointerId);
+    suppressNextClick.add(id); // suppress only the click this pointer press generates
+    releaseOwner(`pointer:${e.pointerId}`);
+  });
+  for (const type of ['pointercancel', 'lostpointercapture']) {
+    btn.addEventListener(type, (e) => {
+      pointerDownIds.delete(e.pointerId);
+      suppressNextClick.delete(id); // cancelled press must not swallow a later activation
+      releaseOwner(`pointer:${e.pointerId}`);
+    });
   }
   btn.addEventListener('click', () => {
-    if (pointerPress) { pointerPress = false; return; }
-    // Keyboard / assistive activation: press and release.
+    if (suppressNextClick.has(id)) { suppressNextClick.delete(id); return; }
     pressOwner(`click:${id}`, id); releaseOwner(`click:${id}`);
   });
 }
@@ -171,21 +204,26 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'F5' || e.key === 'F12') return;
   if (e.ctrlKey && typeof e.key === 'string' && e.key.toLowerCase() === 'r') return;
   const target = e.target;
+  // Physical-key handling is scoped to the keyboard surface: either the
+  // focus target itself or a key button inside #tty-keyboard.
+  const inKeyboard = target === $('tty-keyboard-target') || (kbRoot && kbRoot.contains(target));
+  if (!inKeyboard) return;
   if (isEditable(target)) return;
   if (target && target.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return;
-  if (target && target.tagName === 'INPUT' && target.type === 'radio') return;
   const id = keyForEvent(e);
   if (!id) return;
   e.preventDefault();
   pressOwner(`key:${e.code}`, id);
 });
 window.addEventListener('keyup', (e) => {
-  const id = keyForEvent(e);
-  if (!id) return;
+  // Release by recorded owner (e.code), never re-derive the id: a shifted
+  // key value on keyup must not release a different (or no) key.
   releaseOwner(`key:${e.code}`);
-  if (![...owners.values()].includes(id)) sync();
 });
-function clearHolds() { owners.clear(); keyboard.releaseAll(); sync(); }
+function clearHolds() {
+  owners.clear(); suppressNextClick.clear(); pointerDownIds.clear();
+  keyboard.releaseAll(); cancelPending(); sync();
+}
 window.addEventListener('blur', clearHolds);
 document.addEventListener('visibilitychange', () => { if (document.hidden) clearHolds(); });
 for (const radio of document.querySelectorAll('input[name="tty-mode"]')) {

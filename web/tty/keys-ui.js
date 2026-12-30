@@ -19,17 +19,17 @@ const PUNCT_BY_CODE = {
   BracketLeft: '[', Backslash: '\\', BracketRight: ']',
 };
 
+const PUNCT_IDS = new Set([';', ',', '.', '/', '-', '[', '\\', ']', ':', '@', '^', '_']);
 export function keyForEvent(event) {
   if (!event || typeof event.code !== 'string') return null;
   const { code, key } = event;
+  // A recognized punctuation value wins over the physical code, so shifted
+  // layouts (e.g. Semicolon with key ':') resolve to the printed glyph.
+  if (typeof key === 'string' && key.length === 1 && PUNCT_IDS.has(key)) return key;
   if (/^Digit[0-9]$/.test(code)) return code.slice(5);
   if (/^Key[A-Z]$/.test(code)) return code.slice(3);
   if (Object.hasOwn(FIXED, code)) return FIXED[code];
-  if (Object.hasOwn(PUNCT_BY_CODE, code)) {
-    // Prefer the key when it is the expected unshifted character; otherwise use the code mapping.
-    return typeof key === 'string' && key.length === 1 ? PUNCT_BY_CODE[code] : PUNCT_BY_CODE[code];
-  }
-  if (typeof key === 'string' && key.length === 1 && '@^_'.includes(key)) return key;
+  if (Object.hasOwn(PUNCT_BY_CODE, code)) return PUNCT_BY_CODE[code];
   return null;
 }
 
