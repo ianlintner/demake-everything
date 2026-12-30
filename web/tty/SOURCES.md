@@ -70,12 +70,14 @@ this cut's own reading and say so.
   key is latched is ignored until the first key is released. Not verified in this cut: the article
   does not describe the interlock mechanism; the lockout is this project's model of the mechanical
   key interlock, with SHIFT, CTRL and REPT treated as non-locking modifiers.
-- LINE / OFF / LOCAL switch: the machine has a switch with LINE, OFF and LOCAL positions.
-  Not verified: the article fetched for this cut did not substantiate the rotary
-  positions or their exact behaviour; this project's convention is OFF suppresses
-  all keyboard output, LOCAL routes bytes to the local printer only
-  and LINE routes bytes to the line, with an optional loopback echo to the local printer.
-- HERE IS answerback: the HERE IS key is modelled as transmitting a fixed
-  identification string. Not verified: the article fetched for this cut did not
-  substantiate the HERE IS function; the default answerback text
-  `"DMK-ASR33"` followed by CR LF is this project's own identification, not a manufacturer string.
+- LINE / OFF / LOCAL switch: this project's convention is OFF suppresses all keyboard output,
+  LOCAL routes bytes to the local printer only, and LINE routes bytes to the line with an optional
+  loopback echo to the local printer. Not verified in this cut: the article fetched for this cut did
+  not substantiate the rotary switch positions or their exact behaviour; the names and routing
+  semantics are this project's own model.
+- HERE IS answerback: modelled as transmitting a fixed identification string. Not verified in this
+  cut: the article fetched for this cut did not substantiate the HERE IS function; `"DMK-ASR33"` followed
+  by CR LF is this project's own identification, not a manufacturer string.
+- Reentrant delivery: a callback that calls `step()` while a delivery frame is active (from `pressKey`,
+  `routeByte`, or `step` sinks) is a no-op returning `0`; it delivers no byte and does not reuse a due slot.
+  Not verified in this cut: this is the project's own reentrancy rule.

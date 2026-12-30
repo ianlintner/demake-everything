@@ -160,7 +160,12 @@ export function createKeyboard(options = {}) {
       onCoreEvent({ type: "key", code: "HERE_IS" });
       // routeByte itself checks the live switch; a callback that switched
       // OFF has already cancelled the queue above.
-      routeByte(bytes[0]);
+      inStep = true;
+      try {
+        routeByte(bytes[0]);
+      } finally {
+        inStep = false;
+      }
       return true;
     }
     const byte = keyByte(id, { shift: modifiers.shift, ctrl: modifiers.ctrl });
@@ -168,7 +173,13 @@ export function createKeyboard(options = {}) {
     latchedKey = id;
     latchedByte = byte;
     onCoreEvent({ type: "key", code: id });
-    routeByte(byte);
+    // Hold the delivery frame so a sink calling step() reentrantly is a no-op.
+    inStep = true;
+    try {
+      routeByte(byte);
+    } finally {
+      inStep = false;
+    }
     if (latchedKey === id && latchedByte === byte) armRepeatIfNeeded();
     return true;
   }
@@ -226,6 +237,8 @@ export function createKeyboard(options = {}) {
   }
 
   function step() {
+    // Reentrant calls (a sink calling step() while this frame is delivering)
+    // are a no-op: return 0 and deliver nothing. Only one byte per frame.
     if (inStep) return 0;
     inStep = true;
     try {

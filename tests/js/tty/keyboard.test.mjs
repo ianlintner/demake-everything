@@ -381,3 +381,37 @@ test("reentrant callbacks cannot bypass interlock, switch cancel, or pacing", ()
   });
   kb4.pressKey("HERE_IS"); now4 = 100; assert.equal(kb4.step(), 1); assert.equal(nested, 0);
 });
+
+test("reentrant step() is a documented no-op: nested step returns 0 and delivers no byte", () => {
+  // Instant REPT: sink calls step(); nested must not deliver an extra byte.
+  let nested = -1;
+  const seen = [];
+  const kb = createKeyboard({
+    nowMs: () => 0,
+    onLocalByte: (b) => { seen.push(b); nested = kb.step(); },
+    onLineByte: () => {}, onBreak: () => {}, onCoreEvent: () => {},
+  });
+  kb.setSpeed("instant");
+  kb.pressKey("REPT"); kb.pressKey("A"); // press delivers one byte; sink calls step()
+  assert.equal(seen.length, 1);
+  assert.equal(nested, 0);
+  // Nested instant REPT inside a plain press sink: outer step delivers 1, nested 0.
+  let outer = kb.step();
+  assert.equal(outer, 1);
+  assert.equal(nested, 0);
+  assert.equal(seen.length, 2);
+});
+
+test("reentrant step() nested from a paced answerback sink delivers no extra byte", () => {
+  let nested = -1;
+  const seen = [];
+  const kb = createKeyboard({
+    nowMs: () => 0,
+    onLocalByte: (b) => { seen.push(b); nested = kb.step(); },
+    onLineByte: () => {}, onBreak: () => {}, onCoreEvent: () => {},
+    answerback: "AB",
+  });
+  kb.pressKey("HERE_IS"); // first byte
+  assert.equal(nested, 0);
+  assert.equal(seen.length, 1);
+});
