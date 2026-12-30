@@ -6,7 +6,7 @@ import { ROLL_LINES } from './faults.js';
 import { createRibbon } from './ink.js';
 import { createRoom, VISIBLE_LINES } from './room.js';
 import { createKeyboard } from './keyboard.js';
-import { keyRows, keyForEvent, keyState } from './keys-ui.js';
+import { keyRows, keyForEvent, keyState, createKeyOwners } from './keys-ui.js';
 
 const $ = (id) => document.getElementById(id);
 const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -46,7 +46,7 @@ function setMode(mode) {
   if (mode !== 'off' && wasOff && offSince !== null) { accumulatedOff += performance.now() - offSince; offSince = null; }
   if (mode === 'off') { cancelPending(); clearHolds(); station.stopTape(); }
   keyboard.setSwitch(mode);
-  owners.clear(); suppressNextClick.clear(); pointerDownIds.clear();
+  clearHolds();
   sync(); kick();
 }
 
@@ -155,42 +155,43 @@ for (const row of keyRows()) {
   }
   kbRoot.append(rowEl);
 }
-const owners = new Map(); // ownerKey -> keyId (coalesced: many owners may hold one key)
+const owners = createKeyOwners({ pressKey: (id) => keyboard.pressKey(id), releaseKey: (id) => keyboard.releaseKey(id) });
 const suppressNextClick = new Set(); // key ids with a pointer-driven click pending
-const pointerDownIds = new Set(); // pointerIds currently down on a key
+const pointerDowns = new Set(); // `${pointerId}:${id}` presses currently down
 function pressOwner(ownerKey, id) {
-  if (owners.has(ownerKey)) return;
-  const alreadyHeld = [...owners.values()].includes(id);
-  owners.set(ownerKey, id);
-  if (alreadyHeld) return; // coalesce: second owner does not re-press
-  if (keyboard.pressKey(id)) { btnFollow(id); sync(); kick(); }
+  const result = owners.press(ownerKey, id);
+  if (result === 'first') { btnFollow(id); sync(); kick(); }
+  else if (result === 'coalesced') sync();
 }
 function releaseOwner(ownerKey) {
-  if (!owners.has(ownerKey)) return;
-  const id = owners.get(ownerKey); owners.delete(ownerKey);
-  if (![...owners.values()].includes(id)) { keyboard.releaseKey(id); sync(); }
+  if (owners.release(ownerKey) !== null) sync();
 }
 function btnFollow(id) { keyButtons.get(id)?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }
 for (const [id, btn] of keyButtons) {
   btn.addEventListener('pointerdown', (e) => {
     if (e.button !== undefined && e.button !== 0) return;
-    pointerDownIds.add(e.pointerId);
+    pointerDowns.add(`${e.pointerId}:${id}`);
     try { btn.setPointerCapture(e.pointerId); } catch { /* capture is best-effort */ }
-    btn.focus(); pressOwner(`pointer:${e.pointerId}`, id);
+    btn.focus(); pressOwner(`pointer:${e.pointerId}:${id}`, id);
   });
   btn.addEventListener('pointerup', (e) => {
-    if (!pointerDownIds.has(e.pointerId)) return;
-    pointerDownIds.delete(e.pointerId);
+    const key = `${e.pointerId}:${id}`;
+    if (!pointerDowns.has(key)) return;
+    pointerDowns.delete(key);
     suppressNextClick.add(id); // suppress only the click this pointer press generates
-    releaseOwner(`pointer:${e.pointerId}`);
+    releaseOwner(`pointer:${e.pointerId}:${id}`);
   });
-  for (const type of ['pointercancel', 'lostpointercapture']) {
-    btn.addEventListener(type, (e) => {
-      pointerDownIds.delete(e.pointerId);
-      suppressNextClick.delete(id); // cancelled press must not swallow a later activation
-      releaseOwner(`pointer:${e.pointerId}`);
-    });
-  }
+  btn.addEventListener('pointercancel', (e) => {
+    pointerDowns.delete(`${e.pointerId}:${id}`);
+    suppressNextClick.delete(id); // cancelled press must not swallow a later activation
+    releaseOwner(`pointer:${e.pointerId}:${id}`);
+  });
+  btn.addEventListener('lostpointercapture', (e) => {
+    // May fire after pointerup: keep suppressNextClick so the pending click
+    // is still suppressed; only release the hold.
+    pointerDowns.delete(`${e.pointerId}:${id}`);
+    releaseOwner(`pointer:${e.pointerId}:${id}`);
+  });
   btn.addEventListener('click', () => {
     if (suppressNextClick.has(id)) { suppressNextClick.delete(id); return; }
     pressOwner(`click:${id}`, id); releaseOwner(`click:${id}`);
@@ -221,8 +222,8 @@ window.addEventListener('keyup', (e) => {
   releaseOwner(`key:${e.code}`);
 });
 function clearHolds() {
-  owners.clear(); suppressNextClick.clear(); pointerDownIds.clear();
-  keyboard.releaseAll(); cancelPending(); sync();
+  owners.clear(); suppressNextClick.clear(); pointerDowns.clear();
+  cancelPending(); sync();
 }
 window.addEventListener('blur', clearHolds);
 document.addEventListener('visibilitychange', () => { if (document.hidden) clearHolds(); });

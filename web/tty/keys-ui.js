@@ -19,18 +19,50 @@ const PUNCT_BY_CODE = {
   BracketLeft: '[', Backslash: '\\', BracketRight: ']',
 };
 
+// Digit/letter/FIXED codes win over event.key: Shift+6 ('^') is digit 6,
+// not '^'. For punctuation codes and unrecognised codes, a recognised
+// punctuation event.key (e.g. Semicolon with ':') wins; otherwise the
+// unshifted physical code mapping is used (e.g. Semicolon with '+' -> ';').
 const PUNCT_IDS = new Set([';', ',', '.', '/', '-', '[', '\\', ']', ':', '@', '^', '_']);
 export function keyForEvent(event) {
   if (!event || typeof event.code !== 'string') return null;
   const { code, key } = event;
-  // A recognized punctuation value wins over the physical code, so shifted
-  // layouts (e.g. Semicolon with key ':') resolve to the printed glyph.
-  if (typeof key === 'string' && key.length === 1 && PUNCT_IDS.has(key)) return key;
+  if (Object.hasOwn(FIXED, code)) return FIXED[code];
+  if (Object.hasOwn(PUNCT_BY_CODE, code)) {
+    return typeof key === 'string' && key.length === 1 && PUNCT_IDS.has(key) ? key : PUNCT_BY_CODE[code];
+  }
   if (/^Digit[0-9]$/.test(code)) return code.slice(5);
   if (/^Key[A-Z]$/.test(code)) return code.slice(3);
-  if (Object.hasOwn(FIXED, code)) return FIXED[code];
-  if (Object.hasOwn(PUNCT_BY_CODE, code)) return PUNCT_BY_CODE[code];
+  if (typeof key === 'string' && key.length === 1 && PUNCT_IDS.has(key)) return key;
   return null;
+}
+
+// Pure owner bookkeeping for coalesced key holds. An owner is recorded
+// only when the underlying press succeeds (or the key is already held by
+// another owner), so a rejected press leaves no dangling owner and a
+// release only releases the core key once its last owner goes away.
+export function createKeyOwners({ pressKey, releaseKey }) {
+  const byOwner = new Map();
+  const press = (ownerKey, id) => {
+    if (byOwner.has(ownerKey)) return null;
+    if ([...byOwner.values()].includes(id)) { byOwner.set(ownerKey, id); return 'coalesced'; }
+    if (!pressKey(id)) return null;
+    byOwner.set(ownerKey, id);
+    return 'first';
+  };
+  const release = (ownerKey) => {
+    if (!byOwner.has(ownerKey)) return null;
+    const id = byOwner.get(ownerKey);
+    byOwner.delete(ownerKey);
+    if (![...byOwner.values()].includes(id)) { releaseKey(id); return id; }
+    return null;
+  };
+  const clear = () => {
+    const ids = [...new Set(byOwner.values())];
+    byOwner.clear();
+    for (const id of ids) releaseKey(id);
+  };
+  return { press, release, clear, has: (ownerKey) => byOwner.has(ownerKey), size: () => byOwner.size };
 }
 
 const MODIFIER_FLAG = { SHIFT: 'shift', CTRL: 'ctrl', REPT: 'rept' };

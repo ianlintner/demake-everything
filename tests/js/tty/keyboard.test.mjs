@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_ANSWERBACK, keyByte, createKeyboard } from "../../../web/tty/keyboard.js";
-import { keyRows, keyForEvent, keyState } from "../../../web/tty/keys-ui.js";
+import { keyRows, keyForEvent, keyState, createKeyOwners } from "../../../web/tty/keys-ui.js";
 
 const CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789,./:;-@[]\\^_";
 
@@ -515,7 +515,32 @@ test("keyForEvent physical and punctuation", () => {
   assert.equal(keyForEvent({code:'Unidentified', key:'_'}), '_');
   assert.equal(keyForEvent({code:'Unidentified', key:'^'}), '^');
   assert.equal(keyForEvent({code:'Unidentified', key:'@'}), '@');
+  assert.equal(keyForEvent({code:'Digit6', key:'^'}), '6');
+  assert.equal(keyForEvent({code:'Digit2', key:'@'}), '2');
+  assert.equal(keyForEvent({code:'Minus', key:'_'}), '_');
+  assert.equal(keyForEvent({code:'BracketLeft', key:'{'}), '[');
+  assert.equal(keyForEvent({code:'NumpadDivide', key:'/'}), '/');
+  assert.equal(keyForEvent({code:'NumpadAdd', key:'+'}), null);
   assert.equal(keyForEvent({}), null); assert.equal(keyForEvent(null), null);
+});
+test("createKeyOwners coalesces and does not record rejected presses", () => {
+  const pressed = []; const released = [];
+  const owners = createKeyOwners({
+    pressKey: (id) => { if (id === 'B') return false; pressed.push(id); return true; },
+    releaseKey: (id) => { released.push(id); return true; },
+  });
+  assert.equal(owners.press('key:KeyA', 'A'), 'first');
+  assert.equal(owners.press('pointer:1:A', 'A'), 'coalesced');
+  assert.deepEqual(pressed, ['A']);
+  assert.equal(owners.release('key:KeyA'), null); // second owner still holds
+  assert.deepEqual(released, []);
+  assert.equal(owners.release('pointer:1:A'), 'A');
+  assert.deepEqual(released, ['A']);
+  assert.equal(owners.press('key:KeyB', 'B'), null); // rejected: no owner recorded
+  assert.equal(owners.size(), 0);
+  assert.equal(owners.release('key:KeyB'), null);
+  owners.press('key:ShiftLeft', 'SHIFT'); owners.press('key:KeyA', 'A');
+  owners.clear(); assert.deepEqual(released.slice(-2), ['SHIFT', 'A']); assert.equal(owners.size(), 0);
 });
 test("keyState down/disabled", () => {
   const snap = { switchMode:'local', latchedKey:'A', modifiers:{shift:true,ctrl:false,rept:false} };
