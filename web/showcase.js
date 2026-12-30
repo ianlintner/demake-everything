@@ -70,6 +70,9 @@
   const btnTheater = document.getElementById("btn-theater");
   const btnCrt = document.getElementById("btn-crt");
   const btnTouchPad = document.getElementById("btn-touch-pad");
+  const consoleCol = document.querySelector(".console-column");
+  const btnKeysHelp = document.getElementById("btn-keys-help");
+  let keysOpen = false;
 
   let crtEnabled = true;
 
@@ -388,7 +391,7 @@
     document.querySelectorAll(".gb-only").forEach((el) => el.classList.toggle("hidden", !isBinjgb));
     btnPalette.classList.toggle("hidden", !isBinjgb || cgbMode);
     document.querySelectorAll(".snes-only").forEach((el) => el.classList.toggle("hidden", !isSnes));
-    for (const el of [btnAudio, btnPause, btnReset, btnZoom, btnTheater]) el.classList.toggle("hidden", isNone);
+    for (const el of [btnAudio, btnPause, btnReset, btnZoom, btnTheater, btnKeysHelp]) el.classList.toggle("hidden", isNone);
     if (!policy.allow_zoom || (typeof zoomPref === "number" && zoomPref > policy.max_integer_scale)) zoomPref = "auto";
     syncZoomButton(policy);
     syncTheater();
@@ -798,6 +801,22 @@
     surface.addEventListener("blur", releaseAllInputs);
   }
   window.addEventListener("keydown", (ev) => {
+    // Escape clears the hub wiki search whenever its results are open,
+    // whether or not the input still holds focus.
+    if (ev.code === "Escape") {
+      const searchInput = document.getElementById("hub-wiki-search-input");
+      const resultsEl = document.getElementById("hub-wiki-search-results");
+      if (searchInput && resultsEl && resultsEl.children.length) {
+        searchInput.value = "";
+        searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+        if (document.activeElement === searchInput) searchInput.blur();
+        // A focused game canvas must release its held inputs on Escape too:
+        // clearing the search must not swallow the input release.
+        const active = document.activeElement;
+        if (active === canvas || active === snesCanvas) { active.blur(); releaseAllInputs(); }
+        return;
+      }
+    }
     if (inExcludedControl(ev)) return;
     if (ev.code === "Escape") {
       const active = document.activeElement;
@@ -907,6 +926,13 @@
     snesStage.dataset.crt = crtEnabled ? "subtle" : "off";
     btnCrt.textContent = crtEnabled ? "CRT: Subtle" : "CRT: Off";
     btnCrt.setAttribute("aria-pressed", String(crtEnabled));
+  });
+
+  if (btnKeysHelp) btnKeysHelp.addEventListener("click", () => {
+    if (playerMode === "none") return;
+    keysOpen = !keysOpen;
+    consoleCol.dataset.keysOpen = String(keysOpen);
+    btnKeysHelp.setAttribute("aria-expanded", String(keysOpen));
   });
 
   if (btnTouchPad) btnTouchPad.addEventListener("click", () => {

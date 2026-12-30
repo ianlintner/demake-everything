@@ -28,13 +28,15 @@
   box-sizing: border-box;
 }
 
+html, body { overflow-x: clip; min-height: 100dvh; }
+
 body {
   margin: 0;
   background: radial-gradient(circle at top left, #151b23 0%, var(--bg) 55%);
   color: var(--text);
   font-family: var(--sans);
   line-height: 1.45;
-  min-height: 100vh;
+  min-height: 100dvh;
 }
 
 a {
@@ -287,33 +289,25 @@ a:hover {
   align-items: start;
 }
 
+.keys-help-toggle { display: none; }
+@media (max-width: 920px), (pointer: coarse) {
+  .keys-help-toggle { display: inline-flex; }
+  .console-column:not([data-keys-open="true"]) .kbd-bar,
+  .console-column:not([data-keys-open="true"]) .snes-keys { display: none; }
+}
+/* Above phones the wiki results must stay in-flow so they never cover room links. */
+@media (min-width: 641px) {
+  #hub-wiki-search ul:not(:empty) { position: static; flex-basis: 100%; max-height: min(340px, 32dvh); }
+}
+@media (min-width: 641px) and (max-width: 920px) {
+  .topbar-actions .btn { display: inline-flex; align-items: center; min-height: 44px; }
+}
 @media (max-width: 920px) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .console-column, .inspector-column, .card { min-width: 0; max-width: 100%; }
 }
 
-@media (max-width: 640px) {
-  .app-shell { padding: 8px; gap: 12px; width: 100%; max-width: 100%; }
-  .showcase-header { flex-wrap: wrap; gap: 10px; }
-  .showcase-header h1 { min-width: 0; overflow-wrap: anywhere; }
-  .tube-tv-top { flex-wrap: wrap; gap: 8px; }
-  .topbar-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; }
-  .topbar-actions .btn { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: break-word; word-break: normal; min-height: 44px; display: flex; align-items: center; justify-content: center; }
-  #nav-tty, #nav-punch { white-space: normal; overflow-wrap: break-word; word-break: normal; }
-  [data-wiki-search] { min-width: 0; max-width: 100%; }
-  #hub-wiki-search input { width: 100%; max-width: 100%; }
-  #hub-wiki-search ul { position: static; min-width: 0; max-width: 100%; }
-  .emu-toolbar { flex-wrap: wrap; gap: 6px; }
-  .emu-toolbar .tool-btn { min-height: 44px; }
-  .card { padding: 12px; }
-  .bezel-body { padding: 8px; }
-  .inspector-tabs { flex-wrap: wrap; }
-  .inspector-tabs .tab { flex: 1 1 auto; min-width: 0; }
-}
 
-@media (max-width: 359px) {
-  .topbar-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 
 /* Authentic Game Boy DMG-01 Console Shell */
 .console-column {
@@ -777,6 +771,7 @@ kbd {
 
 .inspector-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   border-bottom: 1px solid var(--border);
   margin-bottom: 14px;
@@ -1096,6 +1091,40 @@ kbd {
 }
 .snes-note { margin: 10px 0 0; font-size: 0.7rem; color: #4e4a66; line-height: 1.4; }
 .snes-note a { color: #4a3f8f; }
+
+@media (max-width: 640px) {
+  .app-shell { padding: calc(10px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); gap: 12px; width: 100%; max-width: 100%; }
+  .showcase-header { flex-wrap: wrap; gap: 10px; }
+  .showcase-header h1 { min-width: 0; overflow-wrap: anywhere; }
+  .tube-tv-top { flex-wrap: wrap; gap: 8px; }
+  .topbar-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; }
+  .topbar-actions .btn { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: break-word; word-break: normal; min-height: 44px; display: flex; align-items: center; justify-content: center; }
+  #nav-tty, #nav-punch { white-space: normal; overflow-wrap: break-word; word-break: normal; }
+  [data-wiki-search] { min-width: 0; max-width: 100%; }
+  #hub-wiki-search input { width: 100%; max-width: 100%; }
+  #hub-wiki-search ul { position: static; min-width: 0; max-width: 100%; }
+  .emu-toolbar { flex-wrap: wrap; gap: 6px; }
+  .emu-toolbar .tool-btn { min-height: 44px; }
+  .card { padding: 12px; }
+  .tab-btn { padding: 7px 9px; font-size: 12px; }
+  .ctrl-table { display: block; overflow-x: auto; max-width: 100%; }
+  .bezel-body { padding: 8px; }
+  .inspector-tabs { flex-wrap: wrap; }
+  .inspector-tabs .tab { flex: 1 1 auto; min-width: 0; }
+  .dmg-shell { padding: 10px 10px 16px; }
+  .dmg-bezel { padding: 8px 8px 12px; }
+  .bezel-body { grid-template-columns: 28px minmax(0, 1fr); gap: 6px; }
+  .dmg-controls { padding: 4px 0 10px; gap: 6px; }
+  .ab-cluster { gap: 10px; padding: 8px 10px; transform: rotate(-14deg); }
+  .tube-tv-cabinet { padding: 8px; }
+  .tube-tv-bezel { padding: 6px; }
+  .tube-tv-screen { border-width: 3px; }
+  #snes-touch-pad { padding: 10px 8px; border: 1px solid #353846; }
+}
+
+@media (max-width: 359px) {
+  .topbar-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 /* Generated wiki and printable help cards (G3) */
 .wiki-main {

@@ -361,6 +361,22 @@ class TestHeadlessVerify(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
+    def test_mobile_and_tv_verify_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp) / "site"
+            build_web_showcase(site)
+            res = subprocess.run(
+                ["node", str(REPO_ROOT / "tools" / "verify_web_mobile.mjs"), "--site", str(site),
+                 "--out", str(Path(tmp) / "shots"), "--chromium", CHROMIUM],
+                capture_output=True, text=True, timeout=900,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            report = json.loads((Path(tmp) / "shots" / "mobile-report.json").read_text(encoding="utf-8"))
+            self.assertIs(report["ok"], True)
+            self.assertTrue(report["scenarios"], "mobile report has no scenarios")
+            for scenario in report["scenarios"]:
+                self.assertEqual(scenario["problems"], [], scenario)
+
     def test_wiki_headless(self) -> None:
         from tests.test_helpcards import mixed_controls_fixture
 
