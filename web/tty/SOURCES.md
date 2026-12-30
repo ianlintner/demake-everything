@@ -70,11 +70,12 @@ this cut's own reading and say so.
   key is latched is ignored until the first key is released. Not verified in this cut: the article
   does not describe the interlock mechanism; the lockout is this project's model of the mechanical
   key interlock, with SHIFT, CTRL and REPT treated as non-locking modifiers.
-- LINE / OFF / LOCAL switch: the machine has a rotary switch with LINE, OFF and LOCAL positions.
-  Read: the article names the switch positions for the Model 33 (local operation, line operation
-  and off). Not verified: the exact switching behaviour of a particular unit; this project's
-  convention is OFF suppresses all keyboard output, LOCAL routes bytes to the local printer only
+- LINE / OFF / LOCAL switch: the machine has a switch with LINE, OFF and LOCAL positions.
+  Not verified: the article fetched for this cut did not substantiate the rotary
+  positions or their exact behaviour; this project's convention is OFF suppresses
+  all keyboard output, LOCAL routes bytes to the local printer only
   and LINE routes bytes to the line, with an optional loopback echo to the local printer.
-- HERE IS answerback: the HERE IS key causes the machine to transmit a fixed identification string.
-  Read: the article mentions the HERE IS function. Not verified: the default answerback text
+- HERE IS answerback: the HERE IS key is modelled as transmitting a fixed
+  identification string. Not verified: the article fetched for this cut did not
+  substantiate the HERE IS function; the default answerback text
   `"DMK-ASR33"` followed by CR LF is this project's own identification, not a manufacturer string.

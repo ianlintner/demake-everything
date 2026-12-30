@@ -267,3 +267,117 @@ test("active idle initially and with latch but no REPT", () => {
   assert.equal(kb.active(), false);
   kb.pressKey("A"); assert.equal(kb.active(), false);
 });
+
+test("releaseKey(null/undefined) returns false in all modes", () => {
+  const { kb } = makeKeyboard();
+  for (const mode of ["local", "line", "off"]) {
+    kb.setSwitch(mode);
+    assert.equal(kb.releaseKey(null), false, mode);
+    assert.equal(kb.releaseKey(undefined), false, mode);
+  }
+});
+
+test("REPT deadline preserved when SHIFT/CTRL pressed while held (both orders)", () => {
+  for (const mod of ["SHIFT", "CTRL"]) {
+    const { kb, setNow } = makeKeyboard();
+    kb.pressKey("REPT"); kb.pressKey("A"); setNow(50); kb.pressKey(mod);
+    setNow(99); assert.equal(kb.step(), 0, mod); setNow(100); assert.equal(kb.step(), 1, mod);
+    kb.releaseAll();
+  }
+  // key pressed first, then REPT, then modifier
+  const { kb, setNow } = makeKeyboard();
+  kb.pressKey("A"); setNow(10); kb.pressKey("REPT"); setNow(20); kb.pressKey("CTRL");
+  setNow(109); assert.equal(kb.step(), 0); setNow(110); assert.equal(kb.step(), 1);
+});
+
+test("setSpeed instant to paced rebases repeat deadline", () => {
+  for (const dest of ["1x", "3x"]) {
+    const { kb, setNow } = makeKeyboard();
+    kb.setSpeed("instant"); kb.pressKey("REPT"); kb.pressKey("A");
+    setNow(10); kb.setSpeed(dest);
+    assert.equal(kb.active(), true, dest);
+    const interval = dest === "1x" ? 100 : 100 / 3;
+    assert.equal(kb.step(), 0, dest);
+    setNow(10 + Math.ceil(interval) - 1); assert.equal(kb.step(), 0, dest);
+    setNow(10 + Math.ceil(interval)); assert.equal(kb.step(), 1, dest);
+    kb.releaseAll();
+  }
+});
+
+test("routing deltas individually: OFF (0,0) LOCAL (0,1) LINE loopback (1,1)/(1,0)", () => {
+  const { kb } = makeKeyboard();
+  kb.setSwitch("off");
+  let before = [kb.state().lineByteCount, kb.state().localByteCount];
+  kb.routeByte(1);
+  assert.deepEqual([kb.state().lineByteCount - before[0], kb.state().localByteCount - before[1]], [0, 0]);
+  kb.setSwitch("local"); before = [kb.state().lineByteCount, kb.state().localByteCount];
+  kb.routeByte(2);
+  assert.deepEqual([kb.state().lineByteCount - before[0], kb.state().localByteCount - before[1]], [0, 1]);
+  kb.setSwitch("line"); kb.setLineLoopback(true); before = [kb.state().lineByteCount, kb.state().localByteCount];
+  kb.routeByte(3);
+  assert.deepEqual([kb.state().lineByteCount - before[0], kb.state().localByteCount - before[1]], [1, 1]);
+  kb.setLineLoopback(false); before = [kb.state().lineByteCount, kb.state().localByteCount];
+  kb.routeByte(4);
+  assert.deepEqual([kb.state().lineByteCount - before[0], kb.state().localByteCount - before[1]], [1, 0]);
+});
+
+test("BREAK leaves both byte counters unchanged", () => {
+  const { kb } = makeKeyboard();
+  kb.routeByte(65); const before = [kb.state().lineByteCount, kb.state().localByteCount];
+  kb.pressKey("BREAK");
+  assert.deepEqual([kb.state().lineByteCount, kb.state().localByteCount], before);
+});
+
+test("HERE_IS released mid-stream still blocks until drain and does not repeat", () => {
+  const { kb, log, setNow } = makeKeyboard({ answerback: "AB" });
+  kb.pressKey("HERE_IS"); kb.releaseKey("HERE_IS"); kb.pressKey("REPT");
+  assert.equal(kb.pressKey("A"), false);
+  setNow(100); assert.equal(kb.step(), 1);
+  assert.deepEqual(log.local, [65, 66]);
+  assert.equal(kb.active(), false);
+  setNow(1000); assert.equal(kb.step(), 0);
+  assert.deepEqual(log.local, [65, 66]);
+});
+
+test("reentrant callbacks cannot bypass interlock, switch cancel, or pacing", () => {
+  // HERE_IS onCoreEvent releases then tries another key: queue still blocks it.
+  let now = 0; const seen = [];
+  const kb1 = createKeyboard({
+    nowMs: () => now,
+    onLocalByte: (b) => seen.push(b),
+    onLineByte: () => {}, onBreak: () => {},
+    onCoreEvent: (e) => { if (e.code === "HERE_IS") { kb1.releaseKey("HERE_IS"); kb1.pressKey("A"); } },
+    answerback: "AB",
+  });
+  kb1.pressKey("HERE_IS");
+  assert.deepEqual(seen, [65]); // first byte only, A was blocked
+  now = 100; assert.equal(kb1.step(), 1); assert.deepEqual(seen, [65, 66]);
+  // Switching OFF inside onCoreEvent cancels the installed queue.
+  let now2 = 0; const seen2 = [];
+  const kb2 = createKeyboard({
+    nowMs: () => now2,
+    onLocalByte: (b) => seen2.push(b),
+    onLineByte: () => {}, onBreak: () => {},
+    onCoreEvent: (e) => { if (e.code === "HERE_IS") kb2.setSwitch("off"); },
+    answerback: "AB",
+  });
+  kb2.pressKey("HERE_IS"); now2 = 100; assert.equal(kb2.step(), 0); assert.deepEqual(seen2, []);
+  // LINE sink switching OFF suppresses loopback echo.
+  const kb3 = createKeyboard({
+    nowMs: () => 0,
+    onLocalByte: (b) => seen2.push(b),
+    onLineByte: () => kb3.setSwitch("off"),
+    onBreak: () => {}, onCoreEvent: () => {},
+  });
+  kb3.setSwitch("line"); kb3.routeByte(7);
+  assert.equal(kb3.state().localByteCount, 0);
+  // Nested step() inside a sink returns 0 and does not reuse the slot.
+  let nested = -1; let now4 = 0;
+  const kb4 = createKeyboard({
+    nowMs: () => now4,
+    onLocalByte: () => { nested = kb4.step(); },
+    onLineByte: () => {}, onBreak: () => {}, onCoreEvent: () => {},
+    answerback: "AB",
+  });
+  kb4.pressKey("HERE_IS"); now4 = 100; assert.equal(kb4.step(), 1); assert.equal(nested, 0);
+});

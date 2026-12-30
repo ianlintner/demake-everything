@@ -79,6 +79,7 @@ export function createKeyboard(options = {}) {
   let answerbackQueue = []; // remaining byte codes
   let answerbackDeadline = null;
 
+  let inStep = false;
   function routeByte(byte) {
     if (typeof byte !== "number" || !Number.isInteger(byte)) {
       throw new TypeError("byte must be an integer");
@@ -92,7 +93,9 @@ export function createKeyboard(options = {}) {
     }
     lineByteCount += 1;
     onLineByte(byte);
-    if (loopback) {
+    // Re-check live state: a synchronous callback may have switched away
+    // from LINE or disabled loopback before the echo is emitted.
+    if (switchMode === "line" && loopback) {
       localByteCount += 1;
       onLocalByte(byte);
     }
@@ -109,11 +112,18 @@ export function createKeyboard(options = {}) {
   }
 
   function armRepeatIfNeeded() {
+    // Only arm when no deadline is already pending: pressing a modifier
+    // while a repeat is already scheduled must not postpone it.
+    if (repeatDeadline !== null) return;
     if (modifiers.rept && latchedKey !== null && latchedByte !== null &&
         latchedByte >= 0x20 && latchedByte <= 0x5f) {
       const interval = intervalFor(speed);
       repeatDeadline = interval === null ? null : nowMs() + interval;
     }
+  }
+  function repeatEligible() {
+    return modifiers.rept && latchedKey !== null && latchedByte !== null &&
+      latchedByte >= 0x20 && latchedByte <= 0x5f;
   }
 
   function pressKey(id) {
@@ -142,15 +152,15 @@ export function createKeyboard(options = {}) {
       latchedKey = "HERE_IS";
       latchedByte = null;
       const bytes = Array.from(answerback, (ch) => ch.charCodeAt(0));
-      onCoreEvent({ type: "key", code: "HERE_IS" });
-      routeByte(bytes[0]);
+      // Install queue/deadline BEFORE any callback so reentrant releases,
+      // presses and switch changes observe (and can cancel) the stream.
       answerbackQueue = bytes.slice(1);
-      if (answerbackQueue.length > 0) {
-        const interval = intervalFor(speed);
-        answerbackDeadline = interval === null ? null : nowMs() + interval;
-      } else {
-        answerbackDeadline = null;
-      }
+      const interval = intervalFor(speed);
+      answerbackDeadline = answerbackQueue.length > 0 ? (interval === null ? null : nowMs() + interval) : null;
+      onCoreEvent({ type: "key", code: "HERE_IS" });
+      // routeByte itself checks the live switch; a callback that switched
+      // OFF has already cancelled the queue above.
+      routeByte(bytes[0]);
       return true;
     }
     const byte = keyByte(id, { shift: modifiers.shift, ctrl: modifiers.ctrl });
@@ -159,7 +169,7 @@ export function createKeyboard(options = {}) {
     latchedByte = byte;
     onCoreEvent({ type: "key", code: id });
     routeByte(byte);
-    armRepeatIfNeeded();
+    if (latchedKey === id && latchedByte === byte) armRepeatIfNeeded();
     return true;
   }
 
@@ -171,7 +181,7 @@ export function createKeyboard(options = {}) {
       if (key === "rept") repeatDeadline = null;
       return true;
     }
-    if (latchedKey !== id) return false;
+    if (latchedKey === null || latchedKey !== id) return false;
     latchedKey = null;
     latchedByte = null;
     repeatDeadline = null;
@@ -186,7 +196,6 @@ export function createKeyboard(options = {}) {
     if (mode !== "local" && mode !== "off" && mode !== "line") {
       throw new TypeError("switchMode must be 'local', 'off' or 'line'");
     }
-    if (mode === switchMode) return;
     switchMode = mode;
     clearHold();
     answerbackQueue = [];
@@ -204,11 +213,10 @@ export function createKeyboard(options = {}) {
     }
     speed = mode;
     const now = nowMs();
-    if (repeatDeadline !== null && modifiers.rept && latchedKey !== null &&
-        latchedByte !== null && latchedByte >= 0x20 && latchedByte <= 0x5f) {
+    if (repeatEligible()) {
       const interval = intervalFor(speed);
       repeatDeadline = interval === null ? null : now + interval;
-    } else if (speed === "instant") {
+    } else {
       repeatDeadline = null;
     }
     if (answerbackQueue.length > 0) {
@@ -218,30 +226,37 @@ export function createKeyboard(options = {}) {
   }
 
   function step() {
-    if (answerbackQueue.length > 0) {
-      if (speed !== "instant" && (answerbackDeadline === null || nowMs() < answerbackDeadline)) return 0;
-      const byte = answerbackQueue.shift();
-      routeByte(byte);
+    if (inStep) return 0;
+    inStep = true;
+    try {
       if (answerbackQueue.length > 0) {
-        const interval = intervalFor(speed);
-        answerbackDeadline = interval === null ? null : nowMs() + interval;
-      } else {
-        answerbackDeadline = null;
+        if (speed !== "instant" && (answerbackDeadline === null || nowMs() < answerbackDeadline)) return 0;
+        const byte = answerbackQueue.shift();
+        // Consume the slot before routing so nested callbacks cannot reuse it.
+        const now = nowMs();
+        if (answerbackQueue.length > 0) {
+          const interval = intervalFor(speed);
+          answerbackDeadline = interval === null ? null : now + interval;
+        } else {
+          answerbackDeadline = null;
+        }
+        routeByte(byte);
+        return 1;
       }
-      return 1;
-    }
-    if (modifiers.rept && latchedKey !== null && latchedByte !== null &&
-        latchedByte >= 0x20 && latchedByte <= 0x5f) {
-      if (speed === "instant") {
+      if (repeatEligible()) {
+        if (speed === "instant") {
+          routeByte(latchedByte);
+          return 1;
+        }
+        if (repeatDeadline === null || nowMs() < repeatDeadline) return 0;
+        repeatDeadline = nowMs() + intervalFor(speed);
         routeByte(latchedByte);
         return 1;
       }
-      if (repeatDeadline === null || nowMs() < repeatDeadline) return 0;
-      routeByte(latchedByte);
-      repeatDeadline = nowMs() + intervalFor(speed);
-      return 1;
+      return 0;
+    } finally {
+      inStep = false;
     }
-    return 0;
   }
 
   function active() {
