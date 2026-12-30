@@ -205,6 +205,41 @@ test('integerScale honours dpr, maxScale and requestedScale', () => {
   assert.equal(Snes.integerScale(768, 2, 2, 3).scale, 4);
 });
 
+test('integerScale keeps a one-device-pixel floor below DPR 1', () => {
+  const { Snes } = makeEnv((mod) => () => Promise.resolve(mod));
+  // The floor is max(1, floor(scale * dpr)), not floor(scale * dpr):
+  // floor(1 * 0.9) is 0, but a canvas cannot draw zero whole device pixels.
+  // The 1x request therefore stays at one device pixel, which in CSS terms
+  // exceeds the nominal 256x224 cap (~284.44x248.89 at DPR 0.9). This is
+  // the documented exception to CSS-only limits; the aspect ratio holds
+  // and the host (ample here) fits it. It is not a DPR >= 1 regression.
+  for (const [dpr, cssW, cssH] of [[0.75, 256 / 0.75, 224 / 0.75], [0.9, 256 / 0.9, 224 / 0.9]]) {
+    const native = Snes.integerScale(768, dpr, 1);
+    assert.equal(native.scale, 1, `DPR ${dpr}: floor(1 * dpr) is 0, floor must keep 1`);
+    assert.notEqual(native.scale, Math.floor(dpr), 'negative control: zero device pixels would fail');
+    assert.ok(Math.abs(native.cssWidth - cssW) < 1e-9, `DPR ${dpr}: ${native.cssWidth} != ${cssW}`);
+    assert.ok(Math.abs(native.cssHeight - cssH) < 1e-9, `DPR ${dpr}: ${native.cssHeight} != ${cssH}`);
+    assert.ok(native.cssWidth > Snes.WIDTH, `DPR ${dpr}: CSS width must exceed the nominal native cap`);
+    assert.ok(Math.abs(native.cssWidth * Snes.HEIGHT - native.cssHeight * Snes.WIDTH) < 1e-6, 'aspect ratio must hold');
+    // A larger request still lands on whole device pixels.
+    const two = Snes.integerScale(768, dpr, 3, 2);
+    assert.equal(two.scale, 1, `DPR ${dpr}: floor(2 * dpr) caps at 1 device pixel`);
+    assert.equal(two.cssWidth, native.cssWidth);
+    // A request above maxScale is capped by maxScale, not by the DPR floor.
+    assert.equal(Snes.integerScale(768, dpr, 2, 3).scale, 1);
+  }
+  // The same floor applies to the unconstrained Auto path when the host fits.
+  const auto = Snes.integerScale(768, 0.9);
+  assert.equal(auto.scale, 2, 'host fits floor(768 * 0.9 / 256) = 2 device pixels');
+  // DPR >= 1 limits are unchanged: the cap is the largest whole device
+  // multiple that fits, and 1x at DPR 2 still draws 2 device pixels.
+  assert.equal(Snes.integerScale(768, 1, 1).scale, 1);
+  assert.equal(Snes.integerScale(768, 2, 1).scale, 2);
+  assert.equal(Snes.integerScale(768, 1.25, 1).scale, 1);
+  assert.equal(Snes.integerScale(768, 1.5, 1).scale, 1);
+  assert.equal(Snes.integerScale(300, 1.5, 1).scale, 1, 'narrow host must not upscale 1x');
+});
+
 test('fit uses responsive sizing only with a host and a fitting trigger', async () => {
   const noHost = makeEnv((mod) => () => Promise.resolve(mod));
   await noHost.Snes.start({ canvas: noHost.canvas, slug: 'x' }, new ArrayBuffer(8));

@@ -594,7 +594,7 @@ for (const [navId,path,mode] of [['nav-tty','./tty/','tap'],['nav-punch','./punc
   try{ await navigate(cdp,'blockcraft-gb'); await sleep(1200); await typeSearch(cdp);
     const ok=await cdp.eval(`(()=>{const a=document.querySelector('#hub-wiki-search-results li a'); if(!a) return false; a.focus(); return document.activeElement===a;})()`);
     if(!ok) problems.push('Enter-on-result: no result link to focus');
-    await keyEvent(cdp,'Enter','Enter',13,{text:'\\r'}); await sleep(1200);
+    await keyEvent(cdp,'Enter','Enter',13,{text:'\r'}); await sleep(1200);
     const path=await cdp.eval('location.pathname');
     if(!path.includes('wiki')) problems.push('Enter on wiki result link went to '+path+', expected wiki');
     record('mobile-320-search-enter-link',{width:320,height:640},'blockcraft-gb',{},problems);

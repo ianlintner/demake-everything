@@ -237,6 +237,155 @@ if (allowZoomFalseOnly) {
     }
   });
 
+  // Low-density DPR matrix on the desktop 1280x1000 package. A fresh context
+  // per (DPR, mode); GB first, then SNES: 6 DPRs x 2 modes x 2 players = 24
+  // real-canvas observations. Modes: explicit 1x through the real zoom
+  // control (Auto -> 1), and a response-only cloned manifest with
+  // allow_zoom=false (default_scale and max_integer_scale forced to 1) --
+  // the ROMs are never modified. DPR overrides are CDP device metrics; no
+  // claim is made that they reproduce real user zoom.
+  // Ample hosts assert native backing dimensions, aspect, no host/page
+  // spill, advancing frames, and rect * actual DPR ~= native *
+  // max(1, floor(DPR)) per axis. Sub-unit DPRs exercise the one-device-
+  // pixel floor: the CSS size then exceeds the nominal native size (e.g.
+  // SNES at DPR 0.9: 256x224 device pixels, ~284.44x248.89 CSS px), which
+  // is the documented exception to a CSS-only limit -- all eight such
+  // cases must still fit the host.
+  const subUnitExceedances = { count: 0 };
+  const observe1x = async (p, sc, dpr, expectLock) => {
+    const id = sc === snes ? 'snes-canvas' : 'gb-canvas';
+    const [nw, nh] = sc === snes ? [256, 224] : [160, 144];
+    const framesBefore = (await p.state()).frames;
+    let state = await p.state();
+    // The first frames can land before the rAF loop settles; require an
+    // advance over a fresh window, retrying briefly instead of asserting
+    // on a stale read.
+    for (let attempt = 0; attempt < 3 && state.frames <= framesBefore; attempt += 1) {
+      await sleep(300);
+      state = await p.state();
+    }
+    ok(state.frames > framesBefore, `${sc.slug} at DPR ${dpr}: frames not advancing (${framesBefore} -> ${state.frames})`);
+    const m = await p.eval(`(() => {
+      const c = document.getElementById('${id}');
+      const r = c.getBoundingClientRect();
+      const host = c.parentElement.getBoundingClientRect();
+      return { w: r.width, h: r.height, bw: c.width, bh: c.height, hostW: c.parentElement.clientWidth,
+        hostRight: host.right, right: r.right, hostBottom: host.bottom, bottom: r.bottom,
+        dpr: devicePixelRatio, scrollWidth: document.documentElement.scrollWidth, innerWidth: innerWidth };
+    })()`);
+    ok(m.bw === nw && m.bh === nh, `${sc.slug} at DPR ${dpr}: backing ${m.bw}x${m.bh}, expected native ${nw}x${nh}`);
+    ok(Math.abs(m.dpr - dpr) < 1e-5, `${sc.slug}: devicePixelRatio ${m.dpr}, expected ${dpr} (CDP float error)`);
+    ok(state.zoom === 1, `${sc.slug} at DPR ${dpr} (${expectLock ? 'locked' : 'manual'}): zoom ${state.zoom}, expected 1`);
+    ok(state.allowZoom === !expectLock, `${sc.slug} at DPR ${dpr}: allowZoom ${state.allowZoom}, locked=${expectLock}`);
+    if (expectLock) {
+      const btn = await p.eval(`({ disabled: document.getElementById('btn-zoom').disabled, label: document.getElementById('btn-zoom').textContent })`);
+      ok(btn.disabled === true && btn.label === 'Zoom: Native (1x)',
+        `${sc.slug} at DPR ${dpr}: locked zoom button ${JSON.stringify(btn)}`);
+    } else {
+      const label = await p.eval(`document.getElementById('btn-zoom').textContent`);
+      ok(label === 'Zoom: 1x', `${sc.slug} at DPR ${dpr}: manual 1x label is ${label}`);
+    }
+    // Compare against the *actual* reported DPR: CDP hands back e.g.
+    // 0.8999999761581421 for a 0.9 override. Sub-unit DPRs are compared
+    // within 1e-5 relative, widened by one 1/64 CSS-px layout quantum
+    // (rects are quantized there, which at DPR < 1 costs up to dpr/64
+    // device pixels); DPR >= 1 keeps the pre-existing 0.1 px tolerance.
+    const multiple = Math.max(1, Math.floor(m.dpr));
+    const devTol = (expected) => (dpr < 1 ? Math.max(1e-5 * expected, dpr / 64) : 0.1);
+    ok(Math.abs(m.w * m.dpr - nw * multiple) <= devTol(nw * multiple),
+      `${sc.slug} at DPR ${dpr}: device width ${m.w * m.dpr}, expected ${nw * multiple}`);
+    ok(Math.abs(m.h * m.dpr - nh * multiple) <= devTol(nh * multiple),
+      `${sc.slug} at DPR ${dpr}: device height ${m.h * m.dpr}, expected ${nh * multiple}`);
+    ok(Math.abs(m.h - (m.w * nh) / nw) <= 0.1,
+      `${sc.slug} at DPR ${dpr}: aspect distorted: ${JSON.stringify(m)}`);
+    ok(m.w <= m.hostW + .5 && m.right <= m.hostRight + .5 && m.bottom <= m.hostBottom + .5,
+      `${sc.slug} at DPR ${dpr}: canvas spills its host: ${JSON.stringify(m)}`);
+    ok(m.scrollWidth <= m.innerWidth, `${sc.slug} at DPR ${dpr}: page spills viewport: ${JSON.stringify(m)}`);
+    if (dpr < 1) {
+      // Negative control: a floor(dpr) device multiple is 0 here, so the
+      // one-device-pixel floor must be visible -- a zero-multiple reading
+      // would have to fail these assertions.
+      ok(multiple === 1 && m.w > nw && m.h > nh,
+        `${sc.slug} at DPR ${dpr}: expected the floor to exceed nominal CSS size, got ${m.w}x${m.h}`);
+      ok(Math.abs(m.w * m.dpr - nw * Math.floor(dpr)) > 1e-5 * nw,
+        `${sc.slug} at DPR ${dpr}: device width matches the rejected floor(dpr) multiple`);
+      subUnitExceedances.count += 1;
+    }
+    return m;
+  };
+  for (const dpr of [0.75, 0.9, 1, 1.25, 1.5, 2]) {
+    for (const mode of ['manual-1x', 'allow-zoom-false']) {
+      await scenario(`low-density ${mode} at DPR ${dpr}: GB then SNES`, async (p) => {
+        await p.setViewport(1280, 1000, dpr, false);
+        if (mode === 'allow-zoom-false') {
+          const catalog = structuredClone(manifest);
+          for (const sc of [gb, snes]) {
+            const entry = catalog.showcases.find((s) => s.slug === sc.slug);
+            Object.assign(entry.display_policy, { allow_zoom: false, max_integer_scale: 1, default_scale: 1 });
+          }
+          await p.send('Fetch.enable', { patterns: [{ urlPattern: '*/manifest.json' }] });
+          await p.load(gb.slug);
+          await p.until('manifest held', async () => p.paused.length > 0);
+          await p.send('Fetch.fulfillRequest', { requestId: p.paused[0], responseCode: 200,
+            responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
+            body: Buffer.from(JSON.stringify(catalog)).toString('base64') });
+        } else {
+          await p.load(gb.slug);
+        }
+        await p.until('GB running', async () => (await p.state()).backend === 'gb' && (await p.state()).frames > 0);
+        if (mode === 'manual-1x') {
+          const st = await p.state();
+          ok(st.allowZoom && st.zoom === 'auto', `GB at DPR ${dpr}: expected Auto on entry, got ${JSON.stringify(st)}`);
+          await p.click('#btn-zoom');
+          await p.until('GB 1x', async () => (await p.state()).zoom === 1);
+        }
+        await observe1x(p, gb, dpr, mode === 'allow-zoom-false');
+        await p.click(`.cart-btn[data-slug="${snes.slug}"]`);
+        await p.until('SNES running', async () => (await p.state()).backend === 'snes' && (await p.state()).frames > 0);
+        if (mode === 'manual-1x' && (await p.state()).zoom !== 1) {
+          // zoomPref is per-selection state; re-enter explicit 1x if it reset.
+          await p.click('#btn-zoom');
+          await p.until('SNES 1x', async () => (await p.state()).zoom === 1);
+        }
+        await observe1x(p, snes, dpr, mode === 'allow-zoom-false');
+      });
+    }
+  }
+  if (subUnitExceedances.count !== 8)
+    results.push(['low-density sub-unit exceedance count', `expected exactly eight sub-unit CSS exceedances, counted ${subUnitExceedances.count}`]);
+  // Constrained host, separately: the one-device-pixel floor only applies
+  // when the host fits it; a host narrower than the picture must fall back
+  // to the responsive fit (width 100%, aspect preserved), even at DPR < 1.
+  await scenario('low-density constrained host falls back to responsive fit', async (p) => {
+    await p.setViewport(1280, 1000, 0.9, false);
+    await p.load(gb.slug);
+    await p.until('GB running', async () => (await p.state()).backend === 'gb' && (await p.state()).frames > 0);
+    for (const sc of [gb, snes]) {
+      if (sc === snes) {
+        await p.click(`.cart-btn[data-slug="${sc.slug}"]`);
+        await p.until('SNES running', async () => (await p.state()).backend === 'snes' && (await p.state()).frames > 0);
+      }
+      const id = sc === snes ? 'snes-canvas' : 'gb-canvas';
+      const [nw, nh] = sc === snes ? [256, 224] : [160, 144];
+      await p.eval(`(() => { const c = document.getElementById('${id}'); c.parentElement.style.maxWidth = '120px'; return true; })()`);
+      await p.eval('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
+      const m = await p.eval(`(() => {
+        const c = document.getElementById('${id}'); const r = c.getBoundingClientRect();
+        return { w: r.width, h: r.height, host: c.parentElement.clientWidth, style: c.style.width };
+      })()`);
+      ok(m.host < nw && m.w <= m.host + .5 && m.style === '100%' && Math.abs(m.h - (m.w * nh) / nw) <= .1,
+        `${sc.slug} constrained at DPR 0.9: expected responsive fit, got ${JSON.stringify(m)}`);
+      await p.eval(`(() => { const c = document.getElementById('${id}'); c.parentElement.style.maxWidth = ''; return true; })()`);
+      await p.eval('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
+      const restored = await p.eval(`(() => {
+        const c = document.getElementById('${id}'); const r = c.getBoundingClientRect();
+        return { w: r.width, h: r.height, host: c.parentElement.clientWidth };
+      })()`);
+      ok(restored.host >= nw && restored.w > nw,
+        `${sc.slug} ample host at DPR 0.9: floor not restored: ${JSON.stringify(restored)}`);
+    }
+  });
+
   for (const sc of [gb, snes]) {
     await scenario(`${sc.slug} keeps its proportions while the bezel shrinks`, async (p) => {
       await p.setViewport(1280, 1000, 2, false);
