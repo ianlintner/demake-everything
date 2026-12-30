@@ -336,8 +336,12 @@ def doctor(targets_dir: Path, *, target: str | None = None, download: bool = Fal
                  (load_yaml(p).get("id") == target)]
         unsafe = {k: v for k, v in unsafe.items() if k == target}
     if unsafe:
-        for name, why in unsafe.items():
-            eprint(f"ERROR: {name}: {why}")
+        errors = [f"{name}: {why}" for name, why in unsafe.items()]
+        for error in errors:
+            eprint(f"ERROR: {error}")
+        if as_json:
+            emit(json.dumps({"packs": [], "qa": "not_checked", "exit_code": 1,
+                             "errors": errors}, indent=2))
         return 1
     if target:
         if not paths:
