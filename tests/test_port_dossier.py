@@ -85,6 +85,17 @@ class DossierTests(unittest.TestCase):
             lambda d: d["media"]["display"].pop("unit"),
             lambda d: d["media"]["persistence"].update(extra=1),
             lambda d: d["media"]["assets"][0].update(extra=1),
+            lambda d: d["source"].pop("clock"),
+            lambda d: d.pop("media"),
+            lambda d: d["media"].pop("persistence"),
+            lambda d: d["media"]["assets"][0].pop("rights"),
+            lambda d: d["source"]["clock"].update(extra=1),
+            lambda d: d["source"].update(id="bad\n"),
+            lambda d: d["source"].update(machine="bad\n"),
+            lambda d: d["behaviors"][0].update(id="bad\n"),
+            lambda d: d["input"][0].update(feature="count\n"),
+            lambda d: d["media"].update(cues=["cue\n"]),
+            lambda d: d["media"]["persistence"].update(fields=["bad\n"]),
             lambda d: d["source"].update(id="Bad ID"),
             lambda d: d["source"].update(machine="Bad-Machine"),
             lambda d: d["behaviors"][0].update(id="Bad"),
@@ -112,7 +123,7 @@ class DossierTests(unittest.TestCase):
             lambda d: d["media"].update(cues=["cue-a", "cue-a"]),
             lambda d: d["input"][0].update(feature="unknown"),
             lambda d: d["input"].append(dict(d["input"][0])),
-            lambda d: d["input"].append({"context": "counting", "action": "other", "feature": "count", "control": "button-a", "edge": "press"}),
+            lambda d: d["input"].append({"context": "counting", "action": "tally", "feature": "count", "control": "button-b", "edge": "press"}),
             lambda d: d["media"]["persistence"].update(mode="persistent", fields=[]),
             lambda d: d["media"]["persistence"].update(mode="persistent", fields=["tally-value", "tally-value"]),
             lambda d: d["media"]["persistence"].update(mode="persistent", fields=["nope"]),
@@ -129,14 +140,37 @@ class DossierTests(unittest.TestCase):
             code, env, _ = run_json(["inspect", str(p), "--dossier", "--to", "gameboy"])
             self.assertEqual(code, 2, env)
 
-    def test_loader_negatives(self):
-        self.raw_mut('{"version": "port-source/0.1", "version": "port-source/0.1"}')
-        self.raw_mut('{"x": NaN}'); self.raw_mut('{"x": Infinity}'); self.raw_mut('{"x": -Infinity}')
-        self.raw_mut('{"x": 1,}')
-        d, p = with_doc(None, raw="{}"); p.write_bytes(b'{"x": "\xff"}')
+    def _valid_raw(self):
+        return json.dumps(base(), indent=1)
+
+    def test_loader_negatives_otherwise_valid(self):
+        valid = self._valid_raw()
+        self.raw_mut(valid.replace('"id": "tally-counter",', '"id": "tally-counter",\n "id": "tally-counter",', 1))
+        for tok in ("NaN", "Infinity", "-Infinity"):
+            self.raw_mut(valid.replace('"tolerance": 0', '"tolerance": ' + tok, 1))
+        self.raw_mut(valid.replace('"tolerance": 0', '"tolerance": 1.00000000000000001', 1))
+        d, p = with_doc(None, raw="{}")
+        with d:
+            p.write_bytes(valid.replace("owner-declared-counter-notes", "owner-declared-\xff-notes", 1).encode("latin-1"))
+            self.assertEqual(run_json(["inspect", str(p), "--dossier", "--to", "gameboy"])[0], 2)
+        doc = base(); doc["source"]["evidence"] = "x" * (2 * 1024 * 1024)
+        d, p = with_doc(doc)
         with d: self.assertEqual(run_json(["inspect", str(p), "--dossier", "--to", "gameboy"])[0], 2)
-        d, p = with_doc(None, raw="{}"); p.write_text(" " * (2 * 1024 * 1024 + 1))
-        with d: self.assertEqual(run_json(["inspect", str(p), "--dossier", "--to", "gameboy"])[0], 2)
+
+    def test_padded_multiline_free_text_and_generic_error(self):
+        doc = base(); doc["source"]["revision"] = "  counter-1\nsecond line  "
+        d, p = with_doc(doc)
+        with d:
+            code, env, _ = run_json(["inspect", str(p), "--dossier", "--to", "gameboy"])
+            self.assertEqual(code, 0, env)
+            self.assertEqual(env["source"]["revision"], "  counter-1\nsecond line  ")
+        doc = base(); doc["version"] = "port-source/0.2"
+        d, p = with_doc(doc)
+        with d:
+            q = Path(p).parent / "invalid"; p.rename(q)
+            code, env, _ = run_json(["inspect", str(q), "--dossier", "--to", "gameboy"])
+            self.assertEqual(code, 2); self.assertEqual(env["errors"], ["SRC: invalid dossier"])
+
 
     def test_file_dir_symlink_repeated(self):
         self.assertEqual(run_json(["inspect", str(FIXTURE), "--to", "gameboy"])[0], 2)
@@ -150,14 +184,28 @@ class DossierTests(unittest.TestCase):
             self.assertEqual(code, 2); self.assertIn("broken", env["errors"][0])
 
     def test_evidence_not_opened_and_zero_writes(self):
-        doc = base(); doc["source"]["evidence"] = "/etc/passwd"
+        doc = base()
         d, p = with_doc(doc)
+        evidence = Path(d.name) / "evidence.bin"; evidence.write_bytes(b"secret")
+        doc["source"]["evidence"] = str(evidence)
+        p.write_text(json.dumps(doc))
         def digest(root):
             return {str(x.relative_to(root)): hashlib.sha256(x.read_bytes()).hexdigest() for x in sorted(Path(root).rglob("*")) if x.is_file()}
+        opened = []
+        real_open = os.open
+        def spy(path, *a, **k):
+            opened.append(str(path))
+            return real_open(path, *a, **k)
         with d:
             before = digest(d.name)
-            code, env, _ = run_json(["inspect", str(p), "--dossier", "--to", "gameboy"])
-            self.assertEqual(code, 0, env); self.assertEqual(before, digest(d.name))
+            os.open = spy
+            try:
+                code, env, _ = run_json(["inspect", str(p), "--dossier", "--to", "gameboy"])
+            finally:
+                os.open = real_open
+            self.assertEqual(code, 0, env)
+            self.assertNotIn(str(evidence), opened)
+            self.assertEqual(before, digest(d.name))
 
     def test_docs_fenced_command(self):
         self.assertIn("python3 -B -m dmk port inspect tests/fixtures/port/counter.json --dossier --to gameboy,snes --json", (ROOT / "docs/CONSOLE-PORT.md").read_text())

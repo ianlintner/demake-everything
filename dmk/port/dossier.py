@@ -4,10 +4,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import jsonschema
-
 from dmk.port.jsonio import JsonError, load_json_file
-from dmk.validator import load_schema
+
+
+_VALIDATOR = None
 
 
 def _uniq(vals) -> bool:
@@ -23,36 +23,59 @@ def _semantics(doc: dict) -> bool:
         return False
     if not any(b.get("requirement") == "core" for b in behaviors):
         return False
-    if not _uniq(b["id"] for b in behaviors):
+    bids = {b["id"] for b in behaviors}
+    if len(bids) != len(behaviors):
         return False
-    if not _uniq(s["id"] for s in state):
+    sids = {s["id"] for s in state}
+    if len(sids) != len(state):
         return False
     media = doc.get("media") or {}
-    if not _uniq(a["id"] for a in media.get("assets", [])):
+    assets = media.get("assets", [])
+    cues = media.get("cues", [])
+    if len({a["id"] for a in assets}) != len(assets):
         return False
-    if not _uniq(media.get("cues", [])):
+    if len(set(cues)) != len(cues):
         return False
-    bids = {b["id"] for b in behaviors}
     if any(i.get("feature") not in bids for i in inp):
         return False
-    if not _uniq((i["context"], i["action"], i["edge"]) for i in inp):
+    if len({(i["context"], i["action"], i["edge"]) for i in inp}) != len(inp):
         return False
-    if not _uniq((i["context"], i["control"], i["edge"]) for i in inp):
+    if len({(i["context"], i["control"], i["edge"]) for i in inp}) != len(inp):
         return False
     pers = media.get("persistence") or {}
     fields = pers.get("fields", [])
     if pers.get("mode") == "persistent":
-        if not fields or not _uniq(fields):
+        if not fields or len(set(fields)) != len(fields):
             return False
-        if any(f not in {s["id"] for s in state} for f in fields):
+        if any(f not in sids for f in fields):
             return False
     elif pers.get("mode") == "volatile":
         if fields:
             return False
     if doc["source"].get("rights") == "redistributable" and any(
-            a.get("rights") == "private-test" for a in media.get("assets", [])):
+            a.get("rights") == "private-test" for a in assets):
         return False
     return True
+
+
+def _has_float(v) -> bool:
+    return isinstance(v, float) or (isinstance(v, list) and any(_has_float(x) for x in v)) or (
+        isinstance(v, dict) and any(_has_float(x) for x in v.values()))
+
+
+def _schema_ok(doc) -> bool:
+    global _VALIDATOR
+    try:
+        if _VALIDATOR is None:
+            import jsonschema
+            from dmk.validator import load_schema
+            schema = load_schema("port-source")
+            _VALIDATOR = jsonschema.Draft202012Validator(schema)
+        for _err in _VALIDATOR.iter_errors(doc):
+            return False
+        return True
+    except Exception:
+        return False
 
 
 def load_dossier(src: Path) -> tuple[dict[str, Any] | None, list[str], list[str]]:
@@ -63,11 +86,9 @@ def load_dossier(src: Path) -> tuple[dict[str, Any] | None, list[str], list[str]
         return None, [str(exc)], []
     if not isinstance(doc, dict):
         return None, ["SRC: invalid dossier"], []
-    try:
-        validator = jsonschema.Draft202012Validator(load_schema("port-source"))
-        if list(validator.iter_errors(doc)):
-            return None, ["SRC: invalid dossier"], []
-    except Exception:
+    if _has_float(doc):
+        return None, ["SRC: invalid dossier"], []
+    if not _schema_ok(doc):
         return None, ["SRC: invalid dossier"], []
     if not _semantics(doc):
         return None, ["SRC: invalid dossier"], []
