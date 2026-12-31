@@ -49,7 +49,7 @@ typedef struct {
 
 static const PromptCase CASES[4] = {
     {
-        "PLAN GROW OPS",
+        "PLAN DEV OPS",
         TIER_DEEP, 92, "PLANNER",
         "1.READ CONTEXT",
         "2.DRAFT STEPS",
@@ -61,9 +61,9 @@ static const PromptCase CASES[4] = {
         "BANK 0 (32 BYTES)",
         "PLAN SAVED TO SRAM!",
         "3 STEPS VERIFIED.",
-        "VPD TARGET: 1.0 KPA",
-        "WATER CYCLE: 48 HR",
-        "SRC: GROW-OPS/PLAN",
+        "CI: BUILD AND TEST",
+        "DEPLOY TO STAGING",
+        "SRC: DEV-OPS/PLAN",
         "LOCAL CART CHECK OK",
         48
     },
