@@ -5,17 +5,19 @@ import json
 import math
 import os
 import re
+import stat
 import sys
 from pathlib import Path
 from typing import Any
 
 from dmk import validator as validator_module
+from dmk.port import dossier as dossier_mod
 from dmk.port import inventory, targets as targets_mod
 
 _TOKEN = re.compile(r"\A[a-z0-9][a-z0-9-]*\Z")
 _ABSPATH = re.compile(r"(?<![\w.])/(?:[^\s/'\":]+/)*[^\s/'\":]*")
 _USAGE = ("usage: python3 -m dmk port inspect SRC --to ID[,ID...] "
-          "[--targets-dir ROOT] [--json]")
+          "[--dossier] [--targets-dir ROOT] [--json]")
 
 
 class _UsageError(Exception):
@@ -34,7 +36,7 @@ def _segment(argv: list[str]) -> list[str]:
 def _parse(argv: list[str]) -> dict[str, Any]:
     if not argv or argv[0] != "inspect":
         raise _UsageError("port: expected subcommand 'inspect'")
-    rest, src, to, root = argv[1:], None, None, None
+    rest, src, to, root, dossier = argv[1:], None, None, None, False
     seen: set[str] = set()
     after_dd, i = False, 0
 
@@ -55,6 +57,10 @@ def _parse(argv: list[str]) -> dict[str, Any]:
             if "json" in seen:
                 raise _UsageError("repeated flag --json")
             seen.add("json")
+        elif not after_dd and tok == "--dossier":
+            if "dossier" in seen:
+                raise _UsageError("repeated flag --dossier")
+            seen.add("dossier"); dossier = True
         elif not after_dd and tok in ("--to", "--targets-dir"):
             name = tok[2:]
             if name in seen:
@@ -92,19 +98,24 @@ def _parse(argv: list[str]) -> dict[str, Any]:
         raise _UsageError("--to tokens must match ^[a-z0-9][a-z0-9-]*$")
     if len(set(parts)) != len(parts):
         raise _UsageError("duplicate --to token")
-    return {"src": src, "to": parts, "targets_dir": root, "json": "json" in seen}
+    return {"src": src, "to": parts, "targets_dir": root, "json": "json" in seen,
+            "dossier": dossier}
 
 
-def _check_explicit(path: Path, label: str, errors: list[str]) -> None:
+def _check_explicit(path: Path, label: str, errors: list[str],
+                    want_file: bool = False) -> None:
     try:
-        os.lstat(path)  # before any resolution, distinguishes broken links
+        st = os.lstat(path)  # before any resolution, distinguishes broken links
     except FileNotFoundError:
         errors.append(f"{label}: missing"); return
     except OSError:
         errors.append(f"{label}: unreadable"); return
-    if path.is_symlink():
+    if stat.S_ISLNK(st.st_mode):
         errors.append(f"{label}: symlink" + ("" if path.exists() else " (broken)")); return
-    if not path.is_dir():
+    if want_file:
+        if not stat.S_ISREG(st.st_mode):
+            errors.append(f"{label}: not a regular file")
+    elif not stat.S_ISDIR(st.st_mode):
         errors.append(f"{label}: not a directory")
 
 
@@ -181,14 +192,17 @@ def main(argv: list[str] | None = None) -> int:
     explicit_root = opts["targets_dir"] is not None
     root = Path(opts["targets_dir"]) if explicit_root else validator_module.TARGETS_DIR
     errors: list[str] = []
-    _check_explicit(src, "SRC", errors)  # symlink/lstat before resolving anything
+    _check_explicit(src, "SRC", errors, want_file=opts.get("dossier", False))
     if explicit_root:
         _check_explicit(root, "TARGETS", errors)
     roots = [(str(p), label) for p, label in ((src, "SRC"), (root, "TARGETS"))] \
         + [(str(p.absolute()), label) for p, label in ((src, "SRC"), (root, "TARGETS"))]
     if errors:
         return _emit(_envelope("inspect", False, None, [], _clean(errors, roots), []), json_mode, 2)
-    source, errors, warnings = inventory.load_source(src, root)
+    if opts.get("dossier"):
+        source, errors, warnings = dossier_mod.load_dossier(src)
+    else:
+        source, errors, warnings = inventory.load_source(src, root)
     if errors:
         return _emit(_envelope("inspect", False, None, [], _clean(errors, roots),
                                _clean(warnings, roots)), json_mode, 2)
