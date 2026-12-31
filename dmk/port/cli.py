@@ -136,7 +136,17 @@ def _clean_json(v):
 def _normalize(text: str, roots: list[tuple[str, str]]) -> str:
     for raw, label in sorted(roots, key=lambda r: -len(r[0])):
         if raw:
-            text = text.replace(raw, label)
+            # Replace only path-shaped occurrences: bounded on the left by a
+            # non-path char and on the right by a path separator, end, or
+            # punctuation -- never a bare word such as "invalid" in a
+            # message like "SRC: invalid dossier".
+            # Right boundary: path separator, end, or punctuation -- never
+            # a plain space, so "invalid dossier" is left alone. A raw
+            # value containing a separator is path-shaped, so whitespace
+            # after it is fine.
+            boundary = r"(?=[/\s\"'\)\]:,;]|$)" if "/" in raw else r"(?=[/\]\"'\)\]:,;]|$)"
+            pattern = re.compile(r"(?<![\w.\-/])" + re.escape(raw) + boundary)
+            text = pattern.sub(label, text)
     text = _ABSPATH.sub("PATH", text)
     return text
 

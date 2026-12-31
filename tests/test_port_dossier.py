@@ -215,6 +215,22 @@ class DossierTests(unittest.TestCase):
         d, p = with_doc(doc)
         with d: self.assertEqual(run_json(["inspect", str(p), "--dossier", "--to", "gameboy"])[0], 0)
 
+    def test_has_float_in_dict_keys(self):
+        from dmk.port import dossier
+        self.assertTrue(dossier._has_float({1.5: "x"}))
+        self.assertTrue(dossier._has_float({"a": [{1.5: "x"}]}))
+        self.assertFalse(dossier._has_float({"1.5": 1, "a": [1, "x"]}))
+
+    def test_normalize_word_vs_path(self):
+        self.assertEqual(cli._normalize("SRC: invalid dossier", [("invalid", "SRC")]),
+                         "SRC: invalid dossier")
+        self.assertEqual(cli._normalize("SRC: ordinary dossier", [("ordinary", "SRC")]),
+                         "SRC: ordinary dossier")
+        self.assertEqual(cli._normalize("leak /tmp/secret/dossier.json end", [("/tmp/secret/dossier.json", "SRC")]),
+                         "leak SRC end")
+        self.assertEqual(cli._normalize("leak rel/dossier.json", [("rel/dossier.json", "SRC")]),
+                         "leak SRC")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -59,8 +59,13 @@ def _semantics(doc: dict) -> bool:
 
 
 def _has_float(v) -> bool:
-    return isinstance(v, float) or (isinstance(v, list) and any(_has_float(x) for x in v)) or (
-        isinstance(v, dict) and any(_has_float(x) for x in v.values()))
+    if isinstance(v, float):
+        return True
+    if isinstance(v, list):
+        return any(_has_float(x) for x in v)
+    if isinstance(v, dict):
+        return any(_has_float(k) or _has_float(x) for k, x in v.items())
+    return False
 
 
 def _schema_ok(doc) -> bool:
