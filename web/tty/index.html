@@ -6,6 +6,7 @@
   <title>Teleprinter Room</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./room.css">
+  <link rel="stylesheet" href="./keys.css">
 </head>
 <body>
   <main class="room">
@@ -63,6 +64,24 @@
       <label class="keys">Type here; each key prints when its turn comes
         <input id="keys" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="1">
       </label>
+
+      <fieldset class="tty-mode">
+        <legend>Mode switch</legend>
+        <div class="tty-mode-switch" id="tty-mode" role="group" aria-label="OFF, LOCAL, LINE mode switch">
+          <label><input type="radio" name="tty-mode" value="off"><span>OFF</span></label>
+          <label><input type="radio" name="tty-mode" value="local" checked><span>LOCAL</span></label>
+          <label><input type="radio" name="tty-mode" value="line"><span>LINE</span></label>
+        </div>
+        <span class="tty-power-off" id="tty-power" data-off="false" aria-label="Power indicator">POWER ON</span>
+        <label class="tty-loopback">LINE loopback echo
+          <input type="checkbox" id="tty-loopback" checked>
+        </label>
+      </fieldset>
+
+      <section class="tty-keyboard-wrap" aria-label="Period keyboard">
+        <div class="tty-keyboard-target" id="tty-keyboard-target" tabindex="0" role="application" aria-label="Keyboard mode: focus here and use your physical keyboard">Physical keyboard mode: focus here, then type</div>
+        <div class="tty-keyboard" id="tty-keyboard" aria-label="Period keyboard keys"></div>
+      </section>
     </section>
   </main>
   <script type="module" src="./main.js"></script>

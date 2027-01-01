@@ -220,6 +220,38 @@ test('the demo tape has a line of exactly 72 columns', () => {
   assert.equal(Math.max(...widths), 72);
 });
 
+test('post-Stop raw codes: non-printing and non-byte codes emit no separator', () => {
+  for (const code of [0, 7, 17, 18, 19, 20, 127, 255, 20013]) {
+    const { station, tty, run } = rig({ paperOut: true, rollLines: 1 });
+    station.playTape(); run(500); station.stopTape();
+    station.pacer.setSpeed('instant');
+    station.pacer.enqueue([code]);
+    assert.equal(tty.transcript(), 'TELEP', `code ${code}`);
+    assert.equal(tty.state().line, 0, `code ${code}`);
+    assert.equal(station.faults.stopped(), null, `code ${code}`);
+    assert.equal(station.pacer.pending(), 0, `code ${code}`);
+    if (code === 7) assert.equal(tty.state().bells, 1);
+  }
+});
+
+test('post-Stop raw codes: printable, LF and CR after a cut', () => {
+  for (const [code, expected] of [
+    [32, { transcript: 'TELEP\n', line: 1, pending: 1, stopped: 'paper-out' }],
+    [65, { transcript: 'TELEP\n', line: 1, pending: 1, stopped: 'paper-out' }],
+    [10, { transcript: 'TELEP\n', line: 1, pending: 0, stopped: 'paper-out' }],
+    [13, { transcript: 'TELEP', line: 0, pending: 0, stopped: null }],
+  ]) {
+    const { station, tty, run } = rig({ paperOut: true, rollLines: 1 });
+    station.playTape(); run(500); station.stopTape();
+    station.pacer.setSpeed('instant');
+    station.pacer.enqueue([code]);
+    assert.equal(tty.transcript(), expected.transcript, `code ${code}`);
+    assert.equal(tty.state().line, expected.line, `code ${code}`);
+    assert.equal(station.pacer.pending(), expected.pending, `code ${code}`);
+    assert.equal(station.faults.stopped(), expected.stopped, `code ${code}`);
+  }
+});
+
 test('a station with no options has paper-out and jam off', () => {
   const { station } = rig();
   assert.equal(station.faults.state().paperOut, false);

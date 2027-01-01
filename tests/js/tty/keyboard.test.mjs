@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_ANSWERBACK, keyByte, createKeyboard } from "../../../web/tty/keyboard.js";
+import { keyRows, keyForEvent, keyState, createKeyOwners } from "../../../web/tty/keys-ui.js";
 
 const CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789,./:;-@[]\\^_";
 
@@ -484,4 +485,68 @@ test("reentrant step() from direct routeByte sink and onBreak is a no-op", () =>
   kb2.releaseAll();
   kb2.setSpeed("instant"); kb2.pressKey("REPT"); kb2.pressKey("A");
   assert.equal(kb2.step(), 1);
+});
+test("keyRows exact order and freshness", () => {
+  assert.deepEqual(keyRows(), [
+    ['1','2','3','4','5','6','7','8','9','0','-',':','HERE_IS','RUB_OUT'],
+    ['Q','W','E','R','T','Y','U','I','O','P','@','[',']'],
+    ['CTRL','A','S','D','F','G','H','J','K','L',';','RETURN','LINE_FEED'],
+    ['SHIFT','Z','X','C','V','B','N','M',',','.','/','\\','^','_','REPT','BREAK'],
+    ['SPACE']]);
+  keyRows()[0].push('X'); assert.equal(keyRows()[0].length, 14);
+});
+test("keyForEvent physical and punctuation", () => {
+  assert.equal(keyForEvent({code:'Digit3'}), '3'); assert.equal(keyForEvent({code:'KeyQ'}), 'Q');
+  assert.equal(keyForEvent({code:'ShiftRight'}), 'SHIFT'); assert.equal(keyForEvent({code:'ControlLeft'}), 'CTRL');
+  assert.equal(keyForEvent({code:'Space'}), 'SPACE'); assert.equal(keyForEvent({code:'Enter'}), 'RETURN');
+  assert.equal(keyForEvent({code:'Escape'}), 'BREAK'); assert.equal(keyForEvent({code:'Delete'}), 'RUB_OUT');
+  assert.equal(keyForEvent({code:'F6'}), 'LINE_FEED'); assert.equal(keyForEvent({code:'F7'}), 'HERE_IS'); assert.equal(keyForEvent({code:'F8'}), 'REPT');
+  assert.equal(keyForEvent({code:'Semicolon', key:';'}), ';'); assert.equal(keyForEvent({code:'Comma', key:','}), ',');
+  assert.equal(keyForEvent({code:'Period', key:'.'}), '.'); assert.equal(keyForEvent({code:'Slash', key:'/'}), '/');
+  assert.equal(keyForEvent({code:'Minus', key:'-'}), '-'); assert.equal(keyForEvent({code:'BracketLeft', key:'['}), '[');
+  assert.equal(keyForEvent({code:'Backslash', key:'\\'}), '\\'); assert.equal(keyForEvent({code:'BracketRight', key:']'}), ']');
+  assert.equal(keyForEvent({code:'Quote', key:"'"}), null); assert.equal(keyForEvent({code:'Tab'}), null);
+  assert.equal(keyForEvent({code:'Semicolon', key:':'}), ':');
+  assert.equal(keyForEvent({code:'Quote', key:':'}), ':');
+  assert.equal(keyForEvent({code:'Semicolon', key:'+'}), ';');
+  assert.equal(keyForEvent({code:'Comma', key:'<'}), ',');
+  assert.equal(keyForEvent({code:'Digit1', key:'!'}), '1');
+  assert.equal(keyForEvent({code:'KeyA', key:'a'}), 'A');
+  assert.equal(keyForEvent({code:'Unidentified', key:'_'}), '_');
+  assert.equal(keyForEvent({code:'Unidentified', key:'^'}), '^');
+  assert.equal(keyForEvent({code:'Unidentified', key:'@'}), '@');
+  assert.equal(keyForEvent({code:'Digit6', key:'^'}), '6');
+  assert.equal(keyForEvent({code:'Digit2', key:'@'}), '2');
+  assert.equal(keyForEvent({code:'Minus', key:'_'}), '_');
+  assert.equal(keyForEvent({code:'BracketLeft', key:'{'}), '[');
+  assert.equal(keyForEvent({code:'NumpadDivide', key:'/'}), '/');
+  assert.equal(keyForEvent({code:'NumpadAdd', key:'+'}), null);
+  assert.equal(keyForEvent({}), null); assert.equal(keyForEvent(null), null);
+});
+test("createKeyOwners coalesces and does not record rejected presses", () => {
+  const pressed = []; const released = [];
+  const owners = createKeyOwners({
+    pressKey: (id) => { if (id === 'B') return false; pressed.push(id); return true; },
+    releaseKey: (id) => { released.push(id); return true; },
+  });
+  assert.equal(owners.press('key:KeyA', 'A'), 'first');
+  assert.equal(owners.press('pointer:1:A', 'A'), 'coalesced');
+  assert.deepEqual(pressed, ['A']);
+  assert.equal(owners.release('key:KeyA'), null); // second owner still holds
+  assert.deepEqual(released, []);
+  assert.equal(owners.release('pointer:1:A'), 'A');
+  assert.deepEqual(released, ['A']);
+  assert.equal(owners.press('key:KeyB', 'B'), null); // rejected: no owner recorded
+  assert.equal(owners.size(), 0);
+  assert.equal(owners.release('key:KeyB'), null);
+  owners.press('key:ShiftLeft', 'SHIFT'); owners.press('key:KeyA', 'A');
+  owners.clear(); assert.deepEqual(released.slice(-2), ['SHIFT', 'A']); assert.equal(owners.size(), 0);
+});
+test("keyState down/disabled", () => {
+  const snap = { switchMode:'local', latchedKey:'A', modifiers:{shift:true,ctrl:false,rept:false} };
+  assert.deepEqual(keyState('A', snap), {down:true, disabled:false});
+  assert.deepEqual(keyState('SHIFT', snap), {down:true, disabled:false});
+  assert.deepEqual(keyState('B', snap), {down:false, disabled:false});
+  assert.deepEqual(keyState('A', {...snap, switchMode:'off'}), {down:true, disabled:true});
+  assert.deepEqual(keyState('A', null), {down:false, disabled:false});
 });

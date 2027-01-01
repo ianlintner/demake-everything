@@ -6,12 +6,11 @@
 import { createPacer } from './pacing.js';
 import { createFaults } from './faults.js';
 import { DEMO_TAPE_LINES } from './tape.js';
+import { foldCode, isPrintable, CR, LF } from './charset.js';
 
 const TAPE = 'tape';
 const TYPED = 'typed'; // typed characters carry no pacer tag; this names them as a line's owner
 const CUT = 'cut'; // owner of a line the tape was stopped in the middle of
-const LF = 10;
-const CR = 13;
 
 // options.now: () => ms. options.receive: (code) => events (the core, or the view that wraps it).
 // options.faultOptions: see faults.js (paper-out and jam default to off).
@@ -45,13 +44,14 @@ export function createStation({ now, receive, faultOptions = {} }) {
     },
     hold: () => faults.stopped() !== null,
     lead: (code, tag) => {
-      const plain = code & 0x7f; // the eighth bit is parity
+      // Validate the raw byte before any parity masking: non-byte codes get no separator.
+      if (!Number.isInteger(code) || code < 0 || code > 0xff) return [];
+      const plain = foldCode(code & 0x7f); // the eighth bit is parity
       const returns = plain === CR || plain === LF;
-      if (owner !== null && owner !== (tag ?? TYPED)) {
-        // A typed Return or Line Feed only ends the other text's line, which is what was asked for.
-        return tag !== TAPE && returns ? [] : [CR, LF];
-      }
-      return tag === TAPE && owner === null && carriageOut && !returns ? [CR] : [];
+      if (returns) return owner !== null && owner !== (tag ?? TYPED) && tag === TAPE ? [CR, LF] : [];
+      if (!isPrintable(plain)) return [];
+      if (owner !== null && owner !== (tag ?? TYPED)) return [CR, LF];
+      return tag === TAPE && owner === null && carriageOut ? [CR] : [];
     },
   });
   let tapeLines = [];   // lines of the tape not yet handed to the pacer

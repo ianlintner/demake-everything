@@ -1,0 +1,48 @@
+/* Period keyboard tray, mode switch, and narrow-viewport overflow fixes. Loaded after room.css. */
+.controls { grid-template-columns: minmax(0, 1fr); }
+.controls > *, .controls fieldset, .controls legend { min-width: 0; max-width: 100%; }
+.controls legend { white-space: normal; overflow-wrap: anywhere; }
+.controls .ribbon { flex-wrap: wrap; row-gap: .35rem; }
+.controls .ribbon meter { width: min(10rem, 45%); min-width: 4rem; }
+.controls .torn a, .controls .hint { overflow-wrap: anywhere; }
+.machine { overflow-x: auto; }
+
+.tty-keyboard-wrap { overflow-x: auto; scrollbar-width: thin; padding-bottom: .5rem; }
+.tty-keyboard-wrap::after { content: "Scroll sideways for more keys"; display: block; font-size: .85rem; color: #b9b3a0; }
+.tty-keyboard { display: grid; gap: .35rem; min-width: max-content; }
+.tty-key-row { display: flex; gap: .35rem; }
+.tty-key {
+  min-width: 44px; min-height: 44px; padding: .4rem .5rem;
+  touch-action: manipulation; cursor: pointer;
+  background: #3d3a34; color: #e8e2d0; border: 1px solid #6b655a; border-radius: 4px;
+  transition: transform 80ms ease-out, background-color 80ms ease-out;
+}
+.tty-key[data-tty-key="SPACE"] { min-width: 12rem; flex: 1 1 auto; }
+.tty-key--down { transform: translateY(2px); background: #b0412e; }
+.tty-key:focus-visible, .tty-mode-switch input:focus-visible + span { outline: 2px solid #e8c76a; outline-offset: 2px; }
+.tty-keyboard-target {
+  min-height: 44px; min-width: 44px; display: block; width: 100%;
+  background: none; border: 1px dashed #6b655a; color: #e8e2d0; padding: .5rem;
+}
+.tty-mode-switch { display: flex; flex-wrap: wrap; gap: .5rem; align-items: stretch; }
+.tty-mode-switch label { flex: 1 1 5rem; min-width: 44px; min-height: 44px; display: grid; place-items: center; cursor: pointer; }
+.tty-mode-switch input { position: absolute; opacity: 0; }
+.tty-mode-switch span {
+  min-width: 44px; min-height: 44px; display: grid; place-items: center; padding: .4rem .75rem;
+  border: 1px solid #6b655a; border-radius: 4px; background: #3d3a34;
+}
+.tty-mode-switch input:checked + span { background: #b0412e; color: #fff; }
+.tty-mode-switch input:focus-visible + span { outline: 2px solid #e8c76a; outline-offset: 2px; }
+.tty-power-off { min-height: 44px; min-width: 44px; display: inline-grid; place-items: center; padding: .4rem .75rem; border: 1px solid #6b655a; }
+.tty-power-off[data-off="true"] { background: #b0412e; color: #fff; }
+.tty-loopback { min-height: 44px; display: flex; align-items: center; gap: .6rem; }
+.tty-loopback input { width: 24px; height: 24px; }
+@media (max-width: 480px) {
+  .controls button, .controls input, .controls label, .controls meter, .controls .ribbon, .controls .tear { min-height: 44px; }
+  .controls .ribbon { align-items: center; }
+  .tty-key { min-width: 44px; min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tty-key { transition: none; }
+  .tty-key--down { transform: none; background: #b0412e; }
+}
