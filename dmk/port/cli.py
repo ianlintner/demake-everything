@@ -11,13 +11,15 @@ from pathlib import Path
 from typing import Any
 
 from dmk import validator as validator_module
+from dmk.port import diff as diff_mod
 from dmk.port import dossier as dossier_mod
-from dmk.port import inventory, targets as targets_mod
+from dmk.port import inventory, plan as plan_mod, prior as prior_mod, targets as targets_mod
 
 _TOKEN = re.compile(r"\A[a-z0-9][a-z0-9-]*\Z")
 _ABSPATH = re.compile(r"(?<![\w.])/(?:[^\s/'\":]+/)*[^\s/'\":]*")
-_USAGE = ("usage: python3 -m dmk port inspect SRC --to ID[,ID...] "
-          "[--dossier] [--targets-dir ROOT] [--json]")
+_USAGE = ("usage: python3 -m dmk port inspect SRC --to ID[,ID...] [--dossier] [--targets-dir ROOT] [--json]\n"
+          "       python3 -m dmk port plan SRC --to ID[,ID...] [--dossier] [--against BUNDLE]... "
+          "[--diff PRIOR] [--targets-dir ROOT] [--json]")
 
 
 class _UsageError(Exception):
@@ -34,9 +36,12 @@ def _segment(argv: list[str]) -> list[str]:
 
 
 def _parse(argv: list[str]) -> dict[str, Any]:
-    if not argv or argv[0] != "inspect":
-        raise _UsageError("port: expected subcommand 'inspect'")
+    if not argv or argv[0] not in ("inspect", "plan"):
+        raise _UsageError("port: expected subcommand 'inspect' or 'plan'")
+    command = argv[0]
     rest, src, to, root, dossier = argv[1:], None, None, None, False
+    against: list[str] = []
+    diff_path: str | None = None
     seen: set[str] = set()
     after_dd, i = False, 0
 
@@ -72,6 +77,22 @@ def _parse(argv: list[str]) -> dict[str, Any]:
                 root = take(name)
                 if root == "":
                     raise _UsageError("empty --targets-dir")
+        elif not after_dd and command == "plan" and tok.startswith("--against="):
+            against.append(tok[10:])
+            if tok[10:] == "":
+                raise _UsageError("empty --against")
+        elif not after_dd and command == "plan" and tok == "--against":
+            against.append(take("against"))
+        elif not after_dd and command == "plan" and tok.startswith("--diff="):
+            if "diff" in seen:
+                raise _UsageError("repeated flag --diff")
+            seen.add("diff"); diff_path = tok[7:]
+            if diff_path == "":
+                raise _UsageError("empty --diff")
+        elif not after_dd and command == "plan" and tok == "--diff":
+            if "diff" in seen:
+                raise _UsageError("repeated flag --diff")
+            seen.add("diff"); diff_path = take("diff")
         elif not after_dd and tok.startswith("--to="):
             if "to" in seen:
                 raise _UsageError("repeated flag --to")
@@ -98,8 +119,9 @@ def _parse(argv: list[str]) -> dict[str, Any]:
         raise _UsageError("--to tokens must match ^[a-z0-9][a-z0-9-]*$")
     if len(set(parts)) != len(parts):
         raise _UsageError("duplicate --to token")
-    return {"src": src, "to": parts, "targets_dir": root, "json": "json" in seen,
-            "dossier": dossier}
+    return {"command": command, "src": src, "to": parts, "targets_dir": root,
+            "json": "json" in seen, "dossier": dossier, "against": against,
+            "diff": diff_path}
 
 
 def _check_explicit(path: Path, label: str, errors: list[str],
@@ -178,10 +200,15 @@ def _emit(envelope, json_mode, code):
     return code
 
 
-def _envelope(operation, ok, source, rows, errors, warnings):
+def _envelope(operation, ok, source, rows, errors, warnings, changes=None):
     return {"version": "port-report/1", "operation": operation, "ok": ok,
             "source": source, "rows": rows, "errors": errors,
-            "warnings": warnings, "changes": []}
+            "warnings": warnings, "changes": list(changes) if changes else []}
+
+
+def _fail(environ, json_mode, command, roots, errors, warnings):
+    return _emit(_envelope(command, False, None, [], _clean(errors, roots),
+                           _clean(warnings, roots)), json_mode, 2)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -198,28 +225,65 @@ def main(argv: list[str] | None = None) -> int:
         if str(exc) == "__help__":
             print(_USAGE); return 0
         return _emit(_envelope(None, False, None, [], [str(exc)], []), json_mode, 2)
+    command = opts["command"]
     src = Path(opts["src"])
     explicit_root = opts["targets_dir"] is not None
     root = Path(opts["targets_dir"]) if explicit_root else validator_module.TARGETS_DIR
+    against = [Path(a) for a in opts["against"]]
+    prior_path = Path(opts["diff"]) if opts["diff"] is not None else None
     errors: list[str] = []
     _check_explicit(src, "SRC", errors, want_file=opts.get("dossier", False))
     if explicit_root:
         _check_explicit(root, "TARGETS", errors)
+    for n, bundle in enumerate(against, 1):
+        _check_explicit(bundle, f"AGAINST[{n}]", errors)
+    if prior_path is not None:
+        _check_explicit(prior_path, "PRIOR", errors, want_file=True)
     roots = [(str(p), label) for p, label in ((src, "SRC"), (root, "TARGETS"))] \
         + [(str(p.absolute()), label) for p, label in ((src, "SRC"), (root, "TARGETS"))]
+    for n, bundle in enumerate(against, 1):
+        roots += [(str(bundle), f"AGAINST[{n}]"), (str(bundle.absolute()), f"AGAINST[{n}]")]
+    if prior_path is not None:
+        roots += [(str(prior_path), "PRIOR"), (str(prior_path.absolute()), "PRIOR")]
     if errors:
-        return _emit(_envelope("inspect", False, None, [], _clean(errors, roots), []), json_mode, 2)
+        return _fail(None, json_mode, command, roots, errors, [])
     if opts.get("dossier"):
         source, errors, warnings = dossier_mod.load_dossier(src)
     else:
         source, errors, warnings = inventory.load_source(src, root)
     if errors:
-        return _emit(_envelope("inspect", False, None, [], _clean(errors, roots),
-                               _clean(warnings, roots)), json_mode, 2)
+        return _fail(None, json_mode, command, roots, errors, warnings)
+    if opts.get("dossier") and against:
+        return _fail(None, json_mode, command, roots,
+                     ["--dossier cannot be combined with --against"], warnings)
+    comparisons: dict[tuple[str, Any], dict] = {}
+    if command == "plan" and against:
+        try:
+            comparisons = plan_mod.load_comparisons(
+                [(f"AGAINST[{n}]", b) for n, b in enumerate(against, 1)],
+                source.get("id"), root, opts["to"])
+        except plan_mod.ComparisonError as exc:
+            return _fail(None, json_mode, command, roots, [str(exc)], warnings)
+    prior = None
+    if prior_path is not None:
+        try:
+            prior = prior_mod.validate_prior(prior_path, source)
+        except prior_mod.PriorError as exc:
+            return _fail(None, json_mode, command, roots, [str(exc)], warnings)
     try:
         rows, twarnings = targets_mod.inspect_targets(opts["to"], root)
     except Exception:
         rows, twarnings = [], ["pack: invalid pack data"]
     warnings = _clean(warnings + twarnings, roots)
-    ok = bool(rows) and all(r["status"] == "listed" for r in rows)
-    return _emit(_envelope("inspect", ok, source, rows, [], warnings), json_mode, 0 if ok else 1)
+    changes: list[dict] = []
+    if command == "inspect":
+        ok = bool(rows) and all(r["status"] == "listed" for r in rows)
+    else:
+        rows, ok = plan_mod.build_plan(rows, source, comparisons, warnings)
+        warnings = _clean(warnings, roots)
+        if prior is not None:
+            current = _envelope("plan", ok, source, rows, [], warnings)
+            changes = diff_mod.diff_reports(current, prior)
+    if command == "inspect":
+        return _emit(_envelope(command, ok, source, rows, [], warnings), json_mode, 0 if ok else 1)
+    return _emit(_envelope(command, ok, source, rows, [], warnings, changes), json_mode, 0 if ok else 1)
