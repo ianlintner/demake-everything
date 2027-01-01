@@ -10,8 +10,11 @@ from dmk.art.palettes import (
     PaletteSpec,
     apply_palette_tint,
     hex_to_rgb,
+    oklab_distance_sq,
+    propose_material_ramps,
     quantize_rgb_to_palette,
     rgb_to_bgr555,
+    rgb_to_oklab,
 )
 from dmk.art.geom import VoxelGrid
 from dmk.art.render import (
@@ -46,8 +49,40 @@ __all__ = [
 from dmk.art.preview import render_contact_sheet
 from dmk.art.scene import BUILTIN_SCENES, load_scene
 from dmk.art.examples import build_dungeon_keep, build_martian_compound
+from dmk.art.qa import (
+    ComponentReport,
+    SmallComponent,
+    SpriteStyleSpec,
+    SteadyFrameComparison,
+    SteadyReport,
+    StyleIssue,
+    check_components,
+    check_sprite_style,
+    check_steady,
+    normalize_rgba_grid,
+)
+from dmk.art.retouch import (
+    FrameRetouch,
+    RetouchConflict,
+    RetouchPatch,
+    RetouchPixel,
+    apply_retouch,
+    apply_retouch_to_buffers,
+    diff_frames,
+    load_retouch,
+    render_conflict_sheet,
+    save_retouch,
+)
 
 __all__ += [
+    "rgb_to_oklab", "oklab_distance_sq", "propose_material_ramps",
     "render_contact_sheet", "BUILTIN_SCENES", "load_scene",
     "build_martian_compound", "build_dungeon_keep",
+    "SpriteStyleSpec", "StyleIssue", "check_sprite_style",
+    "SmallComponent", "ComponentReport", "check_components",
+    "SteadyFrameComparison", "SteadyReport", "check_steady",
+    "normalize_rgba_grid",
+    "RetouchPixel", "FrameRetouch", "RetouchConflict", "RetouchPatch",
+    "diff_frames", "apply_retouch", "apply_retouch_to_buffers",
+    "save_retouch", "load_retouch", "render_conflict_sheet",
 ]
