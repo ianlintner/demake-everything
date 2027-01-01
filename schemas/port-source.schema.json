@@ -1,0 +1,293 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ianlintner.github.io/demake-everything/schemas/port-source.schema.json",
+  "title": "Port source dossier",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "source",
+    "behaviors",
+    "input",
+    "state",
+    "media"
+  ],
+  "properties": {
+    "version": {
+      "const": "port-source/0.1"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "revision",
+        "form",
+        "language",
+        "machine",
+        "medium",
+        "rights",
+        "evidence",
+        "clock"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "\\A[a-z0-9][a-z0-9_-]*\\Z"
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "(?s).*\\S.*"
+        },
+        "form": {
+          "const": "external-dossier"
+        },
+        "language": {
+          "type": "string",
+          "pattern": "(?s).*\\S.*"
+        },
+        "machine": {
+          "type": "string",
+          "pattern": "\\A[a-z0-9][a-z0-9_-]*\\Z"
+        },
+        "medium": {
+          "type": "string",
+          "pattern": "(?s).*\\S.*"
+        },
+        "rights": {
+          "enum": [
+            "private-test",
+            "redistributable"
+          ]
+        },
+        "evidence": {
+          "type": "string",
+          "pattern": "(?s).*\\S.*"
+        },
+        "clock": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "numerator",
+            "denominator",
+            "unit",
+            "basis"
+          ],
+          "properties": {
+            "numerator": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "denominator": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "unit": {
+              "const": "tick-per-second"
+            },
+            "basis": {
+              "enum": [
+                "declared",
+                "measured"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "behaviors": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "requirement",
+          "statement"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\A[a-z0-9][a-z0-9_-]*\\Z"
+          },
+          "requirement": {
+            "enum": [
+              "core",
+              "optional"
+            ]
+          },
+          "statement": {
+            "type": "string",
+            "pattern": "(?s).*\\S.*"
+          }
+        }
+      }
+    },
+    "input": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "context",
+          "action",
+          "feature",
+          "control",
+          "edge"
+        ],
+        "properties": {
+          "context": {
+            "type": "string",
+            "pattern": "\\A[a-z0-9][a-z0-9_-]*\\Z"
+          },
+          "action": {
+            "type": "string",
+            "pattern": "\\A[a-z0-9][a-z0-9_-]*\\Z"
+          },
+          "feature": {
+            "type": "string",
+            "pattern": "\\A[a-z0-9][a-z0-9_-]*\\Z"
+          },
+          "control": {
+            "type": "string",
+            "pattern": "(?s).*\\S.*"
+          },
+          "edge": {
+            "enum": [
+              "press",
+              "release",
+              "held"
+            ]
+          }
+        }
+      }
+    },
+    "state": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "unit",
+          "observation",
+          "tolerance"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\A[a-z0-9][a-z0-9_-]*\\Z"
+          },
+          "kind": {
+            "type": "string",
+            "pattern": "(?s).*\\S.*"
+          },
+          "unit": {
+            "type": "string",
+            "pattern": "(?s).*\\S.*"
+          },
+          "observation": {
+            "type": "string",
+            "pattern": "(?s).*\\S.*"
+          },
+          "tolerance": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "media": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "display",
+        "cues",
+        "persistence",
+        "assets"
+      ],
+      "properties": {
+        "display": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "width",
+            "height",
+            "unit"
+          ],
+          "properties": {
+            "width": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "unit": {
+              "type": "string",
+              "pattern": "(?s).*\\S.*"
+            }
+          }
+        },
+        "cues": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\A[a-z0-9][a-z0-9_-]*\\Z"
+          }
+        },
+        "persistence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "fields"
+          ],
+          "properties": {
+            "mode": {
+              "enum": [
+                "volatile",
+                "persistent"
+              ]
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\A[a-z0-9][a-z0-9_-]*\\Z"
+              }
+            }
+          }
+        },
+        "assets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "rights"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "\\A[a-z0-9][a-z0-9_-]*\\Z"
+              },
+              "rights": {
+                "enum": [
+                  "private-test",
+                  "redistributable"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

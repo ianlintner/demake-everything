@@ -1,0 +1,74 @@
+{
+  "version": "port-source/0.1",
+  "source": {
+    "id": "tally-counter",
+    "revision": "counter-1",
+    "form": "external-dossier",
+    "language": "tally-asm",
+    "machine": "tally-box",
+    "medium": "cartridge",
+    "rights": "redistributable",
+    "evidence": "owner-declared-counter-notes",
+    "clock": {
+      "numerator": 60,
+      "denominator": 1,
+      "unit": "tick-per-second",
+      "basis": "declared"
+    }
+  },
+  "behaviors": [
+    {
+      "id": "count",
+      "requirement": "core",
+      "statement": "Each press advances the tally by one."
+    },
+    {
+      "id": "reset",
+      "requirement": "optional",
+      "statement": "A press in reset context returns the tally to zero."
+    }
+  ],
+  "input": [
+    {
+      "context": "counting",
+      "action": "tally",
+      "feature": "count",
+      "control": "button-a",
+      "edge": "press"
+    },
+    {
+      "context": "reset",
+      "action": "clear",
+      "feature": "reset",
+      "control": "button-a",
+      "edge": "press"
+    }
+  ],
+  "state": [
+    {
+      "id": "tally-value",
+      "kind": "counter",
+      "unit": "tally",
+      "observation": "Shown as a number on the display.",
+      "tolerance": 0
+    }
+  ],
+  "media": {
+    "display": {
+      "width": 160,
+      "height": 144,
+      "unit": "pixels"
+    },
+    "cues": [],
+    "persistence": {
+      "mode": "volatile",
+      "fields": []
+    },
+    "assets": [
+      {
+        "id": "tally-font",
+        "rights": "redistributable"
+      }
+    ]
+  }
+}
