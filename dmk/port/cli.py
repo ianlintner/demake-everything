@@ -259,11 +259,12 @@ def main(argv: list[str] | None = None) -> int:
     comparisons: dict[tuple[str, Any], dict] = {}
     if command == "plan" and against:
         try:
-            comparisons = plan_mod.load_comparisons(
+            comparisons, cwarnings = plan_mod.load_comparisons(
                 [(f"AGAINST[{n}]", b) for n, b in enumerate(against, 1)],
                 source.get("id"), root, opts["to"])
         except plan_mod.ComparisonError as exc:
             return _fail(None, json_mode, command, roots, [str(exc)], warnings)
+        warnings = _clean(warnings + cwarnings, roots)
     prior = None
     if prior_path is not None:
         try:

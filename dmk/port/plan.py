@@ -1,9 +1,12 @@
 """Directional comparison and worklist for `dmk port plan` (read-only)."""
 from __future__ import annotations
 
+import os
+import stat
 from pathlib import Path
 from typing import Any
 
+from dmk import conformance
 from dmk.port import inventory
 
 _CORE = "core"
@@ -30,8 +33,24 @@ def _dropped(record: dict | None) -> bool:
     return isinstance(disp, dict) and disp.get("action") == "drop"
 
 
-def _controls_equal(a: Any, b: Any) -> bool:
-    return a == b
+def json_equal(a: Any, b: Any) -> bool:
+    """Deep JSON equality that distinguishes booleans from numbers."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return len(a) == len(b) and all(k in b and json_equal(v, b[k]) for k, v in a.items())
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(json_equal(x, y) for x, y in zip(a, b))
+    return type(a) is type(b) and a == b
+
+
+def _core_drop(src: dict | None, tgt: dict | None) -> bool:
+    for rec, other in ((src, tgt), (tgt, src)):
+        if _is_core(rec) and (other is None or _dropped(other) or _dropped(rec)):
+            return True
+    return False
 
 
 def _item(fid: str, src: dict | None, tgt: dict | None, controls_equal: bool) -> dict:
@@ -44,15 +63,13 @@ def _item(fid: str, src: dict | None, tgt: dict | None, controls_equal: bool) ->
     elif tgt is None:
         relation = "source_only"
     else:
-        a, b = src.get("definition"), tgt.get("definition")
-        relation = "shared" if a == b else "changed"
+        relation = "shared" if json_equal(src.get("definition"), tgt.get("definition")) else "changed"
     review: list[str] = []
     if relation != "shared":
         review.append("definition")
-    if src is not None and tgt is not None and src.get("disposition") != tgt.get("disposition"):
+    if src is None or tgt is None or not json_equal(src.get("disposition"), tgt.get("disposition")):
         review.append("decision")
-    src_core, tgt_core = _is_core(src), _is_core(tgt)
-    if (src_core and (tgt is None or _dropped(tgt))) or (tgt_core and (src is None or _dropped(src))):
+    if _core_drop(src, tgt):
         review.append("core_drop")
     if not controls_equal:
         review.append("controls")
@@ -74,15 +91,10 @@ def work_for(source: dict, comparison: dict | None) -> list[dict]:
     """Build sorted work items for one listed plan row."""
     src = _by_id(source)
     if comparison is None:
-        out = []
-        for fid in sorted(src):
-            item = _item(fid, src[fid], None, controls_equal=False)
-            item["relation"] = "unmapped"
-            item["review"] = list(_UNMAPPED_REVIEW)
-            out.append(item)
-        return out
+        return [_item(fid, src[fid], None, controls_equal=False) | {
+            "relation": "unmapped", "review": list(_UNMAPPED_REVIEW)} for fid in sorted(src)]
     tgt = _by_id(comparison)
-    controls_equal = _controls_equal(source.get("controls", []), comparison.get("controls", []))
+    controls_equal = json_equal(source.get("controls", []), comparison.get("controls", []))
     return [_item(fid, src.get(fid), tgt.get(fid), controls_equal)
             for fid in sorted(set(src) | set(tgt))]
 
@@ -94,28 +106,83 @@ def next_action(work: list[dict]) -> str:
     return "no structural differences"
 
 
+def _check_tree(path: Path, label: str) -> None:
+    """Bound every child of a comparison bundle: regular files only, no links."""
+    try:
+        real = path.resolve()
+    except (RuntimeError, OSError):
+        raise ComparisonError(f"{label}: path invalid") from None
+
+    def _bad(exc: OSError) -> None:
+        raise exc
+
+    try:
+        for folder, dirs, files in os.walk(real, onerror=_bad):
+            for name in (*dirs, *files):
+                child = Path(folder, name)
+                try:
+                    st = os.lstat(child)
+                except OSError:
+                    raise ComparisonError(f"{label}: invalid showcase") from None
+                if stat.S_ISLNK(st.st_mode):
+                    raise ComparisonError(f"{label}: invalid showcase")
+                if not stat.S_ISDIR(st.st_mode) and not stat.S_ISREG(st.st_mode):
+                    raise ComparisonError(f"{label}: invalid showcase")
+    except ComparisonError:
+        raise
+    except OSError:
+        raise ComparisonError(f"{label}: invalid showcase") from None
+
+
+def _pack_valid(root: Path, tid: str) -> bool:
+    pack = root / tid
+    try:
+        if pack.is_symlink() or not pack.is_dir():
+            return False
+        platform = pack / "platform.yaml"
+        if platform.is_symlink() or not platform.is_file():
+            return False
+        if conformance.pack_status(pack)[0] is not True:
+            return False
+        from dmk.port.targets import _validate_pack
+        return _validate_pack(pack, tid) is not None
+    except Exception:
+        return False
+
+
 def load_comparisons(paths: list[tuple[str, Path]], source_id: Any, root: Path,
-                     requested: list[str]) -> dict[tuple[str, Any], dict]:
+                     requested: list[str]) -> tuple[dict[tuple[str, Any], dict], list[str]]:
     """Validate each explicit `--against` showcase before joining.
 
-    Returns a map keyed by (target_id, profile). Raises ComparisonError.
+    Returns a map keyed by (target_id, profile) and preserved warnings.
+    Raises ComparisonError for any invalid bundle.
     """
     found: dict[tuple[str, Any], dict] = {}
+    warnings: list[str] = []
     for label, path in paths:
-        record, errors, _warnings = inventory.load_source(path, root)
+        _check_tree(path, label)
+        try:
+            record, errors, ws = inventory.load_source(path, root)
+        except Exception:
+            raise ComparisonError(f"{label}: invalid showcase") from None
         if errors or not isinstance(record, dict):
             raise ComparisonError(f"{label}: invalid showcase")
         if record.get("id") != source_id:
             raise ComparisonError(f"{label}: source id mismatch")
         machine = record.get("machine")
-        if machine not in requested:
+        if not isinstance(machine, str) or machine not in requested:
             raise ComparisonError(f"{label}: target not requested")
-        for profile in record.get("profiles", [None]):
-            key = (machine, profile)
-            if key in found:
-                raise ComparisonError(f"{label}: duplicate comparison")
-            found[key] = record
-    return found
+        if not _pack_valid(root, machine):
+            raise ComparisonError(f"{label}: invalid showcase")
+        profiles = record.get("profiles")
+        if not isinstance(profiles, list) or not profiles:
+            profiles = [None]
+        key = (machine, None) if profiles == [None] else (machine, profiles[0])
+        if key in found:
+            raise ComparisonError(f"{label}: duplicate comparison")
+        found[key] = record
+        warnings.extend(ws)
+    return found, warnings
 
 
 def build_plan(rows: list[dict], source: dict, comparisons: dict[tuple[str, Any], dict],
@@ -125,13 +192,13 @@ def build_plan(rows: list[dict], source: dict, comparisons: dict[tuple[str, Any]
     for row in rows:
         row["comparison"] = None
         row["work"] = []
-        key = (row["id"], row["profile"])
         if row["status"] != "listed":
             any_review = True
-            if key in comparisons:
+            keys = [k for k in comparisons if k[0] == row["id"]]
+            if keys:
                 warnings.append(f"comparison for {row['id']} could not be used: {row['status']}")
             continue
-        comp = comparisons.get(key)
+        comp = comparisons.get((row["id"], row["profile"]))
         if comp is None:
             work = work_for(source, None)
         else:
