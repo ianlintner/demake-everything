@@ -119,7 +119,12 @@ function setMode(mode) {
   keyboard.setSwitch(mode);
   clearHolds();
   sync();
-  if (mode !== 'off') syncSound();
+  if (mode !== 'off') {
+    // The context survives OFF (synth.stop keeps the unlock flag), so
+    // returning from OFF must restore the flag before reconciling the motor.
+    if (synth.state().unlocked) audioUnlocked = true;
+    syncSound();
+  }
   kick();
 }
 

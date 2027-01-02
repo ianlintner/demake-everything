@@ -522,3 +522,18 @@ test('setVolume moves the master bus and CR thump follows the sweep', async () =
   assert.ok(oscs.some((o) => Math.abs(o.stopped - 1.45) < 0.02), 'sweep ends at 450 ms');
   assert.ok(oscs.some((o) => Math.abs(o.started - 1.45) < 0.02), 'thump starts after the sweep');
 });
+
+test('stop keeps the unlock so a motor restart needs no new gesture', async () => {
+  const ctx = makeFakeContext({ currentTime: 1 });
+  const synth = createTtySynth(() => ctx);
+  await synth.unlock();
+  synth.trigger('motor', 0, 0.7);
+  assert.equal(synth.state().motorActive, true);
+  synth.stop(); // OFF / pagehide path: silences all, but the context is reusable
+  assert.equal(synth.state().motorActive, false);
+  assert.equal(synth.state().unlocked, true);
+  assert.equal(synth.state().activeNodes, 0);
+  synth.trigger('motor', 0, 0.7); // OFF -> ON reconciliation
+  assert.equal(synth.state().motorActive, true);
+  assert.equal(synth.state().counts.motor, 2);
+});
