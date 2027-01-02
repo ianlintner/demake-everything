@@ -7,9 +7,17 @@ import { createRibbon } from './ink.js';
 import { createRoom, VISIBLE_LINES } from './room.js';
 import { createKeyboard } from './keyboard.js';
 import { keyRows, keyForEvent, keyState, createKeyOwners, audioState } from './keys-ui.js';
-import {
-  createAudioScheduler, createTtySynth, audioSettingsFromControls, audioSnapshot, EVENT_TO_VOICE,
-} from './audio.js';
+import { createAudioScheduler, createTtySynth } from './audio.js';
+function clampVolume(v) {
+  const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 0;
+  return Math.min(100, Math.max(0, n));
+}
+function soundSettingsFromControls({ unlocked, switchMode, keysSoundChecked, printerSoundChecked, volume }) {
+  return { unlocked: Boolean(unlocked), switchMode, keysSound: Boolean(keysSoundChecked), printerSound: Boolean(printerSoundChecked), volume: clampVolume(volume) };
+}
+function makeAudioSnap({ unlocked, keysSound, printerSound, volume, counts, motorActive, activeNodes }) {
+  return { unlocked: Boolean(unlocked), keysSound: Boolean(keysSound), printerSound: Boolean(printerSound), volume: clampVolume(volume), counts: { ...counts }, motorActive: Boolean(motorActive), activeNodes };
+}
 
 const $ = (id) => document.getElementById(id);
 const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -48,7 +56,7 @@ const scheduler = createAudioScheduler({
 });
 const soundEls = { keysSound: $('tty-keys-sound'), printerSound: $('tty-printer-sound'), volume: $('tty-volume') };
 function soundSettings() {
-  return audioSettingsFromControls({
+  return soundSettingsFromControls({
     unlocked: audioUnlocked,
     switchMode: keyboard.state().switchMode,
     keysSoundChecked: soundEls.keysSound ? soundEls.keysSound.checked : true,
@@ -89,7 +97,7 @@ function gestureUnlock(e) {
     sync();
   });
 }
-window.addEventListener('pointerdown', gestureUnlock, { passive: true });
+window.addEventListener('pointerdown', gestureUnlock, { passive: true, capture: true });
 window.addEventListener('keydown', gestureUnlock, { capture: true });
 
 // Local echo (D19): with nothing connected, typed characters go through the pacer and the core, so they
@@ -398,7 +406,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pageshow', () => { if (!document.hidden && synth.state().unlocked) { audioUnlocked = true; syncSound(); } });
 
 function audioSnap() {
-  return audioSnapshot({
+  return makeAudioSnap({
     unlocked: audioUnlocked,
     keysSound: soundEls.keysSound?.checked ?? true,
     printerSound: soundEls.printerSound?.checked ?? true,

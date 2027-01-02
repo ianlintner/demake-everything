@@ -16,36 +16,11 @@ const INSTANT_COOLDOWN_MS = 40;
 const NOISE_DURATIONS = { keyClack: 0.022, printStrike: 0.045, lineFeed: 0.055, tapePunch: 0.030 };
 const NOISE_FILTERS = { keyClack: 3200, printStrike: 2400, lineFeed: 1800, tapePunch: 3600 };
 
-export const DEFAULT_SOUND_SETTINGS = Object.freeze({
-  unlocked: false, switchMode: 'local', keysSound: true, printerSound: true, volume: 70,
-});
-
 function clampVolume(v) {
   const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 0;
   return Math.min(100, Math.max(0, n));
 }
-
-export function audioSettingsFromControls({ unlocked, switchMode, keysSoundChecked, printerSoundChecked, volume }) {
-  return {
-    unlocked: Boolean(unlocked),
-    switchMode,
-    keysSound: Boolean(keysSoundChecked),
-    printerSound: Boolean(printerSoundChecked),
-    volume: clampVolume(volume),
-  };
-}
-
-export function audioSnapshot({ unlocked, keysSound, printerSound, volume, counts, motorActive, activeNodes }) {
-  return {
-    unlocked: Boolean(unlocked),
-    keysSound: Boolean(keysSound),
-    printerSound: Boolean(printerSound),
-    volume: clampVolume(volume),
-    counts: { ...counts },
-    motorActive: Boolean(motorActive),
-    activeNodes,
-  };
-}
+function normalizedVolume(v) { return clampVolume(v) / 100; }
 
 function emptyCounts() {
   return { motor: 0, keyClack: 0, printStrike: 0, carriageReturn: 0, lineFeed: 0, bell: 0, tapePunch: 0 };
@@ -61,11 +36,12 @@ export function createAudioScheduler({ sink, nowMs }) {
 
   function settingsGate(settings) {
     return Boolean(settings) && settings.unlocked === true && settings.switchMode !== 'off'
-      && Number(settings.volume) > 0;
+      && normalizedVolume(settings.volume) > 0;
   }
 
   function schedule(event, speedMode, settings) {
-    if (!event || typeof event !== 'object') return false;
+    if (!event || typeof event !== 'object' || Array.isArray(event)) return false;
+    if (typeof event.type !== 'string' || !Object.hasOwn(EVENT_TO_VOICE, event.type)) return false;
     const voice = EVENT_TO_VOICE[event.type];
     if (!voice || !settingsGate(settings)) return false;
     const toggle = event.type === 'key' ? settings.keysSound : settings.printerSound;
@@ -78,7 +54,7 @@ export function createAudioScheduler({ sink, nowMs }) {
       if (last !== undefined && atMs - last < INSTANT_COOLDOWN_MS) return false;
       lastAt.set(voice, atMs);
     }
-    const gain = Number(settings.volume) / 100;
+    const gain = normalizedVolume(settings.volume);
     sink(voice, atMs, gain);
     counts[voice] += 1;
     return true;
@@ -86,8 +62,8 @@ export function createAudioScheduler({ sink, nowMs }) {
 
   function syncMotor(settings) {
     const active = Boolean(settings) && settings.unlocked === true && settings.switchMode !== 'off'
-      && Boolean(settings.printerSound) && Number(settings.volume) > 0;
-    const level = active ? Number(settings.volume) / 100 : 0;
+      && Boolean(settings.printerSound) && normalizedVolume(settings.volume) > 0;
+    const level = active ? normalizedVolume(settings.volume) : 0;
     if (motorGain !== null && motorGain === level) return false;
     if (!active && motorGain === null) return false;
     const atMs = nowMs();
@@ -135,11 +111,19 @@ export function createTtySynth(getAudioContext) {
   let master = null; // sole destination bus; every voice connects through it
   let masterGain = 0;
 
+  const HEADROOM = 0.4; // scaled bus + per-voice ceilings keep mixed peaks below full scale
   function ensureMaster() {
     if (!master) {
       master = ctx.createGain();
-      master.gain.setValueAtTime(masterGain, ctx.currentTime);
-      master.connect(ctx.destination);
+      master.gain.setValueAtTime(masterGain * HEADROOM, ctx.currentTime);
+      if (typeof ctx.createDynamicsCompressor === 'function') {
+        try {
+          const limiter = ctx.createDynamicsCompressor();
+          limiter.threshold.value = -12; limiter.ratio.value = 20; limiter.knee.value = 0;
+          limiter.attack.value = 0.001; limiter.release.value = 0.05;
+          master.connect(limiter); limiter.connect(ctx.destination); track(limiter);
+        } catch { master.connect(ctx.destination); }
+      } else master.connect(ctx.destination);
       track(master);
     }
     return master;
@@ -151,7 +135,7 @@ export function createTtySynth(getAudioContext) {
     const bus = ensureMaster();
     const now = ctx.currentTime;
     try { bus.gain.setValueAtTime(bus.gain.value, now); } catch {}
-    try { bus.gain.linearRampToValueAtTime(v, now + 0.02); } catch { bus.gain.setValueAtTime(v, now); }
+    try { bus.gain.linearRampToValueAtTime(v * HEADROOM, now + 0.02); } catch { bus.gain.setValueAtTime(v * HEADROOM, now); }
   }
 
   const burstGroups = new WeakMap(); // source node -> chain nodes created with it
@@ -185,8 +169,8 @@ export function createTtySynth(getAudioContext) {
     filter.type = 'lowpass';
     filter.frequency.value = 240;
     const out = ctx.createGain();
-    out.gain.value = 0.45;
-    out.gain.setValueAtTime(0.45, start);
+    out.gain.setValueAtTime(0.25, start);
+    out.gain.linearRampToValueAtTime(0.25, start);
     filter.connect(out);
     out.connect(ensureMaster());
     const oscs = [];
@@ -228,7 +212,7 @@ export function createTtySynth(getAudioContext) {
     filter.frequency.value = filterHz;
     const out = ctx.createGain();
     out.gain.setValueAtTime(0, start);
-    out.gain.linearRampToValueAtTime(gain * 0.8, start + 0.002);
+    out.gain.linearRampToValueAtTime(gain * 0.5, start + 0.002);
     out.gain.linearRampToValueAtTime(0, start + duration);
     source.connect(filter);
     filter.connect(out);
@@ -249,7 +233,7 @@ export function createTtySynth(getAudioContext) {
       osc.frequency.value = freq;
       const out = ctx.createGain();
       out.gain.setValueAtTime(0, start);
-      out.gain.linearRampToValueAtTime(gain * 0.45, start + 0.003);
+      out.gain.linearRampToValueAtTime(gain * 0.3, start + 0.003);
       out.gain.exponentialRampToValueAtTime(0.001, start + duration);
       osc.connect(out);
       out.connect(ensureMaster());
@@ -269,7 +253,7 @@ export function createTtySynth(getAudioContext) {
     osc.frequency.linearRampToValueAtTime(70, start + duration);
     const out = ctx.createGain();
     out.gain.setValueAtTime(0, start);
-    out.gain.linearRampToValueAtTime(gain * 0.8, start + 0.01);
+    out.gain.linearRampToValueAtTime(gain * 0.5, start + 0.01);
     out.gain.linearRampToValueAtTime(0, start + duration);
     osc.connect(out);
     out.connect(ensureMaster());
@@ -283,7 +267,7 @@ export function createTtySynth(getAudioContext) {
     const thumpGain = ctx.createGain();
     const thumpAt = start + duration;
     thumpGain.gain.setValueAtTime(0, thumpAt);
-    thumpGain.gain.linearRampToValueAtTime(gain * 0.64, thumpAt + 0.005);
+    thumpGain.gain.linearRampToValueAtTime(gain * 0.4, thumpAt + 0.005);
     thumpGain.gain.linearRampToValueAtTime(0, thumpAt + 0.045);
     thump.connect(thumpGain);
     thumpGain.connect(ensureMaster());
@@ -323,7 +307,7 @@ export function createTtySynth(getAudioContext) {
     if (!unlocked || !ctx || ctx.state === 'closed' || !AUDIO_VOICES.includes(voice)) return;
     const level = Math.min(1, Math.max(0, Number(gain) || 0));
     if (voice === 'motor') {
-      if (level <= 0) { setVolume(0); stopMotor(); return; }
+      if (level <= 0) { stopMotor(); return; } // motor stop must not mute the shared bus (key clacks)
       setVolume(level);
       if (!motorNodes.length) startMotor(level);
       else updateMotorGain(level);
@@ -337,11 +321,11 @@ export function createTtySynth(getAudioContext) {
 
   function stop() {
     stopMotor();
-    if (master) { try { master.gain.setValueAtTime(0, ctx ? ctx.currentTime : 0); } catch {} }
     for (const node of [...active]) silence(node);
     active.clear();
     master = null;
-    masterGain = 0;
+    // Keep masterGain: the bus is rebuilt at the remembered level, so a
+    // silenced synth (e.g. pagehide) does not mute later key clacks.
     // The unlock flag is kept: the context is reusable and the caller gates
     // all scheduling on visibility/mode, so a pageshow sync can restart it.
   }

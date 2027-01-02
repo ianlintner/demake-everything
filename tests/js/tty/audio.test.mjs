@@ -7,13 +7,11 @@ import * as keysUi from '../../../web/tty/keys-ui.js';
 
 const {
   AUDIO_VOICES, EVENT_TO_VOICE, createAudioScheduler, createTtySynth,
-  DEFAULT_SOUND_SETTINGS, audioSettingsFromControls, audioSnapshot,
 } = audio;
 
 const { audioState } = keysUi;
 
 const CTX_EXPORTS = ['AUDIO_VOICES', 'EVENT_TO_VOICE', 'createAudioScheduler', 'createTtySynth'];
-const VIEW_EXPORTS = ['DEFAULT_SOUND_SETTINGS', 'audioSettingsFromControls', 'audioSnapshot'];
 
 function settings(over = {}) {
   return { unlocked: true, switchMode: 'local', keysSound: true, printerSound: true, volume: 70, ...over };
@@ -99,8 +97,8 @@ function makeFakeContext({ currentTime = 0, state = 'running', resumeError = nul
 // ---------------------------------------------------------------------------
 test('audio.js exports exactly the contract surface', () => {
   for (const name of CTX_EXPORTS) assert.ok(Object.hasOwn(audio, name), `missing export ${name}`);
-  // No stray runtime exports beyond the four contract names and the view helpers.
-  const extra = Object.keys(audio).filter((k) => !CTX_EXPORTS.includes(k) && !VIEW_EXPORTS.includes(k));
+  // No stray runtime exports beyond the four contract names.
+  const extra = Object.keys(audio).filter((k) => !CTX_EXPORTS.includes(k));
   assert.deepEqual(extra, [], `unexpected exports: ${extra.join(', ')}`);
   assert.equal(typeof audio.AUDIO_VOICES, 'object');
   assert.ok(Object.isFrozen(audio.AUDIO_VOICES));
@@ -117,8 +115,18 @@ test('EVENT_TO_VOICE maps the six events to voices', () => {
   });
 });
 
-test('default sound settings match the UI defaults', () => {
-  assert.deepEqual({ ...DEFAULT_SOUND_SETTINGS }, { unlocked: false, switchMode: 'local', keysSound: true, printerSound: true, volume: 70 });
+test('scheduler rejects inherited/array event types and clamps volume', () => {
+  const sent = [];
+  const sched = createAudioScheduler({ sink: (v, a, g) => sent.push({ v, a, g }), nowMs: makeClock().now });
+  for (const bad of ['constructor', 'toString', '__proto__', 'hasOwnProperty', ['key'], 42, null]) {
+    assert.equal(sched.schedule({ type: bad }, '1x', settings()), false, String(bad));
+  }
+  assert.equal(sent.length, 0);
+  assert.deepEqual(Object.keys(sched.counts()).sort(), [...AUDIO_VOICES].sort());
+  assert.equal(sched.schedule({ type: 'key' }, '1x', settings({ volume: 250 })), true);
+  assert.equal(sent.at(-1).g, 1);
+  assert.equal(sched.syncMotor(settings({ volume: 250 })), true);
+  assert.equal(sent.at(-1).g, 1);
 });
 
 // ---------------------------------------------------------------------------
@@ -451,24 +459,19 @@ test('trigger respects live gain below the bounded ceiling', async () => {
 // ---------------------------------------------------------------------------
 // UI view helpers (keys-ui.js)
 // ---------------------------------------------------------------------------
-test('audioSettingsFromControls reads toggles and clamps volume', () => {
-  assert.deepEqual(audioSettingsFromControls({ unlocked: false, switchMode: 'local', keysSoundChecked: true, printerSoundChecked: true, volume: 70 }),
-    { unlocked: false, switchMode: 'local', keysSound: true, printerSound: true, volume: 70 });
-  assert.deepEqual(audioSettingsFromControls({ unlocked: true, switchMode: 'off', keysSoundChecked: false, printerSoundChecked: false, volume: 0 }),
-    { unlocked: true, switchMode: 'off', keysSound: false, printerSound: false, volume: 0 });
-  // Volume is clamped to 0..100 and rounded to an integer.
-  assert.equal(audioSettingsFromControls({ unlocked: true, switchMode: 'local', keysSoundChecked: true, printerSoundChecked: true, volume: -5 }).volume, 0);
-  assert.equal(audioSettingsFromControls({ unlocked: true, switchMode: 'local', keysSoundChecked: true, printerSoundChecked: true, volume: 250 }).volume, 100);
-  assert.equal(audioSettingsFromControls({ unlocked: true, switchMode: 'local', keysSoundChecked: true, printerSoundChecked: true, volume: 33.6 }).volume, 34);
-});
 
-test('audioSnapshot copies the sound snapshot', () => {
-  const snap = audioSnapshot({ unlocked: true, keysSound: true, printerSound: false, volume: 70, counts: { motor: 1, bell: 2 }, motorActive: true, activeNodes: 3 });
-  assert.deepEqual(Object.keys(snap).sort(), ['activeNodes', 'counts', 'keysSound', 'motorActive', 'printerSound', 'unlocked', 'volume']);
-  assert.deepEqual(snap.counts, { motor: 1, bell: 2 });
-  snap.counts.motor = 99;
-  assert.deepEqual(snap.counts.motor, 99);
-  assert.equal(snap.activeNodes, 3);
+test('motor stop at zero does not mute the shared bus for key clacks', async () => {
+  const ctx = makeFakeContext({ currentTime: 0 });
+  const synth = createTtySynth(() => ctx);
+  await synth.unlock();
+  synth.trigger('motor', 0, 0.7);
+  synth.setVolume(0.7);
+  synth.trigger('motor', 0, 0); // printer mute: motor only
+  const bus = ctx.nodes.find((n) => n.kind === 'gain');
+  assert.ok(Math.abs(bus.gain.ramp[0] - 0.28) < 1e-9); // 0.7 * 0.4 headroom, unchanged by motor stop
+  assert.equal(synth.state().motorActive, false);
+  synth.trigger('keyClack', 0, 0.7);
+  assert.ok(ctx.nodes.length > 2);
 });
 
 test('audioState describes audio controls from a keyboard snapshot', () => {
@@ -516,7 +519,7 @@ test('setVolume moves the master bus and CR thump follows the sweep', async () =
   await synth.unlock();
   synth.setVolume(0.4);
   const bus = ctx.nodes.find((n) => n.kind === 'gain');
-  assert.equal(bus.gain.ramp[0], 0.4);
+  assert.ok(Math.abs(bus.gain.ramp[0] - 0.16) < 1e-9); // 0.4 requested * 0.4 headroom
   synth.trigger('carriageReturn', 0, 0.7, { sweepMs: 450 });
   const oscs = ctx.nodes.filter((n) => n.kind === 'oscillator');
   assert.ok(oscs.some((o) => Math.abs(o.stopped - 1.45) < 0.02), 'sweep ends at 450 ms');
