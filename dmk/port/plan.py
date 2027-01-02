@@ -67,7 +67,7 @@ def _item(fid: str, src: dict | None, tgt: dict | None, controls_equal: bool) ->
     review: list[str] = []
     if relation != "shared":
         review.append("definition")
-    if src is None or tgt is None or not json_equal(src.get("disposition"), tgt.get("disposition")):
+    if src is not None and tgt is not None and not json_equal(src.get("disposition"), tgt.get("disposition")):
         review.append("decision")
     if _core_drop(src, tgt):
         review.append("core_drop")

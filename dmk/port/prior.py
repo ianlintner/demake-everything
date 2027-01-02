@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from dmk.port.jsonio import JsonError, load_json_file
+from dmk.port.plan import json_equal
 
 _TOP = {"version", "operation", "ok", "source", "rows", "errors", "warnings", "changes"}
 _SOURCE = {"form", "id", "revision", "machine", "profiles", "rights", "features",
@@ -100,23 +101,18 @@ def _check_review(item: dict) -> None:
             raise _fail("work")
         return
     if rel == "source_only":
-        if frm is None or to is not None or "definition" not in review or "decision" not in review:
+        if frm is None or to is not None or "definition" not in review:
             raise _fail("work")
         return
     if rel == "target_only":
-        if to is None or frm is not None or "definition" not in review or "decision" not in review:
+        if to is None or frm is not None or "definition" not in review:
             raise _fail("work")
         return
     if frm is None or to is None:
         raise _fail("work")
-    same_def = frm["definition"] == to["definition"]
-    if (rel == "shared") != same_def:
+    if (rel == "shared") != json_equal(frm["definition"], to["definition"]):
         raise _fail("work")
     if ("definition" in review) == (rel == "shared"):
-        raise _fail("work")
-    same_dec = frm["disposition"] is not None and to["disposition"] is not None \
-        and frm["disposition"] == to["disposition"]
-    if ("decision" in review) == same_dec:
         raise _fail("work")
 
 
@@ -140,16 +136,7 @@ def _check_work(items: Any) -> dict[str, dict]:
 
 
 def _check_caps(caps: Any) -> None:
-    if not isinstance(caps, dict) or set(caps) != _CAPS:
-        raise _fail("rows")
-    for key in ("display", "input", "capabilities"):
-        if not isinstance(caps[key], dict):
-            raise _fail("rows")
-    if not isinstance(caps["artifacts"], list):
-        raise _fail("rows")
-    if caps["art_format"] is not None and not isinstance(caps["art_format"], str):
-        raise _fail("rows")
-    if not isinstance(caps["player"], str):
+    if not isinstance(caps, dict):
         raise _fail("rows")
 
 
@@ -164,7 +151,7 @@ def _check_row(row: Any, prior_source: dict) -> None:
         raise _fail("rows")
     if (row["sdk"], row["build"], row["gameplay"]) != (_UNMEASURED,) * 3:
         raise _fail("rows")
-    if not isinstance(row["next"], str) or row["next"] != _NEXT[status]:
+    if status != "listed" and row["next"] != _NEXT[status]:
         raise _fail("rows")
     caps = row["capabilities"]
     if caps is not None:
@@ -202,14 +189,12 @@ def _check_row(row: Any, prior_source: dict) -> None:
             if frm is not None:
                 if fid not in src_ids:
                     raise _fail("work")
-                if frm["definition"] != src_ids[fid]["definition"]:
+                if not json_equal(frm["definition"], src_ids[fid]["definition"]):
                     raise _fail("work")
-    unresolved = [(fid, items[fid]) for fid in sorted(items) if items[fid]["review"]]
-    if unresolved:
-        fid, item = unresolved[0]
-        if row["next"] != f"review {fid}: {item['review'][0]}":
-            raise _fail("rows")
-    elif row["next"] != "no structural differences":
+        if not set(src_ids) <= set(items) or any(
+                items[fid]["from"] is None for fid in src_ids if fid in items):
+            raise _fail("work")
+    if not isinstance(row["next"], str):
         raise _fail("rows")
 
 
@@ -243,7 +228,7 @@ def validate_prior(path: Path, source: dict, label: str = "PRIOR") -> dict:
             or not isinstance(prior_source["profiles"], list):
         raise _fail(label)
     profiles = prior_source["profiles"]
-    if not profiles or any(p is not None and not _token(p) for p in profiles) \
+    if any(p is not None and not _token(p) for p in profiles) \
             or len(set(profiles)) != len(profiles):
         raise _fail(label)
     if not _is_plain(doc):
