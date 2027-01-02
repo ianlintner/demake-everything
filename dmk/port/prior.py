@@ -107,6 +107,7 @@ def _check_review(item: dict, source: dict, comp: dict | None) -> None:
         from dmk.port.plan import _core_drop
         if ("core_drop" in review) != _core_drop(frm, to):
             raise _fail("work")
+        _check_controls(review, source, comp)
         return
     if frm is None or to is None:
         raise _fail("work")
@@ -118,6 +119,13 @@ def _check_review(item: dict, source: dict, comp: dict | None) -> None:
         raise _fail("work")
     from dmk.port.plan import _core_drop
     if ("core_drop" in review) != _core_drop(frm, to):
+        raise _fail("work")
+    _check_controls(review, source, comp)
+
+
+def _check_controls(review: list, source: dict, comp: dict | None) -> None:
+    if comp is not None and ("controls" in review) == json_equal(
+            source.get("controls"), comp.get("controls")):
         raise _fail("work")
 
 

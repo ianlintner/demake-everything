@@ -208,6 +208,28 @@ class DiffTests(unittest.TestCase):
                                  "--diff", str(p)])
         self.assertEqual(code, 2, env)
 
+    def test_controls_inconsistent_priors_rejected(self):
+        def bad(doc):
+            code, env, err = self.diff(self.write(doc))
+            self.assertEqual(code, 2, env); self.assertIsNone(env["source"])
+            self.assertEqual(env["rows"], []); self.assertEqual(err, "")
+        # drop controls flag on a shared item (source vs comparison differ)
+        d = copy.deepcopy(self.prior)
+        w = d["rows"][0]["work"][0]
+        self.assertIn("controls", w["review"])
+        w["review"] = [r for r in w["review"] if r != "controls"]
+        bad(d)
+        # drop controls flag on a one-sided (target_only) item
+        d = copy.deepcopy(self.prior)
+        w = next(x for x in d["rows"][0]["work"] if x["relation"] == "target_only")
+        self.assertIn("controls", w["review"])
+        w["review"] = [r for r in w["review"] if r != "controls"]
+        bad(d)
+        # spurious controls: make comparison controls equal to source controls
+        d = copy.deepcopy(self.prior)
+        d["rows"][0]["comparison"]["controls"] = copy.deepcopy(d["source"]["controls"])
+        bad(d)
+
     def test_prior_with_gaps_is_accepted(self):
         code, out, _ = run(["plan", NES, "--to", "snes,sms", "--against", SNES, "--json"])
         p = self.write(json.loads(out), "gaps.json")
