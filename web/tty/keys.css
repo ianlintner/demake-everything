@@ -37,10 +37,15 @@
 .tty-power-off[data-off="true"] { background: #b0412e; color: #fff; }
 .tty-loopback { min-height: 44px; display: flex; align-items: center; gap: .6rem; }
 .tty-loopback input { width: 24px; height: 24px; }
-@media (max-width: 480px) {
-  .controls button, .controls input, .controls label, .controls meter, .controls .ribbon, .controls .tear { min-height: 44px; }
-  .controls .ribbon { align-items: center; }
-  .tty-key { min-width: 44px; min-height: 44px; }
+/* Sound controls: clicky-keys toggle, printer-sounds toggle, master volume slider. */
+.controls .sound { flex-wrap: wrap; row-gap: .35rem; }
+.controls .sound-toggle { min-height: 44px; min-width: 44px; display: flex; align-items: center; gap: .6rem; flex: 0 1 auto; cursor: pointer; }
+.controls .sound-toggle input[type="checkbox"] { width: 44px; height: 44px; flex: 0 0 auto; margin: 0; cursor: pointer; touch-action: manipulation; accent-color: #b0412e; }
+.controls .sound-volume { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; flex: 1 1 auto; min-width: 0; }
+.controls .sound-volume label { min-height: 44px; flex: 0 0 auto; }
+.controls .sound-volume input[type="range"] {
+  min-height: 44px; min-width: 44px; flex: 1 1 auto; width: min(12rem, 100%); max-width: 100%;
+  accent-color: #b0412e; cursor: pointer; touch-action: manipulation;
 }
 @media (prefers-reduced-motion: reduce) {
   .tty-key { transition: none; }

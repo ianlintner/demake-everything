@@ -6,7 +6,10 @@ import { ROLL_LINES } from './faults.js';
 import { createRibbon } from './ink.js';
 import { createRoom, VISIBLE_LINES } from './room.js';
 import { createKeyboard } from './keyboard.js';
-import { keyRows, keyForEvent, keyState, createKeyOwners } from './keys-ui.js';
+import { keyRows, keyForEvent, keyState, createKeyOwners, audioState } from './keys-ui.js';
+import {
+  createAudioScheduler, createTtySynth, audioSettingsFromControls, audioSnapshot, EVENT_TO_VOICE,
+} from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -22,6 +25,7 @@ els.viewport.style.setProperty('--visible-lines', String(VISIBLE_LINES));
 let offSince = null; let accumulatedOff = 0;
 const frozenNow = () => performance.now() - accumulatedOff - (offSince === null ? 0 : performance.now() - offSince);
 
+let currentSpeed = '1x';
 let station;
 const room = createRoom({
   els, tty, ribbon,
@@ -29,15 +33,67 @@ const room = createRoom({
   reducedMotion: () => motion.matches,
   seed: 1974,
 });
+
+// Sound (D14-D16): pure scheduler + lazily gesture-unlocked Web Audio synth.
+// The AudioContext factory is lazy; nothing is created until a trusted gesture unlocks it.
+let audioUnlocked = false;
+const synth = createTtySynth(() => {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  return Ctx ? new Ctx() : null;
+});
+const scheduler = createAudioScheduler({
+  sink: (voice, atMs, gain) => synth.trigger(voice, atMs, gain),
+  nowMs: frozenNow,
+});
+const soundEls = { keysSound: $('tty-keys-sound'), printerSound: $('tty-printer-sound'), volume: $('tty-volume') };
+function soundSettings() {
+  return audioSettingsFromControls({
+    unlocked: audioUnlocked,
+    switchMode: keyboard.state().switchMode,
+    keysSoundChecked: soundEls.keysSound ? soundEls.keysSound.checked : true,
+    printerSoundChecked: soundEls.printerSound ? soundEls.printerSound.checked : true,
+    volume: soundEls.volume ? Number(soundEls.volume.value) : 70,
+  });
+}
+// Reconcile the motor loop against the current settings (start, gain update, or stop).
+function syncSound() { scheduler.syncMotor(soundSettings()); }
+// Schedule one sound event at delivery; the scheduler applies toggles, OFF/volume mute and instant cooldowns.
+function soundEvent(event, speedMode = currentSpeed) {
+  return scheduler.schedule(event, speedMode, soundSettings());
+}
+// Map room.receive(code)'s returned events onto voices; no sound on space/DEL/ignored/fault-held.
+function soundForRoomEvent(event) {
+  if (event.type === 'print') soundEvent({ type: 'strike' });
+  else if (event.type === 'carriage_return') soundEvent({ type: 'cr' });
+  else if (event.type === 'line_feed') soundEvent({ type: 'lf' });
+  else if (event.type === 'bell') soundEvent({ type: 'bell' });
+}
+// Unlock only from a trusted user gesture (pointerdown/keydown), never on load.
+function gestureUnlock(e) {
+  if (audioUnlocked) return;
+  if (e && typeof e.isTrusted === 'boolean' && !e.isTrusted) return;
+  synth.unlock().then((ok) => { audioUnlocked = Boolean(ok); if (audioUnlocked) syncSound(); sync(); });
+}
+window.addEventListener('pointerdown', gestureUnlock, { passive: true });
+window.addEventListener('keydown', gestureUnlock, { capture: true });
+
 // Local echo (D19): with nothing connected, typed characters go through the pacer and the core, so they
 // print at the selected pace. Paper-out and jam (D9) start off; the station holds characters while one is on.
-station = createStation({ now: frozenNow, receive: (code) => room.receive(code), faultOptions: { seed: 1974 } });
+station = createStation({
+  now: frozenNow,
+  receive: (code) => {
+    const events = room.receive(code);
+    for (const event of events) soundForRoomEvent(event);
+    return events;
+  },
+  faultOptions: { seed: 1974 },
+});
 const keyboard = createKeyboard({
   nowMs: frozenNow,
   onLocalByte: (byte) => station.pacer.enqueue([byte]),
   onLineByte: () => {},
   onBreak: () => {},
-  onCoreEvent: () => {},
+  onCoreEvent: (coreEvent) => { if (coreEvent?.type === 'key') soundEvent({ type: 'key' }); },
   lineLoopback: true,
 });
 function setMode(mode) {
@@ -47,7 +103,9 @@ function setMode(mode) {
   if (mode === 'off') { cancelPending(); clearHolds(); station.stopTape(); }
   keyboard.setSwitch(mode);
   clearHolds();
-  sync(); kick();
+  sync();
+  syncSound();
+  kick();
 }
 
 // The tape and fault controls, and the state the browser check reads back.
@@ -70,6 +128,15 @@ function sync() {
   $('ribbon-replace').disabled = off;
   const power = $('tty-power'); if (power) { power.dataset.off = String(off); power.textContent = off ? 'POWER OFF' : 'POWER ON'; }
   for (const radio of document.querySelectorAll('input[name="tty-mode"]')) radio.checked = radio.value === keyboard.state().switchMode;
+  const sound = audioState({
+    unlocked: audioUnlocked,
+    keysSoundChecked: soundEls.keysSound?.checked ?? true,
+    printerSoundChecked: soundEls.printerSound?.checked ?? true,
+    volume: soundEls.volume ? Number(soundEls.volume.value) : 70,
+  }, keyboard.state());
+  if (soundEls.keysSound) soundEls.keysSound.disabled = sound.disabled;
+  if (soundEls.printerSound) soundEls.printerSound.disabled = sound.disabled;
+  if (soundEls.volume) soundEls.volume.disabled = sound.disabled;
   const snap = keyboard.state();
   for (const btn of document.querySelectorAll('[data-tty-key]')) {
     const st = keyState(btn.dataset.ttyKey, snap);
@@ -241,7 +308,9 @@ ui.clearJam.addEventListener('click', () => { station.clearJam(); kick(); });
 $('roll-length').textContent = String(ROLL_LINES);
 
 for (const radio of document.querySelectorAll('input[name="speed"]')) {
-  radio.addEventListener('change', () => { if (radio.checked) { station.pacer.setSpeed(radio.value); keyboard.setSpeed(radio.value); kick(); } });
+  radio.addEventListener('change', () => {
+    if (radio.checked) { currentSpeed = radio.value; station.pacer.setSpeed(radio.value); keyboard.setSpeed(radio.value); syncSound(); kick(); }
+  });
 }
 $('ribbon-replace').addEventListener('click', () => room.replaceRibbon());
 
@@ -292,12 +361,30 @@ function tearOff() {
 $('tear-off').addEventListener('click', tearOff);
 $('tear-bar').addEventListener('click', tearOff);
 
+// Sound controls (D14-D16): toggles and master volume reconcile the motor; no unlocking here.
+if (soundEls.keysSound) soundEls.keysSound.addEventListener('change', () => { syncSound(); });
+if (soundEls.printerSound) soundEls.printerSound.addEventListener('change', () => { syncSound(); });
+if (soundEls.volume) soundEls.volume.addEventListener('input', () => { syncSound(); });
+window.addEventListener('pagehide', () => { synth.stop(); syncSound(); });
+
 // A hook for the page's later features and for the browser check.
-window.dmkTty = { tty, pacer: station.pacer, station, room, send, keyboard };
+window.dmkTty = { tty, pacer: station.pacer, station, room, send, keyboard, audio: { synth, scheduler } };
 window.__dmkTty = {
   get state() {
     const s = keyboard.state();
-    return { switchMode: s.switchMode, lineLoopback: s.lineLoopback, lineByteCount: s.lineByteCount, localByteCount: s.localByteCount, latchedKey: s.latchedKey, modifiers: { ...s.modifiers } };
+    return {
+      switchMode: s.switchMode, lineLoopback: s.lineLoopback, lineByteCount: s.lineByteCount,
+      localByteCount: s.localByteCount, latchedKey: s.latchedKey, modifiers: { ...s.modifiers },
+      audio: audioSnapshot({
+        unlocked: audioUnlocked,
+        keysSound: soundEls.keysSound?.checked ?? true,
+        printerSound: soundEls.printerSound?.checked ?? true,
+        volume: soundEls.volume ? Number(soundEls.volume.value) : 70,
+        counts: scheduler.counts(),
+        motorActive: synth.state().motorActive,
+        activeNodes: synth.state().activeNodes,
+      }),
+    };
   },
 };
 sync();
