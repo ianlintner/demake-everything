@@ -37,13 +37,13 @@ function makeFakeContext({ currentTime = 0, state = 'running', resumeError = nul
     destination: { __sink: true },
     resume() {
       ctx.resumeCalls += 1;
-      if (ctx.resumeError) { ctx.resumeFailures += 1; return Promise.reject(new Error(ctx.resumeError)); }
+      if (ctx.resumeError) { ctx.resumeFailures += 1; const e = ctx.resumeError; ctx.resumeError = null; return Promise.reject(new Error(e)); }
       ctx.state = 'running';
       return Promise.resolve();
     },
     createOscillator() {
       const node = {
-        kind: 'oscillator', frequency: { value: 440, setValueAtTime(v) { node.frequency.value = v; } },
+        kind: 'oscillator', frequency: { value: 440, setValueAtTime(v) { node.frequency.value = v; }, linearRampToValueAtTime(v, w) { node.frequency.ramp = [v, w]; } },
         type: 'sine', connectedTo: [], started: 0, stopped: 0, disconnected: false, ended: false,
         connect(target) { node.connectedTo.push(target); return target; }, disconnect() { node.disconnected = true; },
         start(when = 0) { node.started = when; },
@@ -347,10 +347,9 @@ test('unlock retries after a suspended context and a rejected resume', async () 
   const synth = createTtySynth(() => { factoryCalls += 1; ctx = makeFakeContext({ state: 'suspended', resumeError: factoryCalls === 1 ? 'resume failed' : null }); return ctx; });
   assert.equal(await synth.unlock(), false); // resume rejected -> not unlocked, no unhandled rejection
   assert.equal(synth.state().unlocked, false);
-  assert.equal(await synth.unlock(), true); // fresh gesture retry succeeds
+  assert.equal(await synth.unlock(), true); // fresh gesture retry reuses the same context
   assert.equal(synth.state().unlocked, true);
-  assert.equal(synth.state().unlocked, true);
-  assert.ok(factoryCalls >= 2);
+  assert.equal(factoryCalls, 1);
 });
 
 test('unlock tolerates an absent AudioContext factory returning null', async () => {
@@ -488,4 +487,38 @@ test('audioState marks controls disabled while OFF', () => {
   assert.equal(st.disabled, true);
   const on = audioState({ unlocked: false, keysSoundChecked: true, printerSoundChecked: true, volume: 40 }, { switchMode: 'local' });
   assert.equal(on.disabled, false);
+});
+
+test('notifySpeedMode resets instant cooldowns with no intervening delivery', () => {
+  const clock = makeClock(0);
+  const sched = createAudioScheduler({ sink: () => {}, nowMs: clock.now });
+  assert.equal(sched.schedule({ type: 'lf' }, 'instant', settings()), true);
+  clock.set(1);
+  assert.equal(sched.schedule({ type: 'lf' }, 'instant', settings()), false);
+  sched.notifySpeedMode('3x');
+  clock.set(1);
+  assert.equal(sched.schedule({ type: 'lf' }, 'instant', settings()), true);
+});
+
+test('scheduler.reset forgets motor state so unchanged settings restart it', () => {
+  const sent = [];
+  const sched = createAudioScheduler({ sink: (v, a, g) => sent.push({ v, a, g }), nowMs: makeClock().now });
+  assert.equal(sched.syncMotor(settings()), true);
+  sched.reset();
+  assert.equal(sched.motorActive(), false);
+  assert.equal(sched.syncMotor(settings()), true);
+  assert.equal(sched.counts().motor, 2);
+});
+
+test('setVolume moves the master bus and CR thump follows the sweep', async () => {
+  const ctx = makeFakeContext({ currentTime: 1 });
+  const synth = createTtySynth(() => ctx);
+  await synth.unlock();
+  synth.setVolume(0.4);
+  const bus = ctx.nodes.find((n) => n.kind === 'gain');
+  assert.equal(bus.gain.ramp[0], 0.4);
+  synth.trigger('carriageReturn', 0, 0.7, { sweepMs: 450 });
+  const oscs = ctx.nodes.filter((n) => n.kind === 'oscillator');
+  assert.ok(oscs.some((o) => Math.abs(o.stopped - 1.45) < 0.02), 'sweep ends at 450 ms');
+  assert.ok(oscs.some((o) => Math.abs(o.started - 1.45) < 0.02), 'thump starts after the sweep');
 });
