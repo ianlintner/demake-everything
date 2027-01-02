@@ -89,7 +89,7 @@ def _check_feature(rec: Any, fid: str) -> None:
             raise _fail("work")
 
 
-def _check_review(item: dict) -> None:
+def _check_review(item: dict, source: dict, comp: dict | None) -> None:
     review = item["review"]
     if not isinstance(review, list) or any(not isinstance(r, str) for r in review):
         raise _fail("work")
@@ -100,14 +100,12 @@ def _check_review(item: dict) -> None:
         if frm is None or to is not None or review != ["definition", "decision", "controls"]:
             raise _fail("work")
         return
-    if rel == "source_only":
-        if frm is None or to is not None or "definition" not in review \
-                or "decision" in review:
+    if rel in ("source_only", "target_only"):
+        if (frm is None) == (rel == "source_only") or (to is None) == (rel == "target_only") \
+                or "definition" not in review or "decision" not in review:
             raise _fail("work")
-        return
-    if rel == "target_only":
-        if to is None or frm is not None or "definition" not in review \
-                or "decision" in review:
+        from dmk.port.plan import _core_drop
+        if ("core_drop" in review) != _core_drop(frm, to):
             raise _fail("work")
         return
     if frm is None or to is None:
@@ -118,9 +116,12 @@ def _check_review(item: dict) -> None:
         raise _fail("work")
     if ("decision" in review) == json_equal(frm["disposition"], to["disposition"]):
         raise _fail("work")
+    from dmk.port.plan import _core_drop
+    if ("core_drop" in review) != _core_drop(frm, to):
+        raise _fail("work")
 
 
-def _check_work(items: Any) -> dict[str, dict]:
+def _check_work(items: Any, source: dict, comp: dict | None) -> dict[str, dict]:
     if not isinstance(items, list):
         raise _fail("work")
     seen: dict[str, dict] = {}
@@ -134,7 +135,7 @@ def _check_work(items: Any) -> dict[str, dict]:
             raise _fail("work")
         _check_feature(item["from"], fid)
         _check_feature(item["to"], fid)
-        _check_review(item)
+        _check_review(item, source, comp)
         seen[fid] = item
     return seen
 
@@ -176,7 +177,7 @@ def _check_row(row: Any, prior_source: dict) -> None:
         if work != [] or comp is not None:
             raise _fail("rows")
         return
-    items = _check_work(work)
+    items = _check_work(work, prior_source, comp)
     if not items:
         raise _fail("rows")
     src_ids = {f["id"]: f for f in prior_source["features"]}

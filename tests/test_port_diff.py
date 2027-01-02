@@ -191,18 +191,18 @@ class DiffTests(unittest.TestCase):
         w["to"]["disposition"] = None
         self.assertIn("decision", w["review"])
         bad(d)
-        # decision on a one-sided (target_only) item
+        # missing decision on a one-sided (target_only) item
         d = copy.deepcopy(self.prior)
         w = next(x for x in d["rows"][0]["work"] if x["relation"] == "target_only")
-        w["review"] = ["definition", "decision"] + [r for r in w["review"]
-                                                    if r not in ("definition", "decision")]
+        self.assertIn("decision", w["review"])
+        w["review"] = [r for r in w["review"] if r != "decision"]
         bad(d)
-        # decision on a one-sided (source_only) item, via reverse report
+        # missing decision on a one-sided (source_only) item, via reverse report
         code, out, _ = run(["plan", SNES, "--to", "nes", "--against", NES, "--json"])
         rev = json.loads(out)
         w = next(x for x in rev["rows"][0]["work"] if x["relation"] == "source_only")
-        w["review"] = ["definition", "decision"] + [r for r in w["review"]
-                                                    if r not in ("definition", "decision")]
+        self.assertIn("decision", w["review"])
+        w["review"] = [r for r in w["review"] if r != "decision"]
         p = self.write(rev, "rev.json")
         code, env, _ = run_json(["plan", SNES, "--to", "nes", "--against", NES,
                                  "--diff", str(p)])
@@ -228,6 +228,16 @@ class DiffTests(unittest.TestCase):
         self.assertEqual(code, 1, env)
         self.assertEqual(env["changes"], [{"id": "snes", "profile": None, "feature": "block_mining", "kind": "changed"}])
         self.assertEqual(env["rows"][0]["work"][0]["review"], ["decision", "controls"])
+
+    def test_added_row_single_null_feature_record(self):
+        # current has a row the prior lacks -> one added null-feature record
+        code, out, _ = run(["plan", NES, "--to", "snes,gameboy", "--against", SNES, "--json"])
+        two = json.loads(out)
+        code, env, _ = run_json(["plan", NES, "--to", "snes,gameboy", "--against", SNES,
+                                 "--diff", str(self.write(self.prior, "one.json"))])
+        self.assertEqual(code, 1, env)
+        self.assertEqual(env["changes"], [{"id": "gameboy", "profile": None,
+                                           "feature": None, "kind": "added"}])
 
     def test_changes_sorted_lexically(self):
         code, out, _ = run(["plan", NES, "--to", "snes,gameboy", "--against", SNES, "--json"])

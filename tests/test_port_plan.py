@@ -70,7 +70,7 @@ class PlanTests(unittest.TestCase):
             self.assertIsNone(ws[fid]["from"]); self.assertIsNotNone(ws[fid]["to"])
             self.assertEqual(ws[fid]["review"][0], "definition")
             self.assertIn("core_drop", ws[fid]["review"])
-        self.assertEqual(ws["gravity_blocks"]["review"], ["definition", "controls"])
+        self.assertEqual(ws["gravity_blocks"]["review"], ["definition", "decision", "controls"])
         self.assertNotIn("core_drop", ws["gravity_blocks"]["review"])
         self.assertEqual(ws["block_mining"]["review"], ["decision", "controls"])
         self.assertTrue(row["next"].startswith("review "))
@@ -375,6 +375,64 @@ class PlanTests(unittest.TestCase):
         ):
             self.assertIn(cmd, text)
         self.assertLessEqual(len(text.splitlines()), 300)
+
+    def test_one_sided_items_flag_decision(self):
+        code, env, _ = run_json(["plan", NES, "--to", "snes", "--against", SNES])
+        self.assertEqual(code, 1, env)
+        for w in env["rows"][0]["work"]:
+            if w["relation"] == "target_only":
+                self.assertIn("decision", w["review"], w["id"])
+        code, env, _ = run_json(["plan", SNES, "--to", "nes", "--against", NES])
+        for w in env["rows"][0]["work"]:
+            if w["relation"] == "source_only":
+                self.assertIn("decision", w["review"], w["id"])
+
+    def test_load_comparisons_multi_profile_and_duplicate(self):
+        from dmk.port import plan as plan_mod
+        record = {"id": "blockcraft", "machine": "snes", "profiles": ["pal", "ntsc"],
+                  "features": [], "controls": []}
+        with mock.patch.object(plan_mod, "_check_tree"), \
+             mock.patch.object(plan_mod.inventory, "load_source",
+                               return_value=(record, [], [])), \
+             mock.patch.object(plan_mod, "_pack_valid", return_value=True):
+            found, _ = plan_mod.load_comparisons([("AGAINST[1]", Path("x"))],
+                                                 "blockcraft", Path("targets"), ["snes"])
+            self.assertEqual(set(found), {("snes", "pal"), ("snes", "ntsc")})
+            with self.assertRaises(plan_mod.ComparisonError):
+                plan_mod.load_comparisons([("AGAINST[1]", Path("x")),
+                                           ("AGAINST[2]", Path("y"))],
+                                          "blockcraft", Path("targets"), ["snes"])
+
+    def test_human_output_shows_missing_decisions_and_changes(self):
+        code, out, err = run(["plan", NES, "--to", "snes", "--against", SNES])
+        self.assertEqual(code, 1)
+        self.assertIn("missing decision:", out)
+        with tempfile.TemporaryDirectory() as d:
+            pp = Path(d) / "p.json"
+            code, out2, _ = run(["plan", NES, "--to", "snes", "--against", SNES, "--json"])
+            pp.write_text(out2)
+            code, out3, _ = run(["plan", NES, "--to", "snes", "--against", SNES,
+                                 "--diff", str(pp)])
+            self.assertNotIn("change:", out3)
+            # identical prior: no changes; a doctored prior must surface changes
+            doc = json.loads(out2)
+            doc["source"]["rights"] = "different-rights"
+            pp.write_text(json.dumps(doc))
+            code, out4, _ = run(["plan", NES, "--to", "snes", "--against", SNES,
+                                 "--diff", str(pp)])
+            self.assertIn("change: snes", out4)
+
+    def test_valid_comparison_for_unlisted_destination_warns(self):
+        # Comparison bundle loads fine; the destination row itself is unlisted.
+        row = {"id": "snes", "profile": None, "status": "unlisted", "reason": "no_receipt",
+               "next": "obtain passing conformance", "capabilities": None,
+               "sdk": "not_measured", "build": "not_measured", "gameplay": "not_measured", "work": []}
+        with mock.patch.object(cli.targets_mod, "inspect_targets",
+                               return_value=([dict(row)], [])):
+            code, env, _ = run_json(["plan", NES, "--to", "snes", "--against", SNES])
+        self.assertEqual(code, 1, env)
+        self.assertEqual(env["rows"][0]["status"], "unlisted"); self.assertEqual(env["rows"][0]["work"], []); self.assertIsNone(env["rows"][0]["comparison"])
+        self.assertTrue(any("could not be used" in w for w in env["warnings"]), env["warnings"])
 
     def test_inspect_unchanged_rows_lack_comparison(self):
         code, env, _ = run_json(["inspect", NES, "--to", "nes"])

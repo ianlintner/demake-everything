@@ -6,7 +6,6 @@ import stat
 from pathlib import Path
 from typing import Any
 
-from dmk import conformance
 from dmk.port import inventory
 
 _CORE = "core"
@@ -67,7 +66,7 @@ def _item(fid: str, src: dict | None, tgt: dict | None, controls_equal: bool) ->
     review: list[str] = []
     if relation != "shared":
         review.append("definition")
-    if src is not None and tgt is not None and not json_equal(src.get("disposition"), tgt.get("disposition")):
+    if src is None or tgt is None or not json_equal(src.get("disposition"), tgt.get("disposition")):
         review.append("decision")
     if _core_drop(src, tgt):
         review.append("core_drop")
@@ -142,8 +141,9 @@ def _pack_valid(root: Path, tid: str) -> bool:
         platform = pack / "platform.yaml"
         if platform.is_symlink() or not platform.is_file():
             return False
-        if conformance.pack_status(pack)[0] is not True:
-            return False
+        # Structural pack validity only: a pack that is valid but unlisted
+        # (no conformance receipt) or ineligible still yields a usable
+        # comparison record; build_plan warns when it cannot be joined.
         from dmk.port.targets import _validate_pack
         return _validate_pack(pack, tid) is not None
     except Exception:
@@ -177,10 +177,13 @@ def load_comparisons(paths: list[tuple[str, Path]], source_id: Any, root: Path,
         profiles = record.get("profiles")
         if not isinstance(profiles, list) or not profiles:
             profiles = [None]
-        key = (machine, None) if profiles == [None] else (machine, profiles[0])
-        if key in found:
-            raise ComparisonError(f"{label}: duplicate comparison")
-        found[key] = record
+        if any(p is not None and not isinstance(p, str) for p in profiles):
+            raise ComparisonError(f"{label}: invalid showcase")
+        for profile in profiles:
+            key = (machine, profile)
+            if key in found:
+                raise ComparisonError(f"{label}: duplicate comparison")
+            found[key] = record
         warnings.extend(ws)
     return found, warnings
 

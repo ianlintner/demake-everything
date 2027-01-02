@@ -193,6 +193,14 @@ def _emit(envelope, json_mode, code):
         for r in envelope["rows"]:
             print(f"{r['id']} profile={r['profile']} status={r['status']} "
                   f"reason={r['reason']} next={r['next']}")
+            for w in r.get("work", []):
+                if "decision" in w.get("review", []):
+                    print(f"missing decision: {r['id']} {w['id']} ({w['relation']})")
+                if w.get("review"):
+                    print(f"review: {r['id']} {w['id']} {','.join(w['review'])}")
+        for c in envelope.get("changes", []):
+            print(f"change: {c['id']} profile={c['profile']} "
+                  f"feature={c['feature']} kind={c['kind']}")
         for w in envelope["warnings"]:
             print(f"warning: {w}", file=sys.stderr)
         for e in envelope["errors"]:
