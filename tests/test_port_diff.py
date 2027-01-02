@@ -167,6 +167,47 @@ class DiffTests(unittest.TestCase):
         broken = self.d / "broken.json"; broken.symlink_to(self.d / "nope.json")
         code, env, _ = self.diff(broken); self.assertEqual(code, 2, env); self.assertIn("broken", env["errors"][0])
 
+    def test_decision_inconsistent_priors_rejected(self):
+        def bad(doc):
+            code, env, err = self.diff(self.write(doc))
+            self.assertEqual(code, 2, env); self.assertIsNone(env["source"])
+            self.assertEqual(env["rows"], []); self.assertEqual(err, "")
+        # spurious decision: force identical dispositions, keep decision flag
+        d = copy.deepcopy(self.prior)
+        w = d["rows"][0]["work"][0]
+        w["to"]["disposition"] = copy.deepcopy(w["from"]["disposition"])
+        self.assertIn("decision", w["review"])
+        bad(d)
+        # missing decision: differing dispositions, drop decision flag
+        d = copy.deepcopy(self.prior)
+        w = d["rows"][0]["work"][0]
+        self.assertNotEqual(w["from"]["disposition"], w["to"]["disposition"])
+        w["review"] = [r for r in w["review"] if r != "decision"]
+        bad(d)
+        # decision with both dispositions None (equal, so no decision)
+        d = copy.deepcopy(self.prior)
+        w = d["rows"][0]["work"][0]
+        w["from"]["disposition"] = None
+        w["to"]["disposition"] = None
+        self.assertIn("decision", w["review"])
+        bad(d)
+        # decision on a one-sided (target_only) item
+        d = copy.deepcopy(self.prior)
+        w = next(x for x in d["rows"][0]["work"] if x["relation"] == "target_only")
+        w["review"] = ["definition", "decision"] + [r for r in w["review"]
+                                                    if r not in ("definition", "decision")]
+        bad(d)
+        # decision on a one-sided (source_only) item, via reverse report
+        code, out, _ = run(["plan", SNES, "--to", "nes", "--against", NES, "--json"])
+        rev = json.loads(out)
+        w = next(x for x in rev["rows"][0]["work"] if x["relation"] == "source_only")
+        w["review"] = ["definition", "decision"] + [r for r in w["review"]
+                                                    if r not in ("definition", "decision")]
+        p = self.write(rev, "rev.json")
+        code, env, _ = run_json(["plan", SNES, "--to", "nes", "--against", NES,
+                                 "--diff", str(p)])
+        self.assertEqual(code, 2, env)
+
     def test_prior_with_gaps_is_accepted(self):
         code, out, _ = run(["plan", NES, "--to", "snes,sms", "--against", SNES, "--json"])
         p = self.write(json.loads(out), "gaps.json")
@@ -182,7 +223,7 @@ class DiffTests(unittest.TestCase):
         self.assertEqual(code, 1, env); self.assertEqual(p.read_text(), before)
         self.assertEqual(env["changes"], [{"id": "snes", "profile": None, "feature": None, "kind": "changed"}])
         trial = copy.deepcopy(self.prior)
-        trial["rows"][0]["work"][0]["review"] = []
+        trial["rows"][0]["work"][0]["to"]["disposition"]["rationale"] = "Tampered rationale."
         code, env, _ = self.diff(self.write(trial, "trial.json"))
         self.assertEqual(code, 1, env)
         self.assertEqual(env["changes"], [{"id": "snes", "profile": None, "feature": "block_mining", "kind": "changed"}])
@@ -200,6 +241,7 @@ class DiffTests(unittest.TestCase):
                     w["from"]["disposition"]["rationale"] = "edited rationale"
                     if w["to"]:
                         w["to"]["disposition"]["rationale"] = "edited rationale"
+                        w["review"] = [r for r in w["review"] if r != "decision"]
         b["rows"][1]["capabilities"] = {**caps["gameboy"], "bogus": True}
         for r in b["rows"]:
             if r["id"] == "snes":

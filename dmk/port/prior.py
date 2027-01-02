@@ -101,11 +101,13 @@ def _check_review(item: dict) -> None:
             raise _fail("work")
         return
     if rel == "source_only":
-        if frm is None or to is not None or "definition" not in review:
+        if frm is None or to is not None or "definition" not in review \
+                or "decision" in review:
             raise _fail("work")
         return
     if rel == "target_only":
-        if to is None or frm is not None or "definition" not in review:
+        if to is None or frm is not None or "definition" not in review \
+                or "decision" in review:
             raise _fail("work")
         return
     if frm is None or to is None:
@@ -113,6 +115,8 @@ def _check_review(item: dict) -> None:
     if (rel == "shared") != json_equal(frm["definition"], to["definition"]):
         raise _fail("work")
     if ("definition" in review) == (rel == "shared"):
+        raise _fail("work")
+    if ("decision" in review) == json_equal(frm["disposition"], to["disposition"]):
         raise _fail("work")
 
 
