@@ -78,6 +78,16 @@
         </label>
       </fieldset>
 
+      <fieldset class="sound">
+        <legend>Sound</legend>
+        <label class="sound-toggle"><input type="checkbox" id="tty-keys-sound" checked> Clicky keys</label>
+        <label class="sound-toggle"><input type="checkbox" id="tty-printer-sound" checked> Printer sounds</label>
+        <div class="sound-volume">
+          <label for="tty-volume">Master volume</label>
+          <input type="range" id="tty-volume" min="0" max="100" step="1" value="70" aria-label="Master volume">
+        </div>
+      </fieldset>
+
       <section class="tty-keyboard-wrap" aria-label="Period keyboard">
         <div class="tty-keyboard-target" id="tty-keyboard-target" tabindex="0" role="application" aria-label="Keyboard mode: focus here and use your physical keyboard">Physical keyboard mode: focus here, then type</div>
         <div class="tty-keyboard" id="tty-keyboard" aria-label="Period keyboard keys"></div>

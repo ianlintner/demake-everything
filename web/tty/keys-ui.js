@@ -72,3 +72,24 @@ export function keyState(id, snapshot) {
   const down = snap.latchedKey === id || (MODIFIER_FLAG[id] !== undefined && Boolean(snap.modifiers?.[MODIFIER_FLAG[id]]));
   return { down, disabled: snap.switchMode === 'off' };
 }
+
+// Sound controls (D14-D16): pure view helpers for the toggles and volume slider.
+// No DOM and no clock; the page reads control values and hands them in.
+export const AUDIO_CONTROLS = Object.freeze({
+  keysSound: { id: 'tty-keys-sound', label: 'Clicky keys', defaultChecked: true },
+  printerSound: { id: 'tty-printer-sound', label: 'Printer sounds', defaultChecked: true },
+  volume: { id: 'tty-volume', label: 'Master volume', min: 0, max: 100, default: 70 },
+});
+
+export function audioState({ unlocked, keysSoundChecked, printerSoundChecked, volume }, snapshot) {
+  const snap = snapshot ?? {};
+  const clamped = Math.min(100, Math.max(0, Math.round(Number.isFinite(volume) ? volume : AUDIO_CONTROLS.volume.default)));
+  return {
+    unlocked: Boolean(unlocked),
+    keysSound: Boolean(keysSoundChecked),
+    printerSound: Boolean(printerSoundChecked),
+    volume: clamped,
+    switchMode: snap.switchMode ?? 'local',
+    disabled: snap.switchMode === 'off',
+  };
+}
